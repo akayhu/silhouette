@@ -248,3 +248,14 @@ npm run server                              # 同一個服務提供 API 和建�
 
 - `PRODUCT.md`：產品定位、使用者、能力與限制、品牌承諾。
 - `DESIGN.md`：行銷頁的視覺系統（顏色、字型、版面、元件）。
+
+## 更新使用教學的圖片和影片
+
+`public/tutorial/` 的位置圖和操作影片由 `scripts/capture-tutorial.mjs` 自動操作編輯器產生，清單在 `src/lib/tutorialSteps.json`。
+介面改版後，啟動開發伺服器、準備一個測試用的專業版帳號，再重跑（可只指定要更新的功能 id）：
+
+```bash
+PUPPETEER=/path/to/puppeteer-core.js TUTORIAL_EMAIL=… TUTORIAL_PASSWORD=… node scripts/capture-tutorial.mjs crop flip
+```
+
+示範畫面是程式畫的插圖和內建配樂，不含使用者素材。

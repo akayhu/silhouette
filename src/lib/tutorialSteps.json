@@ -1,0 +1,45 @@
+{
+  "items": [
+    { "id": "upload", "group": "basics", "title": "加入素材", "where": "上方工具列「素材」→ 左側「上傳」", "how": "點虛線框選檔案，或把影片、圖片、音樂拖進來。", "result": "素材存在這台電腦的瀏覽器裡，並可加到時間軸。", "setup": "empty", "steps": [["tab", "素材"], ["point", "加入影片、圖片、音樂"], ["load"], ["wait", 1], ["seek", 2], ["wait", 2.5]] },
+    { "id": "split", "group": "basics", "title": "分割片段", "where": "時間軸上方工具列的「分割」按鈕（⌘/Ctrl+B）", "how": "把播放頭移到要切的地方，按分割。", "result": "片段在播放頭位置切成兩段，可分別刪除或調整。", "setup": "clip", "steps": [["seek", 3], ["label", "分割"], ["wait", 2]] },
+    { "id": "duplicate", "group": "basics", "title": "重複與複製貼上", "where": "時間軸上方「重複」按鈕（⌘D；複製 ⌘C、貼上 ⌘V）", "how": "點選片段後按重複。", "result": "後面多一段一樣的，原本在後面的字幕和聲音一起順延。", "setup": "selected", "steps": [["label", "重複選取的項目"], ["wait", 2]] },
+    { "id": "freeze", "group": "basics", "title": "定格", "where": "時間軸上方的雪花圖示", "how": "播放頭停在想要的畫面，按定格。", "result": "插入 2 秒靜止畫面，拖右緣可調長短。", "setup": "clip", "steps": [["seek", 3], ["label", "定格"], ["wait", 3]] },
+    { "id": "menu", "group": "basics", "title": "右鍵選單", "where": "在時間軸的片段上按滑鼠右鍵", "how": "按右鍵，選要做的動作。", "result": "不用找按鈕就能分割、複製、定格、刪除。", "setup": "clip", "steps": [["seek", 3], ["right", "clip"], ["wait", 1.5], ["menu", "在播放頭分割"], ["wait", 2]] },
+    { "id": "snapshot", "group": "basics", "title": "擷取目前畫面", "where": "時間軸上方的相機圖示", "how": "停在要的畫面按相機。", "result": "下載這一格的 PNG 圖片。", "setup": "clip", "steps": [["seek", 2], ["label", "把目前畫面存成圖片"], ["wait", 2.5]] },
+
+    { "id": "caption", "group": "captions", "title": "新增字幕", "where": "上方工具列「字幕」→「新增一句」", "how": "移到要出字幕的時間，按新增一句，再改文字。", "result": "畫面和字幕軌出現這句字幕。", "setup": "clip", "steps": [["seek", 1], ["tab", "字幕"], ["click", "新增一句"], ["wait", 2.5]] },
+    { "id": "card", "group": "captions", "title": "圖卡", "where": "「字幕」→ 左側「圖卡」", "how": "點一種圖卡，再到右側改成你的文字。", "result": "畫面加上標題橫幅、名牌或結尾卡。", "setup": "clip", "steps": [["seek", 1], ["tab", "字幕"], ["sub", "圖卡"], ["click", "標題橫幅"], ["wait", 2.5]] },
+    { "id": "transcript", "group": "captions", "title": "文字剪輯", "where": "上方工具列「文字剪輯」", "how": "在逐字稿上點要刪的句子，按「剪掉」。", "result": "那一段畫面和聲音一起刪掉。", "setup": "captions", "steps": [["tab", "文字剪輯"], ["point", "這句要剪掉"], ["click", "這句要剪掉"], ["wait", 1], ["click", "剪掉"], ["wait", 2.5]] },
+    { "id": "font", "group": "captions", "title": "匯入自己的字型", "where": "點一句字幕 → 右側「字型」→「匯入字型」", "how": "選 TTF、OTF 或 WOFF 字型檔。", "result": "字幕換成你的字型（只存在這台瀏覽器）。", "setup": "captionSelected", "steps": [["point", "匯入字型"], ["font"], ["wait", 2.5]] },
+    { "id": "anim", "group": "captions", "title": "進出場動畫", "where": "點字幕、貼紙或影片 → 右側「進出場動畫」", "how": "挑進場、出場、循環的樣式。", "result": "播放時依設定飛入、淡出或晃動。", "setup": "captionSelected", "steps": [["select", "進場", "slideUp"], ["select", "循環", "breathe"], ["deselect"], ["play", 4]] },
+
+    { "id": "crop", "group": "visuals", "title": "畫面裁切", "where": "點影片片段 → 右側「裁切」", "how": "選比例，或拉四邊滑桿。", "result": "只留下框內的畫面。", "setup": "selected", "steps": [["slider", "左邊裁掉", 25], ["slider", "右邊裁掉", 25], ["wait", 2]] },
+    { "id": "flip", "group": "visuals", "title": "水平、垂直翻轉", "where": "點影片片段 → 右側「畫面」下方", "how": "按水平翻轉或垂直翻轉。", "result": "畫面左右或上下相反。", "setup": "selected", "steps": [["click", "水平翻轉"], ["wait", 2.5]] },
+    { "id": "keyframe", "group": "visuals", "title": "關鍵影格", "where": "點影片片段 → 右側「關鍵影格」", "how": "在兩個時間點各設一次大小，中間自動變化。", "result": "畫面平順地放大或移動。", "setup": "selected", "steps": [["seek", 0.5], ["click", "在這裡加關鍵影格"], ["seek", 4], ["slider", "大小", 170], ["deselect"], ["seek", 0], ["play", 5]] },
+    { "id": "curve", "group": "visuals", "title": "曲線變速", "where": "點影片片段 → 右側「變速」下方", "how": "選一種曲線，例如中間慢動作。", "result": "片段分段用不同速度播放。", "setup": "selected", "steps": [["click", "中間慢動作"], ["deselect"], ["seek", 0], ["play", 5]] },
+    { "id": "reverse", "group": "visuals", "title": "倒放", "where": "點影片片段 → 右側「變速」下方的「倒放」", "how": "按倒放，等處理完成。", "result": "片段倒過來播，可以取消。", "setup": "selected", "steps": [["click", "倒放"], ["until", "取消倒放"], ["deselect"], ["seek", 0], ["play", 4]] },
+    { "id": "filter", "group": "visuals", "title": "濾鏡", "where": "上方工具列「濾鏡」", "how": "點一個濾鏡，拉強度。", "result": "整體色調改變。", "setup": "clip", "steps": [["seek", 2], ["tab", "濾鏡"], ["click", "黑白"], ["wait", 2.5]] },
+    { "id": "transition", "group": "visuals", "title": "轉場", "where": "上方工具列「轉場」（需要兩段以上）", "how": "選接點，再點一種轉場。", "result": "兩段之間平順切換。", "setup": "twoClips", "steps": [["junction"], ["click", "圓形"], ["wait", 1], ["seek", 3], ["play", 4]] },
+    { "id": "sticker", "group": "visuals", "title": "貼紙", "where": "上方工具列「貼紙」", "how": "點貼紙加到畫面，可拖曳、縮放。", "result": "畫面出現貼紙，貼紙軌可調時間。", "setup": "clip", "steps": [["seek", 1], ["tab", "貼紙"], ["sticker"], ["wait", 3]] },
+    { "id": "shape", "group": "visuals", "title": "圖形圈重點", "where": "「貼紙」→ 上方「圖形」", "how": "點箭頭、圓圈等，拖到要強調的地方。", "result": "畫面出現圖形，可改顏色粗細。", "setup": "clip", "steps": [["seek", 1], ["tab", "貼紙"], ["click", "圓圈"], ["wait", 3]] },
+    { "id": "effect", "group": "visuals", "title": "畫面特效", "where": "「貼紙」→「畫面特效」", "how": "點一種特效，在時間軸拖曳調時間。", "result": "播放時畫面閃光、震動或像舊錄影帶。", "setup": "clip", "steps": [["tab", "貼紙"], ["click", "復古錄影帶"], ["deselect"], ["seek", 0], ["play", 3]] },
+    { "id": "chroma", "group": "visuals", "title": "綠幕摳像", "where": "點片段 → 右側「綠幕摳像」", "how": "勾「去掉背景色」，調範圍。", "result": "單色布幕變透明，露出底色。", "setup": "greenSelected", "steps": [["check", "去掉背景色"], ["wait", 3]] },
+    { "id": "cutout", "group": "visuals", "title": "人物去背", "where": "點片段 → 右側「人物去背」", "how": "勾「只留下人，去掉背景」。", "result": "AI 只保留人物，背景換成底色或露出下層畫面。（示範圖只標位置）", "setup": "selected", "locationOnly": true, "steps": [["point", "只留下人"]] },
+    { "id": "vocals", "group": "visuals", "title": "去掉背景音樂", "where": "點影片片段 → 右側「背景音樂」", "how": "按「去掉背景音樂」，等分離完成。", "result": "影片只留人聲，可隨時切回原聲。第一次要下載約 181 MB 模型。（示範圖只標位置）", "setup": "selected", "locationOnly": true, "steps": [["point", "去掉背景音樂"]] },
+
+    { "id": "music", "group": "audio", "title": "加配樂", "where": "上方工具列「音樂」→「配樂」", "how": "試聽後按「＋」加到音訊軌。", "result": "音訊軌出現配樂，說話時自動變小聲。", "setup": "clip", "steps": [["tab", "音樂"], ["add"], ["wait", 3]] },
+    { "id": "mixer", "group": "audio", "title": "聲音大小與配樂閃避", "where": "「音樂」→ 左側「聲音大小」", "how": "拉各組音量；可關閉或調整配樂閃避。", "result": "影片原聲、配樂、配音分別調整。", "setup": "music", "steps": [["tab", "音樂"], ["sub", "聲音大小"], ["slider", "背景音樂音量", 120], ["wait", 2]] },
+    { "id": "beats", "group": "audio", "title": "節拍標記（卡點）", "where": "點音樂片段 → 右側「節拍標記」", "how": "勾選後，裁剪時靠近拍點會吸附。", "result": "音樂片段上標出每一拍。", "setup": "musicSelected", "steps": [["check", "節拍標記"], ["wait", 4]] },
+    { "id": "fade", "group": "audio", "title": "拖曳淡入淡出", "where": "音訊片段上緣的圓點", "how": "按住圓點往內拖。", "result": "聲音慢慢出現或消失。", "setup": "musicSelected", "steps": [["dragFade"], ["wait", 2]] },
+    { "id": "voicefx", "group": "audio", "title": "變聲效果", "where": "點影片或聲音片段 → 右側「變聲效果」", "how": "挑花栗鼠、低沉、機器人等。", "result": "播放和匯出都是變聲後的聲音。", "setup": "selected", "steps": [["select", "變聲效果", "robot"], ["wait", 3]] },
+    { "id": "detach", "group": "audio", "title": "聲音分離到音訊軌", "where": "點影片片段 → 右側「音量」下方", "how": "按「聲音分離到音訊軌」。", "result": "原聲變成獨立片段，原片段靜音。", "setup": "selected", "steps": [["click", "聲音分離到音訊軌"], ["wait", 3.5]] },
+    { "id": "clean", "group": "audio", "title": "一鍵人聲清理", "where": "點錄音或上傳的聲音片段 → 右側", "how": "按「一鍵人聲清理」，再按一次還原。", "result": "降噪、壓低齒音、音量拉齊。", "setup": "voiceSelected", "steps": [["click", "一鍵人聲清理"], ["wait", 3]] },
+    { "id": "record", "group": "audio", "title": "錄音配音與提詞機", "where": "上方工具列「朗讀」→ 左側「錄音」", "how": "貼上提詞稿，按開始錄音，倒數後畫面跟著播放。", "result": "錄好的口白加到目前位置。（專業版）", "setup": "clip", "steps": [["tab", "朗讀"], ["sub", "錄音"], ["prompt"], ["click", "開始錄音"], ["wait", 7], ["click", "停止"], ["wait", 2]] },
+
+    { "id": "smart", "group": "ai", "title": "智能剪輯模板", "where": "上方工具列「智能剪輯」→「套用模板」", "how": "挑一個模板套用。", "result": "字幕樣式、花字、配樂和濾鏡一次配好。（專業版）", "setup": "captions", "locationOnly": true, "steps": [["tab", "智能剪輯"], ["sub", "套用模板"], ["point", "知識口播"]] },
+    { "id": "mytemplate", "group": "ai", "title": "我的模板", "where": "「智能剪輯」→ 左側「我的」", "how": "輸入名稱按「存目前樣式」，下次按套用。", "result": "固定系列的樣式一鍵帶入。", "setup": "captions", "steps": [["tab", "智能剪輯"], ["sub", "我的"], ["type", "模板名稱", "美食系列"], ["click", "存目前樣式"], ["wait", 3]] },
+
+    { "id": "export", "group": "export", "title": "匯出影片", "where": "右上角「匯出」", "how": "選畫質（720p、1080p、4K）和格數，按開始匯出。", "result": "產生 MP4，可下載或存到帳戶。", "setup": "clip", "steps": [["click", "匯出"], ["wait", 2], ["point", "開始匯出"], ["wait", 2]] },
+    { "id": "otherformats", "group": "export", "title": "只匯出聲音、匯出 GIF", "where": "「匯出」視窗下方「其他格式」", "how": "按「只匯出聲音」或「匯出 GIF」。", "result": "下載 M4A 音檔或 GIF 動圖。", "setup": "clip", "steps": [["click", "匯出"], ["wait", 1], ["click", "只匯出聲音"], ["wait", 3]] }
+  ]
+}

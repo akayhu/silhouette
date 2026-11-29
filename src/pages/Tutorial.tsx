@@ -7,7 +7,6 @@ import {
   Keyboard,
   Layers,
   LayoutTemplate,
-  ListChecks,
   Lock,
   Moon,
   Palette,
@@ -23,6 +22,7 @@ import {
 import { AppLayout } from '../components/Layout';
 import { ProBadge } from '../components/ui';
 import { SMART_TEMPLATES } from '../lib/templates';
+import TUTORIAL from '../lib/tutorialSteps.json';
 
 type Group = {
   id: string;
@@ -232,13 +232,65 @@ const GROUPS: Group[] = [
   },
 ];
 
+type Feature = (typeof TUTORIAL.items)[number] & { locationOnly?: boolean };
+
+/** 一個功能的教學：在哪裡、怎麼用、用了之後，配一張位置圖和一段操作影片（scripts/capture-tutorial.mjs 產生） */
+function FeatureCard({ item }: { item: Feature }) {
+  const image = `${import.meta.env.BASE_URL}tutorial/${item.id}.webp`;
+  return (
+    <article id={`how-${item.id}`} className="scroll-mt-20 rounded-2xl border border-line bg-surface p-4 sm:p-5">
+      <h3 className="text-lg font-black">{item.title}</h3>
+      <dl className="mt-2 grid gap-1.5 text-sm leading-relaxed">
+        {(
+          [
+            ['在哪裡', item.where],
+            ['怎麼用', item.how],
+            ['用了之後', item.result],
+          ] as const
+        ).map(([label, text]) => (
+          <div key={label} className="flex gap-2.5">
+            <dt className="w-16 shrink-0 font-bold text-brand">{label}</dt>
+            <dd className="min-w-0 text-ink-soft">{text}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className={`mt-4 grid gap-3 ${item.locationOnly ? '' : 'md:grid-cols-2'}`}>
+        <figure className={item.locationOnly ? 'md:max-w-[50%]' : ''}>
+          <a href={image} target="_blank" rel="noreferrer" aria-label={`放大看「${item.title}」的工具位置`}>
+            <img src={image} alt={`${item.title}的工具位置：${item.where}`} width={1280} height={900} loading="lazy" className="aspect-[64/45] w-full rounded-xl border border-line object-cover" />
+          </a>
+          <figcaption className="mt-1.5 text-xs text-ink-mute">位置：紅框數字是點按順序（點圖放大）</figcaption>
+        </figure>
+        {!item.locationOnly && (
+          <figure>
+            <video
+              src={`${import.meta.env.BASE_URL}tutorial/${item.id}.mp4`}
+              poster={image}
+              width={960}
+              height={676}
+              controls
+              muted
+              loop
+              playsInline
+              preload="none"
+              aria-label={`${item.title}的操作影片`}
+              className="aspect-[64/45] w-full rounded-xl border border-line bg-ink/5"
+            />
+            <figcaption className="mt-1.5 text-xs text-ink-mute">操作示範（無聲）：按播放看怎麼點、結果長什麼樣</figcaption>
+          </figure>
+        )}
+      </div>
+    </article>
+  );
+}
+
 export default function Tutorial() {
   const [active, setActive] = useState(GROUPS[0].id);
   return (
     <AppLayout>
       <div className="mb-8">
         <h1 className="text-3xl font-black tracking-tight">使用教學</h1>
-        <p className="mt-2 text-ink-soft">片刻剪趣的所有功能怎麼操作，照著下面的步驟做就能上手。</p>
+        <p className="mt-2 text-ink-soft">每個功能都告訴你工具在哪裡、怎麼按、按了之後會怎樣，附位置圖和操作影片。示範畫面用的是插圖素材。</p>
       </div>
 
       <div className="flex flex-wrap gap-1.5 rounded-2xl bg-sunken p-1.5">
@@ -257,28 +309,65 @@ export default function Tutorial() {
       </div>
 
       <div className="mt-8 space-y-10">
-        {GROUPS.map((g) => (
-          <section key={g.id} id={g.id} className="scroll-mt-20 grid gap-8 rounded-3xl border border-line bg-surface p-6 sm:p-8 lg:grid-cols-[1.1fr_1fr] lg:gap-10">
-            <div>
+        {GROUPS.map((g) => {
+          const features: Feature[] = TUTORIAL.items.filter((i) => i.group === g.id);
+          const steps = (
+            <ol className="mt-4 space-y-3">
+              {g.steps.map((s, i) => (
+                <li key={i} className="flex gap-3 text-sm leading-relaxed">
+                  <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-ink/5 text-xs font-bold text-ink-soft">{i + 1}</span>
+                  <span>{s}</span>
+                </li>
+              ))}
+            </ol>
+          );
+          return (
+            <section key={g.id} id={g.id} className="scroll-mt-20">
               <div className="flex items-center gap-2.5">
                 <span className="grid size-9 place-items-center rounded-xl bg-brand-soft text-brand">
                   <g.icon className="size-5" />
                 </span>
                 <h2 className="text-xl font-black">{g.title}</h2>
               </div>
-              <p className="mt-3 text-sm leading-relaxed text-ink-soft">{g.intro}</p>
-              <ol className="mt-5 space-y-3">
-                {g.steps.map((s, i) => (
-                  <li key={i} className="flex gap-3 text-sm leading-relaxed">
-                    <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-ink/5 text-xs font-bold text-ink-soft">{i + 1}</span>
-                    <span>{s}</span>
-                  </li>
-                ))}
-              </ol>
-            </div>
-            {g.tool === 'workspace' ? <WorkspaceMock /> : <DemoPanel group={g} />}
-          </section>
-        ))}
+              <p className="mt-2 text-sm leading-relaxed text-ink-soft">{g.intro}</p>
+
+              {g.tool === 'workspace' ? (
+                <div className="mt-4 grid gap-8 rounded-2xl border border-line bg-surface p-5 lg:grid-cols-[1.1fr_1fr]">
+                  <div>{steps}</div>
+                  <WorkspaceMock />
+                </div>
+              ) : (
+                <>
+                  <nav aria-label={`${g.title}的功能`} className="mt-3 flex flex-wrap gap-1.5">
+                    {features.map((f) => (
+                      <a key={f.id} href={`#how-${f.id}`} className="rounded-full border border-line bg-surface px-3 py-1 text-xs font-bold text-ink-soft hover:border-brand/40 hover:text-brand">
+                        {f.title}
+                      </a>
+                    ))}
+                  </nav>
+                  <div className="mt-4 space-y-4">
+                    {features.map((f) => (
+                      <FeatureCard key={f.id} item={f} />
+                    ))}
+                  </div>
+                  <details className="mt-4 rounded-2xl border border-line bg-surface p-5">
+                    <summary className="cursor-pointer text-sm font-bold">更多{g.title}操作說明（文字版）</summary>
+                    {steps}
+                    <ul className="mt-4 flex flex-wrap gap-2">
+                      {g.rows.map((r) => (
+                        <li key={r.label} className="flex items-center gap-1.5 rounded-xl bg-sunken px-3 py-1.5 text-xs font-semibold">
+                          {r.label}
+                          {r.tag && <span className="text-ink-mute">{r.tag}</span>}
+                          {r.pro && <ProBadge />}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                </>
+              )}
+            </section>
+          );
+        })}
       </div>
     </AppLayout>
   );
@@ -329,71 +418,6 @@ function WorkspaceMock() {
       </div>
       <div className="flex items-center gap-1.5 border-t border-line px-3 py-2 text-[10px] text-ink-mute">
         <ArrowRightLeft className="size-3" /> 時間軸與軌道示意
-      </div>
-    </div>
-  );
-}
-
-/** 示範圖：簡化版的編輯器畫面（工具列 + 面板內容），用來示意這個功能在哪裡、長什麼樣子 */
-function DemoPanel({ group }: { group: Group }) {
-  const tools: { label: string; icon: ComponentType<{ className?: string }> }[] = [
-    { label: '素材', icon: Film },
-    { label: '字幕', icon: Type },
-    { label: '朗讀', icon: AudioLines },
-    { label: '濾鏡', icon: Palette },
-    { label: '智能剪輯', icon: Sparkles },
-    { label: '匯出', icon: Upload },
-  ];
-  return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-ink/[0.03]">
-      <div className="flex items-center gap-1 border-b border-line bg-surface px-3 py-2">
-        <span className="size-2.5 rounded-full bg-coral/70" />
-        <span className="size-2.5 rounded-full bg-amber-400/70" />
-        <span className="size-2.5 rounded-full bg-mint/70" />
-        <span className="ml-3 text-xs font-semibold text-ink-mute">片刻剪趣｜編輯器</span>
-      </div>
-      <div className="flex items-center gap-1 border-b border-line bg-surface px-2 py-1.5">
-        {tools.map((t) => {
-          const isActive = t.label === group.tool;
-          return (
-            <div
-              key={t.label}
-              className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-semibold ${
-                isActive ? 'bg-brand-soft text-brand' : 'text-ink-mute'
-              }`}
-            >
-              <t.icon className="size-3.5" />
-              {t.label}
-            </div>
-          );
-        })}
-      </div>
-      <div className="min-w-0 flex-1 p-4">
-        <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
-          <group.toolIcon className="size-3.5 text-brand" /> {group.tool}
-        </div>
-        <ul className="mt-3 space-y-2">
-          {group.rows.map((r) => (
-            <li key={r.label} className="flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2.5 text-xs shadow-card">
-              <span className="flex items-center gap-1.5 font-semibold text-ink">
-                {r.label}
-                {r.pro && <ProBadge />}
-              </span>
-              {r.tag && <span className="shrink-0 text-ink-mute">{r.tag}</span>}
-            </li>
-          ))}
-        </ul>
-        <div className="mt-4 h-10 rounded-xl bg-surface shadow-card" aria-hidden>
-          <div className="flex h-full items-center gap-1 px-2">
-            {Array.from({ length: 14 }).map((_, i) => (
-              <span key={i} className="h-full w-1.5 shrink-0 rounded-full bg-brand/15" style={{ height: `${30 + ((i * 37) % 60)}%` }} />
-            ))}
-          </div>
-        </div>
-        <div className="mt-2 flex items-center gap-1.5 text-[10px] text-ink-mute">
-          <ListChecks className="size-3" /> 時間軸示意
-          <ArrowRightLeft className="ml-auto size-3" />
-        </div>
       </div>
     </div>
   );

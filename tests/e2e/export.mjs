@@ -1,7 +1,6 @@
 // 端到端測試：註冊 → 建立專案 → 上傳影片 → 分割、刪除、上字幕 → 匯出 → 檢查成品。
 // 用正式建置的網站和暫存資料庫，不會碰到 server/data。執行：npm run test:e2e
-// 需要本機的 Chrome 和 puppeteer-core（沒裝在專案裡時，用 PUPPETEER=<puppeteer-core.js 的路徑> 指定；
-// Chrome 不在預設位置時用 CHROME=<執行檔路徑>）。
+// 需要本機安裝 Chrome（不在預設位置時用 CHROME=<執行檔路徑> 指定）。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -9,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MEDIABUNNY = path.join(ROOT, 'node_modules/mediabunny/dist/bundles/mediabunny.min.cjs');
@@ -16,10 +16,6 @@ const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/M
 const SOURCE_SECONDS = 6;
 const CUT_AT = 2;
 
-const { default: puppeteer } = await import(process.env.PUPPETEER ?? 'puppeteer-core').catch(() => {
-  console.error('找不到 puppeteer-core。請先安裝，或用 PUPPETEER=<路徑> 指定。');
-  process.exit(1);
-});
 assert.ok(fs.existsSync(path.join(ROOT, 'dist/app.html')), '還沒建置網站，請用 npm run test:e2e');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pianke-e2e-'));

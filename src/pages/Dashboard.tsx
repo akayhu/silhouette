@@ -161,9 +161,9 @@ export default function Dashboard() {
             ) : user.plan === 'pro' ? (
               user.planRenewsAt ? `${user.cancelAtPeriodEnd ? '將於' : '下次續訂：'}${formatDate(user.planRenewsAt)}${user.cancelAtPeriodEnd ? ' 結束' : ''}` : '不限期'
             ) : trialEnded(user) ? (
-              '7 天專業版試用已結束，升級後即可繼續使用 AI 功能與 1080p 匯出'
+              '7 天專業版試用已結束，升級後即可繼續使用 AI 功能與 1080p／4K 匯出'
             ) : (
-              '升級後解鎖 AI 功能與 1080p 匯出'
+              '升級後解鎖 AI 功能與 1080p／4K 匯出'
             )}
           </div>
           {!isPaidPro(user) && (

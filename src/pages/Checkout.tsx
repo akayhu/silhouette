@@ -111,7 +111,7 @@ export default function Checkout() {
               </p>
             )}
             <ul className="mt-5 space-y-2.5 border-t border-line pt-5 text-sm">
-              {['不限專案數量', '匯出 1080p，無浮水印', 'AI 自動字幕', '智能口播（剪掉靜音與口誤）', '文字朗讀配音'].map((t) => (
+              {['不限專案數量', '匯出 1080p／4K，無浮水印', 'AI 自動字幕', '智能口播（剪掉靜音與口誤）', '文字朗讀配音'].map((t) => (
                 <li key={t} className="flex items-center gap-2">
                   <Check className="size-4 text-mint" strokeWidth={3} /> {t}
                 </li>

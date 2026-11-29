@@ -110,7 +110,7 @@ export function UpgradeProvider({ children }: { children: ReactNode }) {
         <h2 className="text-xl font-extrabold">升級專業版，解鎖全部功能</h2>
         <p className="mt-1.5 text-sm text-ink-soft">{reason}</p>
         <ul className="mt-5 space-y-2 text-sm text-ink">
-          {['AI 自動字幕、智能口播、文字朗讀不限次數', '匯出 1080p 高畫質，無浮水印', '不限專案數量'].map((t) => (
+          {['AI 自動字幕、智能口播、文字朗讀不限次數', '匯出 1080p／4K 高畫質，無浮水印', '不限專案數量'].map((t) => (
             <li key={t} className="flex gap-2">
               <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-coral" />
               {t}

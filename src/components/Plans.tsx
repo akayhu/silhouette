@@ -7,7 +7,7 @@ import { mkButton } from './marketing';
 
 const rows: { label: string; free: string | boolean; pro: string | boolean }[] = [
   { label: '每月專案數', free: '3 個', pro: '不限' },
-  { label: '匯出畫質', free: '720p', pro: '1080p' },
+  { label: '匯出畫質', free: '720p', pro: '1080p、4K' },
   { label: '浮水印', free: '有', pro: '無' },
   { label: '裁剪、分割、變速、比例', free: true, pro: true },
   { label: '手動字幕與字幕樣式', free: true, pro: true },

@@ -522,7 +522,7 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
       <div className="mt-3 rounded-2xl border border-brand/25 bg-brand-soft/50 p-3">
         <div className="text-sm font-extrabold text-brand">一鍵自動剪輯</div>
         <p className="mt-1 text-xs leading-relaxed text-ink-soft">
-          不用選模板：自動剪掉空拍和「嗯、啊」、講錯重講只留後面那次，辨識字幕，依內容挑模板，重點句做成花字，音樂音效一起配好。
+          不用選模板：自動剪掉空拍和「嗯、啊」、幾乎一樣的整句重講只留後面那次，辨識字幕，依內容挑模板，重點句做成花字，音樂音效一起配好。
         </p>
         <Button className="mt-2.5 w-full" onClick={runAuto} disabled={!!status || !hasClips}>
           {status ? <Loader2 className="size-4 animate-spin" /> : <WandSparkles className="size-4" />}

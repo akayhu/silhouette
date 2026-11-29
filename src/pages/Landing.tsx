@@ -184,8 +184,8 @@ const AI_TABS = [
     id: 'oneclick',
     label: '一鍵自動剪輯',
     title: '一個按鈕，從粗剪到配樂全部做好',
-    body: '不用先選模板：自動剪掉空拍和「嗯、啊」，講錯重講的地方只留後面那次，辨識繁體中文字幕，再依內容挑出最像的模板，把重點句做成花字，配樂和音效也依內容與語速一起配好。每一項之後都能再調整，也能一鍵復原。',
-    points: ['剪空拍、剪講錯重講', '依內容自動挑模板與花字', '配樂、音效自動配好'],
+    body: '不用先選模板：自動剪掉空拍和「嗯、啊」，幾乎一樣的整句重講只留後面那次，辨識繁體中文字幕，再依內容挑出最像的模板，把重點句做成花字，配樂和音效也依內容與語速一起配好。每一項之後都能再調整，也能一鍵復原。',
+    points: ['剪空拍與整句重講', '依內容自動挑模板與花字', '配樂、音效自動配好'],
   },
   {
     id: 'mix',
@@ -212,8 +212,8 @@ const AI_TABS = [
     id: 'text',
     label: '文字剪輯',
     title: '刪掉一句話，影片就剪掉那一段',
-    body: '字幕變成一份逐字稿。點選要刪的字或句子按剪掉，那段畫面和聲音同步刪除，後面的內容自動往前補，剪片就像改稿。',
-    points: ['點字就剪', '一鍵選語助詞', '可以復原'],
+    body: '字幕變成一份逐字稿。點選要刪的字或句子按剪掉，那段畫面和聲音同步刪除，後面的內容自動往前補，剪片就像改稿。用語音辨識產生字幕（專業版）時，還會列出可能重講的段落和「再一次」這類指導語，聽過再決定要不要剪。',
+    points: ['點字就剪', '提示重講段落', '一鍵選語助詞', '可以復原'],
   },
   {
     id: 'tpl',
@@ -262,7 +262,7 @@ export function AiTabs() {
           <div>
             <h3 className="text-[clamp(26px,2.6vw,36px)] leading-[1.25] font-black">
               {t.title}
-              {t.id !== 'suggest' && <ProBadge />}
+              {t.id !== 'suggest' && t.id !== 'text' && <ProBadge />}
             </h3>
             <p className="mt-4 text-[16px] leading-[1.85] text-site-soft">{t.body}</p>
             <ul className="mt-6 space-y-2.5">
@@ -591,6 +591,13 @@ function TranscriptMock() {
         <span>逐字稿</span>
         <span className="rounded-full bg-site-red px-3 py-1 text-white">剪掉 2 段・1.1 秒</span>
       </div>
+      <div className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-amber-50 px-3 py-2.5 text-[13px] text-amber-900">
+        <span>
+          <b>可能要剪的段落</b>
+          <span className="ml-2">00:12 重講・指導語</span>
+        </span>
+        <span className="shrink-0 font-bold">試聽　選取</span>
+      </div>
       <div className="mt-4 space-y-4 text-[19px] leading-relaxed font-bold">
         {rows.map((r, i) => (
           <p key={i}>
@@ -614,9 +621,12 @@ function TranscriptMock() {
 
 /** 智能剪輯模板示範：模板的花字與字幕樣式 */
 function TemplatesMock() {
+  // 模板很多，全部攤開會把這個分頁拉得很長，先看幾個，想看再展開
+  const [all, setAll] = useState(false);
   return (
+    <div>
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-      {SMART_TEMPLATES.map((t) => (
+      {(all ? SMART_TEMPLATES : SMART_TEMPLATES.slice(0, 6)).map((t) => (
         <div key={t.id} className="overflow-hidden rounded-2xl border border-site-line bg-white">
           <div className="grid aspect-[4/3] place-items-center content-center gap-1 px-2" style={{ background: t.swatch }} aria-hidden>
             <StylePreview style={t.flower} text="超好吃！" size={22} />
@@ -628,6 +638,15 @@ function TemplatesMock() {
           </div>
         </div>
       ))}
+    </div>
+    <button
+      type="button"
+      aria-expanded={all}
+      onClick={() => setAll(!all)}
+      className="mx-auto mt-4 block rounded-full border border-site-line bg-white px-5 py-2 text-[14px] font-bold text-site-soft hover:text-site-ink"
+    >
+      {all ? '收合' : `看全部 ${SMART_TEMPLATES.length} 個模板`}
+    </button>
     </div>
   );
 }
@@ -981,7 +1000,7 @@ type Effect = 'cut' | 'filler' | 'retake' | 'subs' | 'punch' | 'zoom' | 'trans' 
 const LINES: { id: Effect; label: string; qty: string; amount?: string; clip: number }[] = [
   { id: 'cut', label: '剪掉空拍', qty: '4 段', amount: '−11.6 秒', clip: 0 },
   { id: 'filler', label: '剪掉「嗯、啊」', qty: '2 處', amount: '−1.4 秒', clip: 1 },
-  { id: 'retake', label: '剪掉重複口白', qty: '1 處', amount: '只留後面那次', clip: 0 },
+  { id: 'retake', label: '剪掉整句重講', qty: '1 處', amount: '只留後面那次', clip: 0 },
   { id: 'subs', label: '自動字幕', qty: '6 句', clip: 1 },
   { id: 'zoom', label: '慢慢放大運鏡', qty: '2 段', clip: 0 },
   { id: 'trans', label: '轉場', qty: '2 個', clip: 1 },
@@ -1057,6 +1076,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
       { name: 'AI 自動字幕', pro: true, note: '聽寫語音產生繁體中文字幕，辨識在你的瀏覽器裡執行，影片不會傳到外部服務。' },
       { name: '貼上講稿自動對時', pro: true, note: '字幕文字照你的講稿，時間對準實際說話，不用逐字校對錯字。' },
       { name: '文字剪輯', note: '在逐字稿上刪掉字或句子，影片就同步剪掉那一段；剪之前可以先「試聽」選取的段落，面板頂端也會顯示這次剪掉了多少秒。' },
+      { name: '重講段落提示', note: '用語音辨識產生字幕（專業版）時，會列出可能重講的段落和「再一次」「重來」這類指導語，試聽確認後再剪，不會自動剪掉。' },
       { name: '雙語字幕', pro: true, note: '一鍵把字幕翻成英文，顯示在原文下方，匯出 SRT／VTT 也一併帶上。' },
       { name: '字幕對時快捷鍵', note: '按 [ ] 把字幕開始、結束設在播放頭；J／K／L 控制播放，按 ? 看全部快捷鍵。' },
       { name: '字幕品質檢查', note: '抓出讀不完、重疊、太短、太長、字級太大畫面放不下的字幕，一鍵修正。' },
@@ -1094,10 +1114,10 @@ const GROUPS: { title: string; items: Item[] }[] = [
   {
     title: 'AI 自動處理',
     items: [
-      { name: '一鍵自動剪輯', pro: true, note: '不用選模板：剪空拍、剪掉講錯重講、辨識字幕，依內容挑模板，花字、配樂、音效一次配好，可一鍵復原。' },
+      { name: '一鍵自動剪輯', pro: true, note: '不用選模板：剪空拍和幾乎一樣的整句重講、辨識字幕，依內容挑模板，花字、配樂、音效一次配好，可一鍵復原。' },
       { name: '智能混剪', pro: true, note: '一次選多支素材，AI 自動幫每支挑一段接起來：有講話的留講話段，沒講話的留畫面動態最多的一段。' },
       { name: '智能剪輯', qty: `${SMART_TEMPLATES.length} 個模板`, pro: true, note: '一鍵剪空拍、上字幕、花字、配樂、音效和濾鏡。' },
-      { name: '上傳後自動剪輯', pro: true, note: '剪掉沒人說話的空拍、講錯重來的重複口白，自動上字幕，讓你選剪輯前或剪輯後的版本。' },
+      { name: '上傳後自動剪輯', pro: true, note: '剪掉沒人說話的空拍和幾乎一樣的整句重講，自動上字幕，讓你選剪輯前或剪輯後的版本。' },
       { name: 'AI 自動剪輯', pro: true, note: '依聲音起伏和字幕內容，加上特寫、運鏡、轉場、字幕動畫和貼紙。' },
       { name: '智能口播：剪掉停頓與「嗯、啊」', pro: true },
       { name: '智能全消：去水印、去字幕', pro: true, note: '分別偵測 Logo／浮水印與燒錄字幕，模糊、馬賽克兩種方式，只處理你有權使用的影片。' },

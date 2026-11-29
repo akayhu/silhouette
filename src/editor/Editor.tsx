@@ -316,7 +316,7 @@ export default function Editor() {
       {tab === 'beauty' && <BeautyPanel />}
       {tab === 'denoise' && <DenoisePanel />}
       {tab === 'transition' && <TransitionPanel />}
-      {tab === 'ai' && <AIPanel />}
+      {tab === 'ai' && <AIPanel onOpenTranscript={() => changeTab('transcript')} />}
       {tab === 'erase' && <ErasePanel onCompare={(on) => engineRef.current?.setBypassErase(on)} />}
     </div>
   );

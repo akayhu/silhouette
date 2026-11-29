@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Captions, Clapperboard, FileText, Film, Languages, Loader2, Scissors, Sparkles } from 'lucide-react';
 import { TRANSLATE_TARGETS, translateTexts, type TranslateTarget } from '../../lib/translate';
 import { useAuth } from '../../lib/auth';
@@ -15,6 +15,7 @@ import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
 import { Chips, Slider } from '../Inspector';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
+import { suggestCuts } from '../../lib/cutSuggestions';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 
 type Range = [number, number];
@@ -29,7 +30,7 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: 'broll', label: '空鏡' },
 ];
 
-export function AIPanel() {
+export function AIPanel({ onOpenTranscript }: { onOpenTranscript: () => void }) {
   const [section, setSection] = useState<Section>('effects');
   const { user } = useAuth();
   const upgrade = useUpgrade();
@@ -49,7 +50,12 @@ export function AIPanel() {
       {section === 'captions' && <AutoCaptions isPro={isPro} />}
       {section === 'script' && <ScriptSync isPro={isPro} />}
       {section === 'bilingual' && <Bilingual isPro={isPro} />}
-      {section === 'cut' && <SmartCut isPro={isPro} />}
+      {section === 'cut' && (
+        <>
+          <SmartCut isPro={isPro} />
+          <RetakeHint onOpen={onOpenTranscript} />
+        </>
+      )}
       {section === 'broll' && <AutoBroll isPro={isPro} />}
       </div>
     </PanelShell>
@@ -69,6 +75,25 @@ const PARTS: { key: keyof Omit<AutoEffectOptions, 'intensity'>; label: string; h
   { key: 'captions', label: '字幕動畫', hint: '驚嘆句彈出、問句上滑、其他淡入' },
   { key: 'stickers', label: '貼紙特效', hint: '依字幕關鍵字加上表情或標籤貼紙' },
 ];
+
+/** 重講段落的偵測結果列在「文字剪輯」，這裡給個入口和目前找到幾處 */
+function RetakeHint({ onOpen }: { onOpen: () => void }) {
+  const captions = useEditor((s) => s.data.captions);
+  const speech = useMemo(() => captions.filter((c) => !c.role).sort((a, b) => a.start - b.start), [captions]);
+  const count = useMemo(() => suggestCuts(speech).length, [speech]);
+  return (
+    <section className="mt-6 border-t border-line pt-5">
+      <h2 className="text-sm font-extrabold">找重講段落</h2>
+      <p className="mt-2 text-xs leading-relaxed text-ink-soft">
+        列出可能重講的句子和「再一次」這類指導語，試聽確認後再剪。
+        {!speech.length ? '先產生字幕才找得到。' : count ? `目前找到 ${count} 處。` : '目前沒有找到。'}
+      </p>
+      <Button variant="secondary" size="sm" className="mt-3 w-full" onClick={onOpen}>
+        到「文字剪輯」查看
+      </Button>
+    </section>
+  );
+}
 
 /** AI 自動剪輯：依聲音起伏、字幕內容、場景切換，一次加上運鏡、轉場、字幕動畫和貼紙 */
 function AutoEffects({ isPro }: { isPro: boolean }) {

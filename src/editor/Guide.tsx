@@ -370,7 +370,7 @@ function ExportStep({ onExport, onDone }: { onExport: () => void; onDone: () => 
       <div className="mt-6 rounded-2xl border border-line p-4">
         <div className="text-sm font-bold">接下來可以</div>
         <ul className="mt-2 space-y-1.5 text-sm text-ink-soft">
-          <li>・在「字幕」逐句修改錯字，或用「文字剪輯」刪掉說錯的話</li>
+          <li>・在「字幕」逐句修改錯字，或用「文字剪輯」刪掉說錯的話（上方會列出可能重講的段落）</li>
           <li>・加貼紙、換濾鏡、調整轉場</li>
           <li>・在「AI 工具」加上英文雙語字幕</li>
         </ul>

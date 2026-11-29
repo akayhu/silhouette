@@ -3,12 +3,12 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRightLeft, AudioLines, Clapperboard, Download, Eraser, Compass, Film, Keyboard, Loader2, Mic, Moon, PanelRight, PanelTop, Music, Palette, Redo2, ScanFace, Smile, Sparkles, Sun, Table, TextCursorInput, Type, Undo2, WandSparkles } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { Engine } from '../lib/engine';
-import { aspectSize, isLocked, trimAt, type TrimSide, splitAudioAt, splitCaptionAt, splitMainAt, splitOverlayAt, splitStickerAt, removeItems, trackOf } from '../lib/timeline';
+import { aspectSize, isLocked, trimAt, type TrimSide, splitAudioAt, splitCaptionAt, splitMainAt, splitOverlayAt, splitStickerAt, removeItems, trackOf, clipAt, layoutMain, mainDuration } from '../lib/timeline';
 import { ensureUnlocked } from './locks';
 import { previewStep } from '../lib/rangePreview';
 import { uid } from '../lib/format';
-import type { Aspect } from '../lib/types';
-import { Button, Logo, notify } from '../components/ui';
+import type { Aspect, MediaItem } from '../lib/types';
+import { Button, Logo, notify, useToast } from '../components/ui';
 import { useEditor } from './store';
 import { Preview } from './Preview';
 import { ToolTabs } from './ToolTabs';
@@ -18,6 +18,9 @@ import { MediaPanel } from './panels/MediaPanel';
 import { MusicPanel } from './panels/MusicPanel';
 import { TextPanel } from './panels/TextPanel';
 import { TranscriptPanel } from './panels/TranscriptPanel';
+import { copyItems, duplicateItems, insertFreeze, pasteItems, type Copied } from '../lib/clipboard';
+import { captureSourceFrame } from '../lib/frameCapture';
+import { saveLocalFile } from '../lib/localMedia';
 import { VoicePanel } from './panels/VoicePanel';
 import type { RecordPlayback } from './panels/RecordCaption';
 import { AIPanel } from './panels/AIPanel';
@@ -58,6 +61,9 @@ const tabs = [
   { id: 'erase', label: '智能全消', icon: Eraser },
 ] as const;
 type Tab = (typeof tabs)[number]['id'];
+
+/** 定格預設停幾秒 */
+const FREEZE_SECONDS = 2;
 
 export default function Editor() {
   const { id } = useParams<{ id: string }>();
@@ -236,6 +242,71 @@ export default function Editor() {
     select({ type: 'marker', id });
   }, []);
 
+  // 複製的內容只留在這次編輯的記憶體裡
+  const clipboard = useRef<Copied | null>(null);
+  const toast = useToast();
+  const apply = useCallback((result: ReturnType<typeof pasteItems>) => {
+    if (!result.pasted.length) return false;
+    const { commit, setSelected } = useEditor.getState();
+    commit(() => result.data);
+    setSelected(result.pasted.filter((p) => p.type !== 'marker'));
+    return true;
+  }, []);
+  const copy = useCallback(() => {
+    const { data, selected } = useEditor.getState();
+    const copied = copyItems(data, selected);
+    if (!copied) return false;
+    clipboard.current = copied;
+    return true;
+  }, []);
+  const paste = useCallback(() => {
+    const { data, time } = useEditor.getState();
+    if (clipboard.current && !apply(pasteItems(data, clipboard.current, time))) toast('要貼上的軌道已鎖定', 'info');
+  }, [apply, toast]);
+  const duplicate = useCallback(() => {
+    const { data, selected } = useEditor.getState();
+    if (!selected.length) return toast('先點選要重複的片段', 'info');
+    if (!apply(duplicateItems(data, selected))) toast('這個項目的軌道已鎖定', 'info');
+  }, [apply, toast]);
+  const freeze = useCallback(async () => {
+    const { data, time, projectId } = useEditor.getState();
+    const hit = clipAt(layoutMain(data.clips), Math.min(time, Math.max(0, mainDuration(data.clips) - 0.01)));
+    const media = data.media.find((m) => m.id === hit?.mediaId);
+    if (!hit || media?.kind !== 'video') return toast('把播放頭移到影片上才能定格', 'info');
+    if (!ensureUnlocked('main')) return;
+    engineRef.current?.pause();
+    useEditor.getState().setPlaying(false);
+    try {
+      const frame = await captureSourceFrame(media.url, hit.in + (time - hit.start) * hit.speed);
+      const id = uid();
+      const saved = await saveLocalFile(id, frame.blob, '定格畫面.jpg');
+      const state = useEditor.getState();
+      if (state.projectId !== projectId) return;
+      const image: MediaItem = { id, name: '定格畫面', kind: 'image', url: saved.url, duration: FREEZE_SECONDS, width: frame.width, height: frame.height, thumb: frame.thumb, erase: media.erase, origin: 'upload', local: saved.local };
+      const result = insertFreeze(state.data, time, id, FREEZE_SECONDS);
+      if (!result) return;
+      state.commit(() => ({ ...result.data, media: [...result.data.media, image] }));
+      state.select({ type: 'clip', id: result.id });
+      toast(`已插入 ${FREEZE_SECONDS} 秒定格，拖片段右緣可以調長短`, 'success');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }, [toast]);
+  const snapshot = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !useEditor.getState().data.clips.length) return toast('先加入影片才有畫面可以存', 'info');
+    engineRef.current?.render();
+    canvas.toBlob((blob) => {
+      if (!blob) return toast('存不了這一格畫面', 'error');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `${(useEditor.getState().name || '畫面').replace(/[\\/:*?"<>|]+/g, '_')}-${useEditor.getState().time.toFixed(1)}秒.png`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+      toast('已下載目前畫面', 'success');
+    }, 'image/png');
+  }, [toast]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
@@ -247,6 +318,15 @@ export default function Editor() {
       } else if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         e.shiftKey ? redo() : undo();
+      } else if (mod && e.key.toLowerCase() === 'c') {
+        // 沒有選取時間軸項目時，保留瀏覽器原本的複製（例如選取了說明文字）
+        if (!window.getSelection()?.toString() && copy()) e.preventDefault();
+      } else if (mod && e.key.toLowerCase() === 'v' && clipboard.current) {
+        e.preventDefault();
+        paste();
+      } else if (mod && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        duplicate();
       } else if (mod && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         selectAll();
@@ -288,7 +368,7 @@ export default function Editor() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [loaded, togglePlay, split, trim, removeSelected, selectAll, addMarker, seek, undo, redo]);
+  }, [loaded, togglePlay, split, trim, removeSelected, selectAll, addMarker, seek, undo, redo, copy, paste, duplicate]);
 
   const openExport = () => {
     engineRef.current?.pause();
@@ -410,7 +490,7 @@ export default function Editor() {
     />
   );
   // 引導中時間軸縮小，讓位給引導步驟（不改使用者設定的高度）
-  const timelinePanel = <Timeline height={guide ? Math.min(layout.timeline, 190) : layout.timeline} seek={seek} split={split} trim={trim} remove={removeSelected} togglePlay={togglePlay} onCover={() => setCoverOpen(true)} addMarker={addMarker} />;
+  const timelinePanel = <Timeline height={guide ? Math.min(layout.timeline, 190) : layout.timeline} seek={seek} split={split} trim={trim} remove={removeSelected} togglePlay={togglePlay} onCover={() => setCoverOpen(true)} addMarker={addMarker} duplicate={duplicate} freeze={() => void freeze()} snapshot={snapshot} />;
 
   return (
     <div data-theme={layout.theme} className="flex h-screen min-w-[1024px] flex-col overflow-hidden bg-canvas">

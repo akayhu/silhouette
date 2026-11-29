@@ -27,7 +27,10 @@ export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canv
   const clip = atHead?.mediaId === mediaId ? atHead : placed.find((c) => c.mediaId === mediaId);
   if (!media?.width || !media.height || !clip || !canvasW) return null;
 
-  const { cx, cy, dw, dh } = drawnRect(transformOf(clip), media.width, media.height, canvasW, canvasH);
+  const tf = transformOf(clip);
+  const { cx, cy, dw, dh } = drawnRect(tf, media.width, media.height, canvasW, canvasH);
+  // 框存的是原始畫面座標；畫面翻轉時，螢幕上的位置要鏡射（鏡射兩次回到原值）
+  const mirror = <T extends { x: number; y: number; w: number; h: number }>(r: T): T => ({ ...r, x: tf.flipX ? 1 - r.x - r.w : r.x, y: tf.flipY ? 1 - r.y - r.h : r.y });
   const k = cssW / canvasW;
   const frame = { left: (cx - dw / 2) * k, top: (cy - dh / 2) * k, width: dw * k, height: dh * k };
   const regions = media.erase ?? [];
@@ -60,7 +63,7 @@ export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canv
       },
       () => {
         setDraft(null);
-        if (box.w > 0.01 && box.h > 0.01) updateErase(mediaId, (rs) => [...rs, { id: uid(), ...box, mode: 'blur' }]);
+        if (box.w > 0.01 && box.h > 0.01) updateErase(mediaId, (rs) => [...rs, mirror({ id: uid(), ...box, mode: 'blur' as const })]);
       },
     );
   };
@@ -69,6 +72,7 @@ export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canv
     e.stopPropagation();
     const el = (e.currentTarget as HTMLElement).closest('[data-frame]') as HTMLElement;
     const a = toUV(e, el);
+    const shown = mirror(r);
     let moved = false;
     track((ev) => {
       const b = toUV(ev, el);
@@ -84,9 +88,11 @@ export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canv
           rs.map((x) =>
             x.id !== r.id
               ? x
-              : mode === 'move'
-                ? { ...x, x: clamp(r.x + du, 0, 1 - r.w), y: clamp(r.y + dv, 0, 1 - r.h) }
-                : { ...x, w: clamp(r.w + du, 0.01, 1 - r.x), h: clamp(r.h + dv, 0.01, 1 - r.y) },
+              : mirror(
+                  mode === 'move'
+                    ? { ...x, x: clamp(shown.x + du, 0, 1 - r.w), y: clamp(shown.y + dv, 0, 1 - r.h) }
+                    : { ...x, x: shown.x, y: shown.y, w: clamp(shown.w + du, 0.01, 1 - shown.x), h: clamp(shown.h + dv, 0.01, 1 - shown.y) },
+                ),
           ),
         false,
       );
@@ -107,7 +113,7 @@ export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canv
           <div
             key={r.id}
             className="group absolute cursor-move rounded-sm border-2 border-coral bg-coral/15"
-            style={box(r)}
+            style={box(mirror(r))}
             onPointerDown={(e) => startEdit(e, r, 'move')}
           >
             <span className="absolute -top-5 left-0 rounded bg-coral px-1 text-[10px] font-bold text-white">{i + 1}</span>

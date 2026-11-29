@@ -13,6 +13,7 @@ import { Button, useToast } from '../components/ui';
 import { colorAlpha, ColorPicker, withAlpha } from '../components/ColorPicker';
 import { AudioExtras } from './AudioExtras';
 import { VocalsSection } from './VocalsSection';
+import { DetachAudio, FlipButtons } from './ClipTools';
 import { useEditor } from './store';
 import { TranslationField } from './TranslationField';
 
@@ -210,6 +211,7 @@ export function Inspector() {
             </Section>
             <Section title="音量">
               <Slider label="原音音量" value={Math.round(clip.volume * 100)} min={0} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => update({ volume: v / 100 })} />
+              <DetachAudio key={clip.id} clip={clip} media={m} />
             </Section>
             <VocalsSection key={clip.id} clip={clip} media={m} />
           </>
@@ -556,6 +558,7 @@ function FrameSection({ clipId, kind = 'clip' }: { clipId: string; kind?: 'clip'
         </Button>
       )}
       <p className="mt-3 text-[11px] text-ink-mute">也可以直接在預覽畫面上拖曳影片調整位置。{canReframe && '智能取景會依畫面動態自動找出重點位置，裁成「填滿畫面」時不再永遠置中。'}</p>
+      <FlipButtons transform={tf} onChange={(patch) => set(patch, true)} />
     </Section>
   );
 }

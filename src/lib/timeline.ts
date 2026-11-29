@@ -293,6 +293,7 @@ export const strip = (p: PlacedClip): VideoClip => ({
   motion: p.motion,
   beauty: p.beauty,
   denoise: p.denoise,
+  vocals: p.vocals,
 });
 
 type Range = [number, number];

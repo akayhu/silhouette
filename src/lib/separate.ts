@@ -12,7 +12,7 @@ export interface SeparateProgress {
 }
 
 /** 讀出素材 [from, to] 的聲音。分段解碼，大影片不用整支載進記憶體 */
-async function readRange(url: string, from: number, to: number): Promise<AudioBuffer> {
+export async function readRange(url: string, from: number, to: number): Promise<AudioBuffer> {
   const length = Math.max(1, Math.round((to - from) * SAMPLE_RATE));
   const ctx = new OfflineAudioContext(2, length, SAMPLE_RATE);
   const play = (buffer: AudioBuffer, at: number, offset = 0) => {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
-import { AudioLines, Film, Flag, ImageIcon, Layers, Lock, LockOpen, Redo2, Smile, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut, Pause, Play } from 'lucide-react';
+import { AudioLines, Film, Flag, ImageIcon, Layers, Lock, LockOpen, Redo2, Smile, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut, Pause, Play, Camera, Copy, Snowflake } from 'lucide-react';
 import type { TrimSide } from '../lib/timeline';
 import { BeatTicks } from './FadeHandles';
 import { projectBeatTimes } from '../lib/beats';
@@ -66,7 +66,7 @@ function TrimIcon({ side }: { side: TrimSide }) {
   );
 }
 
-export function Timeline({ height, seek, split, trim, remove, togglePlay, onCover, addMarker }: { height: number; seek: (t: number) => void; split: () => void; trim: (side: TrimSide) => void; remove: () => void; togglePlay: () => void; onCover: () => void; addMarker: () => void }) {
+export function Timeline({ height, seek, split, trim, remove, togglePlay, onCover, addMarker, duplicate, freeze, snapshot }: { height: number; seek: (t: number) => void; split: () => void; trim: (side: TrimSide) => void; remove: () => void; togglePlay: () => void; onCover: () => void; addMarker: () => void; duplicate: () => void; freeze: () => void; snapshot: () => void }) {
   const coverThumb = useEditor((s) => s.data.cover?.thumb);
   const data = useEditor((s) => s.data);
   const zoom = useEditor((s) => s.zoom);
@@ -534,6 +534,15 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
         <span className="mx-1 h-5 w-px bg-line" />
         <IconBtn label="分割（⌘B）" onClick={split}>
           <SquareSplitHorizontal className="size-4" />
+        </IconBtn>
+        <IconBtn label="重複選取的項目（⌘D）" onClick={duplicate}>
+          <Copy className="size-4" />
+        </IconBtn>
+        <IconBtn label="定格：把目前畫面停住幾秒" onClick={freeze}>
+          <Snowflake className="size-4" />
+        </IconBtn>
+        <IconBtn label="把目前畫面存成圖片" onClick={snapshot}>
+          <Camera className="size-4" />
         </IconBtn>
         <IconBtn label="向左裁剪：剪掉播放頭左邊（Q）" onClick={() => trim('left')}>
           <TrimIcon side="left" />

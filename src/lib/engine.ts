@@ -495,13 +495,18 @@ export class Engine {
     else {
       const cover = Math.max(W / sw, H / sh);
       ctx.filter = `blur(${Math.round(W / 24)}px) brightness(0.9) ${css}`;
-      ctx.drawImage(el, (W - sw * cover) / 2 - 20, (H - sh * cover) / 2 - 20, sw * cover + 40, sh * cover + 40);
+      ctx.save();
+      // 模糊背景跟著翻轉，才和前景是同一個方向
+      ctx.translate(W / 2, H / 2);
+      ctx.scale(tf.flipX ? -1 : 1, tf.flipY ? -1 : 1);
+      ctx.drawImage(el, (-sw * cover) / 2 - 20, (-sh * cover) / 2 - 20, sw * cover + 40, sh * cover + 40);
+      ctx.restore();
     }
     ctx.filter = css || 'none';
     const mo = motionAt(clip.motion, this.time - clip.start, clip.end - clip.start);
     ctx.translate(cx + mo.dx * W, cy + mo.dy * H);
     ctx.rotate((tf.rotation * Math.PI) / 180);
-    ctx.scale(mo.scale, mo.scale);
+    ctx.scale(mo.scale * (tf.flipX ? -1 : 1), mo.scale * (tf.flipY ? -1 : 1));
     ctx.drawImage(el, -dw / 2, -dh / 2, dw, dh);
     ctx.filter = 'none';
     drawFilterOverlays(ctx, -dw / 2, -dh / 2, dw, dh, fp, this.time);
@@ -535,6 +540,7 @@ export class Engine {
     ctx.globalAlpha = o.opacity;
     ctx.translate(cx, cy);
     ctx.rotate((tf.rotation * Math.PI) / 180);
+    ctx.scale(tf.flipX ? -1 : 1, tf.flipY ? -1 : 1);
     ctx.filter = filterCss(fp) || 'none';
     ctx.drawImage(el, -dw / 2, -dh / 2, dw, dh);
     ctx.filter = 'none';

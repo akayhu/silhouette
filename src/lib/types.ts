@@ -94,6 +94,9 @@ export interface ClipTransform {
   scale: number;
   rotation: number;
   fit: 'contain' | 'cover';
+  /** 左右／上下翻轉 */
+  flipX?: boolean;
+  flipY?: boolean;
   /** 分割畫面版型用：把這個片段的畫面限制在畫布的這個矩形內（0–1 比例），避免「填滿畫面」時蓋到別的區域 */
   clipRegion?: { x: number; y: number; w: number; h: number };
 }

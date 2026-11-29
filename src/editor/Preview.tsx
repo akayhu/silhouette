@@ -242,7 +242,7 @@ export function Preview({
             type="button"
             onClick={() => setZoom(1)}
             title="還原成符合畫面"
-            className="w-11 rounded-lg py-1 text-center text-[11px] font-bold text-ink-soft tabular-nums hover:bg-sunken hover:text-ink"
+            className="h-8 w-11 rounded-lg text-center text-[11px] font-bold text-ink-soft tabular-nums hover:bg-sunken hover:text-ink"
           >
             {Math.round(zoom * 100)}%
           </button>
@@ -262,7 +262,7 @@ export function Preview({
               onClick={() => set(!on)}
               aria-pressed={on}
               title={title}
-              className={`flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-bold transition ${on ? 'bg-ink text-white' : 'text-ink-soft hover:bg-surface hover:text-ink'}`}
+              className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-bold transition ${on ? 'bg-ink text-white' : 'text-ink-soft hover:bg-surface hover:text-ink'}`}
             >
               <Icon className="size-3.5" /> {label}
             </button>

@@ -640,7 +640,7 @@ function AspectPicker({ value, onChange }: { value: Aspect; onChange: (a: Aspect
         <button
           key={a}
           onClick={() => onChange(a)}
-          className={`rounded-[10px] px-2.5 py-1.5 text-xs font-bold transition ${value === a ? 'bg-surface text-ink shadow-card' : 'text-ink-soft hover:text-ink'}`}
+          className={`h-8 min-w-9 rounded-[10px] px-2.5 text-xs font-bold transition ${value === a ? 'bg-surface text-ink shadow-card' : 'text-ink-soft hover:text-ink'}`}
         >
           {a}
         </button>

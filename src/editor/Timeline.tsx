@@ -646,7 +646,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
             {/* 封面（仿剪映：放在主軌最前面） */}
             <button
               onClick={onCover}
-              className="absolute bottom-1.5 left-3 flex h-7 items-center gap-1 overflow-hidden rounded-md border border-line bg-surface pr-1.5 text-[11px] font-bold text-ink-soft hover:border-brand hover:text-brand"
+              className="absolute bottom-1.5 left-2 flex h-8 items-center gap-1 overflow-hidden rounded-md border border-line bg-surface pr-1.5 text-[11px] font-bold text-ink-soft hover:border-brand hover:text-brand"
               title={coverThumb ? '編輯封面' : '設定封面'}
             >
               {coverThumb ? <img src={coverThumb} alt="" className="h-full w-5 object-cover" /> : <ImageIcon className="ml-1.5 size-3.5" />}
@@ -928,7 +928,7 @@ function TrackLabel({
   const name = trackLabel(track);
   return (
     <div
-      className={`group/track flex items-center gap-1 border-b border-line/60 pr-1 pl-3 ${h} ${locked ? 'text-ink-mute' : ''}`} style={style}>
+      className={`group/track flex items-center gap-1 border-b border-line/60 pr-1 pl-2 ${h} ${locked ? 'text-ink-mute' : ''}`} style={style}>
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {onToggleMute && (
@@ -938,11 +938,11 @@ function TrackLabel({
           title={muted ? `取消靜音：${name}` : `靜音：${name}`}
           aria-label={muted ? `取消靜音：${name}` : `靜音：${name}`}
           aria-pressed={!!muted}
-          className={`grid size-5 shrink-0 place-items-center rounded-md transition ${
+          className={`grid size-6 shrink-0 place-items-center rounded-md transition ${
             muted ? 'bg-brand-soft text-brand' : 'text-ink-mute hover:bg-sunken hover:text-ink'
           } ${locked ? 'pointer-events-none' : ''}`}
         >
-          {muted ? <VolumeX className="size-3" /> : <Volume2 className="size-3" />}
+          {muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
         </button>
       )}
       <button
@@ -950,11 +950,11 @@ function TrackLabel({
         title={locked ? `解鎖${name}` : `鎖定${name}`}
         aria-label={locked ? `解鎖${name}` : `鎖定${name}`}
         aria-pressed={locked}
-        className={`grid size-5 shrink-0 place-items-center rounded-md transition ${
+        className={`grid size-6 shrink-0 place-items-center rounded-md transition ${
           locked ? 'bg-brand-soft text-brand' : 'text-ink-mute hover:bg-sunken hover:text-ink'
         }`}
       >
-        {locked ? <Lock className="size-3" /> : <LockOpen className="size-3" />}
+        {locked ? <Lock className="size-3.5" /> : <LockOpen className="size-3.5" />}
       </button>
     </div>
   );

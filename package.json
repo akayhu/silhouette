@@ -8,6 +8,7 @@
     "server": "node server/index.mjs",
     "build": "tsc -b && vite build && vite build --ssr src/entry-server.tsx --outDir dist-ssr && node scripts/prerender.mjs",
     "typecheck": "tsc -b --noEmit",
+    "test:e2e": "npm run build && node tests/e2e/export.mjs",
     "create-admin": "node scripts/create-admin.mjs",
     "seed-demo": "node scripts/seed-demo.mjs"
   },

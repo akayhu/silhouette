@@ -14,6 +14,8 @@ import { colorAlpha, ColorPicker, withAlpha } from '../components/ColorPicker';
 import { AudioExtras } from './AudioExtras';
 import { VocalsSection } from './VocalsSection';
 import { DetachAudio, FlipButtons } from './ClipTools';
+import { cropRect } from '../lib/pose';
+import { ChromaSection, CropSection, CurveControls, KeyframeSection, ReverseButton } from './AdvancedClip';
 import { useEditor } from './store';
 import { TranslationField } from './TranslationField';
 
@@ -131,7 +133,7 @@ function StyleDefaultButtons({ style }: { style: CaptionStyle }) {
   );
 }
 
-export function Inspector() {
+export function Inspector({ seek }: { seek: (t: number) => void }) {
   const selection = useEditor((s) => s.selection);
   const selected = useEditor((s) => s.selected);
   const data = useEditor((s) => s.data);
@@ -180,6 +182,9 @@ export function Inspector() {
           </div>
         </Section>
         <FrameSection clipId={clip.id} />
+        <CropSection kind="clip" id={clip.id} />
+        <KeyframeSection kind="clip" id={clip.id} seek={seek} />
+        <ChromaSection kind="clip" id={clip.id} />
         <Section title="分割畫面版型">
           <div className="grid grid-cols-2 gap-1.5">
             {SPLIT_PRESETS.map((p) => (
@@ -208,6 +213,8 @@ export function Inspector() {
           <>
             <Section title="變速">
               <Chips options={SPEEDS.map((s) => ({ id: s, label: `${s}x` }))} value={clip.speed} onChange={(speed) => commit((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, speed } : c)) }))} />
+              <CurveControls clip={clip} />
+              <ReverseButton key={clip.id} clip={clip} media={m} />
             </Section>
             <Section title="音量">
               <Slider label="原音音量" value={Math.round(clip.volume * 100)} min={0} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => update({ volume: v / 100 })} />
@@ -231,7 +238,7 @@ export function Inspector() {
   }
 
   if (selection.type === 'sticker') return <StickerInspector id={selection.id} />;
-  if (selection.type === 'overlay') return <OverlayInspector id={selection.id} />;
+  if (selection.type === 'overlay') return <OverlayInspector id={selection.id} seek={seek} />;
 
   if (selection.type === 'audio') {
     const a = data.audio.find((x) => x.id === selection.id);
@@ -484,8 +491,7 @@ function FrameSection({ clipId, kind = 'clip' }: { clipId: string; kind?: 'clip'
   };
   // 依實際畫面大小推算靠邊時的位移，讓「靠右」剛好貼齊右邊
   const { width: W, height: H } = aspectSize(aspect, 1080);
-  const sw = media?.width ?? W;
-  const sh = media?.height ?? H;
+  const { sw, sh } = cropRect(tf.crop, media?.width ?? W, media?.height ?? H);
   const base = tf.fit === 'cover' ? Math.max(W / sw, H / sh) : Math.min(W / sw, H / sh);
   const edgeX = (1 - (sw * base * tf.scale) / W) / 2;
   const edgeY = (1 - (sh * base * tf.scale) / H) / 2;
@@ -789,7 +795,7 @@ function StickerInspector({ id }: { id: string }) {
   );
 }
 
-function OverlayInspector({ id }: { id: string }) {
+function OverlayInspector({ id, seek }: { id: string; seek: (t: number) => void }) {
   const o = useEditor((s) => s.data.overlays.find((x) => x.id === id));
   const media = useEditor((s) => s.data.media.find((m) => m.id === o?.mediaId));
   const lanes = useEditor((s) => overlayLaneCount(s.data.overlays));
@@ -817,6 +823,9 @@ function OverlayInspector({ id }: { id: string }) {
         <p className="mt-2 text-[11px] text-ink-mute">上層的畫面會蓋在下層上面；也可以在時間軸上下拖曳換層。</p>
       </Section>
       <FrameSection clipId={o.id} kind="overlay" />
+      <CropSection kind="overlay" id={o.id} />
+      <KeyframeSection kind="overlay" id={o.id} seek={seek} />
+      <ChromaSection kind="overlay" id={o.id} />
       <Section title="外觀">
         <Slider label="透明度" value={Math.round(o.opacity * 100)} min={5} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />
       </Section>

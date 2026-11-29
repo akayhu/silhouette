@@ -47,7 +47,11 @@ export function sliceProject(input: ProjectData, start: number, end: number): Pr
   const overlays = d.overlays.flatMap((o) => sliceOverlay(o, from, to) ?? []);
   const result = { ...cut, audio, overlays };
   const used = new Set([...result.clips, ...result.audio, ...result.overlays].map((c) => c.mediaId));
-  for (const c of result.clips) if (c.vocals) used.add(c.vocals.mediaId);
+  for (const c of result.clips) {
+    if (c.vocals) used.add(c.vocals.mediaId);
+    // 倒放的片段要留著原素材才能還原
+    if (c.reversed) used.add(c.reversed.mediaId);
+  }
   const out = { ...result, media: result.media.filter((m) => used.has(m.id)) };
   return { ...out, duration: Math.max(totalDuration(out), mainDuration(out.clips)) };
 }

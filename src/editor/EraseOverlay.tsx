@@ -32,7 +32,13 @@ export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canv
   // 框存的是原始畫面座標；畫面翻轉時，螢幕上的位置要鏡射（鏡射兩次回到原值）
   const mirror = <T extends { x: number; y: number; w: number; h: number }>(r: T): T => ({ ...r, x: tf.flipX ? 1 - r.x - r.w : r.x, y: tf.flipY ? 1 - r.y - r.h : r.y });
   const k = cssW / canvasW;
-  const frame = { left: (cx - dw / 2) * k, top: (cy - dh / 2) * k, width: dw * k, height: dh * k };
+  // 框是相對整張原始畫面的，裁切過要推回裁切前的範圍（翻轉時左右對調）
+  const crop = tf.crop ?? { l: 0, t: 0, r: 0, b: 0 };
+  const fullW = dw / (1 - crop.l - crop.r);
+  const fullH = dh / (1 - crop.t - crop.b);
+  const left = cx - dw / 2 - (tf.flipX ? crop.r : crop.l) * fullW;
+  const top = cy - dh / 2 - (tf.flipY ? crop.b : crop.t) * fullH;
+  const frame = { left: left * k, top: top * k, width: fullW * k, height: fullH * k };
   const regions = media.erase ?? [];
 
   const toUV = (e: { clientX: number; clientY: number }, el: HTMLElement) => {

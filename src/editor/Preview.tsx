@@ -4,6 +4,7 @@ import { formatTime } from '../lib/format';
 import { captionLocked, clipAt, layoutMain, overlayEnd, overlayTransform, transformOf } from '../lib/timeline';
 import { CenterLine, GuidesOverlay, usePreviewGuides } from './PreviewGuides';
 import { EraseOverlay } from './EraseOverlay';
+import { basePose, poseAt, setKeyframe } from '../lib/pose';
 import { captionBox, drawnRect, stickerPose } from '../lib/engine';
 import { useEditor } from './store';
 import { IconBtn } from './Editor';
@@ -141,12 +142,14 @@ export function Preview({
       .find((o) => {
         const m = st.data.media.find((x) => x.id === o.mediaId);
         if (!m?.width || !m.height) return false;
-        const r = drawnRect(overlayTransform(o), m.width, m.height, canvas.width, canvas.height);
+        const r = drawnRect({ ...overlayTransform(o), ...poseAt(o.keyframes, o.in + (st.time - o.start) * o.speed) }, m.width, m.height, canvas.width, canvas.height);
         return Math.abs(px - r.cx) < r.dw / 2 && Math.abs(py - r.cy) < r.dh / 2;
       });
     if (!hit) return false;
     st.select({ type: 'overlay', id: hit.id });
-    const start = overlayTransform(hit);
+    // 有關鍵影格的片段，拖曳是改播放頭這個時間點的關鍵影格
+    const source = hit.in + (st.time - hit.start) * hit.speed;
+    const start = { ...overlayTransform(hit), ...poseAt(hit.keyframes, source) };
     const x0 = e.clientX;
     const y0 = e.clientY;
     let moved = false;
@@ -158,7 +161,16 @@ export function Preview({
       }
       const x = start.x + (ev.clientX - x0) / rect.width;
       const y = start.y + (ev.clientY - y0) / rect.height;
-      useEditor.getState().live((d) => ({ ...d, overlays: d.overlays.map((o) => (o.id === hit.id ? { ...o, transform: { ...overlayTransform(o), x, y } } : o)) }));
+      useEditor.getState().live((d) => ({
+        ...d,
+        overlays: d.overlays.map((o) =>
+          o.id !== hit.id
+            ? o
+            : o.keyframes?.length
+              ? { ...o, keyframes: setKeyframe(o.keyframes, source, { x, y }, basePose(overlayTransform(o), o.opacity)) }
+              : { ...o, transform: { ...overlayTransform(o), x, y } },
+        ),
+      }));
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -181,7 +193,8 @@ export function Preview({
     const rect = e.currentTarget.getBoundingClientRect();
     const x0 = e.clientX;
     const y0 = e.clientY;
-    const start = clip ? transformOf(clip) : null;
+    const source = clip ? clip.in + (st.time - clip.start) * clip.speed : 0;
+    const start = clip ? { ...transformOf(clip), ...poseAt(clip.keyframes, source) } : null;
     let moved = false;
     const move = (ev: PointerEvent) => {
       if (!clip || !start) return;
@@ -196,7 +209,13 @@ export function Preview({
       const y = snap(start.y + (ev.clientY - y0) / rect.height);
       useEditor.getState().live((d) => ({
         ...d,
-        clips: d.clips.map((c) => (c.id === clip.id ? { ...c, transform: { ...transformOf(c), x, y } } : c)),
+        clips: d.clips.map((c) =>
+          c.id !== clip.id
+            ? c
+            : c.keyframes?.length
+              ? { ...c, keyframes: setKeyframe(c.keyframes, source, { x, y }, basePose(transformOf(c))) }
+              : { ...c, transform: { ...transformOf(c), x, y } },
+        ),
       }));
     };
     const up = () => {

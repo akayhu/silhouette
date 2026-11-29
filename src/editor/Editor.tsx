@@ -464,7 +464,7 @@ export default function Editor() {
   const inspectorPanel = (
     <aside className="min-w-0 flex-1 overflow-y-auto bg-surface">
       <div className="mx-auto h-full max-w-xl">
-        <Inspector />
+        <Inspector seek={seek} />
       </div>
     </aside>
   );

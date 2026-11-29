@@ -88,6 +88,29 @@ export interface EraseRegion {
 
 /** 主軌（影片／圖片）採磁吸排列，start 由前面片段的長度推算 */
 /** 畫面在預覽中的擺放方式；x、y 為相對畫布中心的位移（畫布寬高的比例） */
+export interface ClipCrop {
+  l: number;
+  t: number;
+  r: number;
+  b: number;
+}
+
+/** 某個素材時間（秒）的畫面位置、大小、角度、不透明度 */
+export interface Keyframe {
+  t: number;
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  opacity: number;
+}
+
+export interface ClipChroma {
+  color: string;
+  similarity: number;
+  smooth: number;
+}
+
 export interface ClipTransform {
   x: number;
   y: number;
@@ -97,6 +120,8 @@ export interface ClipTransform {
   /** 左右／上下翻轉 */
   flipX?: boolean;
   flipY?: boolean;
+  /** 裁掉原始畫面四邊的比例 */
+  crop?: ClipCrop;
   /** 分割畫面版型用：把這個片段的畫面限制在畫布的這個矩形內（0–1 比例），避免「填滿畫面」時蓋到別的區域 */
   clipRegion?: { x: number; y: number; w: number; h: number };
 }
@@ -148,6 +173,13 @@ export interface VideoClip {
   /** 去掉背景音樂後的人聲（涵蓋素材 [from, to] 秒）；off 表示暫時改回原聲 */
   vocals?: { mediaId: string; from: number; to: number; off?: boolean };
   denoise?: ClipDenoise;
+  keyframes?: Keyframe[];
+  /** 綠幕摳像 */
+  chroma?: ClipChroma;
+  /** 曲線變速：同一組的幾小段，speed 是套用前的倍速 */
+  curve?: { id: string; speed: number; preset: string };
+  /** 倒放中：原本的素材和範圍 */
+  reversed?: { mediaId: string; from: number; to: number; vocals?: { mediaId: string; from: number; to: number; off?: boolean } };
 }
 
 /** 音訊軌可自由擺放 */
@@ -246,6 +278,8 @@ export interface OverlayClip {
   beauty?: ClipBeauty;
   /** 自動 B-roll 加的空鏡（重新套用時會先移除；使用者自己疊的不動） */
   role?: 'broll';
+  keyframes?: Keyframe[];
+  chroma?: ClipChroma;
 }
 
 export interface StickerItem {

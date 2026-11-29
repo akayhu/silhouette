@@ -1,3 +1,5 @@
+import { applyChroma } from './chroma';
+import { cropRect, poseAt } from './pose';
 import { vocalsMedia } from './vocals';
 import { drawBackdrop } from './backdrop';
 import type { Caption, ClipMotion, ClipTransform, MediaItem, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
@@ -475,16 +477,22 @@ export class Engine {
   /** 畫一個片段的畫面：模糊背景＋依畫面設定擺放的影像（含去浮水印） */
   private drawClip(ctx: CanvasRenderingContext2D, clip: PlacedClip, source: { el: CanvasImageSource; size: [number, number] }, W: number, H: number) {
     const [sw, sh] = source.size;
-    const tf = transformOf(clip);
+    const pose = poseAt(clip.keyframes, clip.in + (this.time - clip.start) * clip.speed);
+    const tf = { ...transformOf(clip), ...pose };
     const { cx, cy, dw, dh } = drawnRect(tf, sw, sh, W, H);
+    // 去浮水印、美肌、摳像處理的是整張畫面，大小要依裁切前換算
+    const fullW = dw / cropRect(tf.crop, 1, 1).sw;
+    const fullH = dh / cropRect(tf.crop, 1, 1).sh;
     // 去浮水印：以輸出大小處理（不超過原始解析度），預覽與匯出都套用
     let el: CanvasImageSource = source.el;
     const regions = this.mediaById.get(clip.mediaId)?.erase;
     if (regions?.length && !this.bypassErase) {
-      el = applyErase(source.el, Math.max(2, Math.round(Math.min(sw, dw))), Math.max(2, Math.round(Math.min(sh, dh))), regions);
+      el = applyErase(source.el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), regions);
     }
     // 美肌：在 GPU 上處理，尺寸同去浮水印（不超過原始解析度）
-    if (isBeautyOn(clip.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, dw))), Math.max(2, Math.round(Math.min(sh, dh))), clip.beauty!);
+    if (isBeautyOn(clip.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.beauty!);
+    if (clip.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.chroma);
+    const from = sourceRect(el, tf.crop);
     // 濾鏡：CSS 濾鏡處理亮度／對比／飽和等，其餘用疊加層
     const fp = resolveFilter(clip.filter);
     const css = filterCss(fp);
@@ -492,14 +500,18 @@ export class Engine {
     applyClipRegion(ctx, tf.clipRegion, W, H);
     // 背景：使用者選了純色／漸層／圓點就畫它；沒選就把同一畫面放大模糊，避免黑邊
     if (this.data?.backdrop) drawBackdrop(ctx, this.data.backdrop, W, H);
-    else {
+    else if (clip.chroma) {
+      // 摳掉的地方不能再墊同一個畫面（綠色又會出現）
+      ctx.fillStyle = '#111';
+      ctx.fillRect(0, 0, W, H);
+    } else {
       const cover = Math.max(W / sw, H / sh);
       ctx.filter = `blur(${Math.round(W / 24)}px) brightness(0.9) ${css}`;
       ctx.save();
       // 模糊背景跟著翻轉，才和前景是同一個方向
       ctx.translate(W / 2, H / 2);
       ctx.scale(tf.flipX ? -1 : 1, tf.flipY ? -1 : 1);
-      ctx.drawImage(el, (-sw * cover) / 2 - 20, (-sh * cover) / 2 - 20, sw * cover + 40, sh * cover + 40);
+      ctx.drawImage(el, ...from, (-sw * cover) / 2 - 20, (-sh * cover) / 2 - 20, sw * cover + 40, sh * cover + 40);
       ctx.restore();
     }
     ctx.filter = css || 'none';
@@ -507,7 +519,8 @@ export class Engine {
     ctx.translate(cx + mo.dx * W, cy + mo.dy * H);
     ctx.rotate((tf.rotation * Math.PI) / 180);
     ctx.scale(mo.scale * (tf.flipX ? -1 : 1), mo.scale * (tf.flipY ? -1 : 1));
-    ctx.drawImage(el, -dw / 2, -dh / 2, dw, dh);
+    ctx.globalAlpha *= pose?.opacity ?? 1;
+    ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
     ctx.filter = 'none';
     drawFilterOverlays(ctx, -dw / 2, -dh / 2, dw, dh, fp, this.time);
     ctx.restore();
@@ -526,23 +539,27 @@ export class Engine {
   /** 疊加片段：不畫模糊背景，依位置／縮放／旋轉／透明度直接疊上去 */
   private drawOverlay(ctx: CanvasRenderingContext2D, o: OverlayClip, source: { el: CanvasImageSource; size: [number, number] }, W: number, H: number) {
     const [sw, sh] = source.size;
-    const tf = overlayTransform(o);
+    const pose = poseAt(o.keyframes, o.in + (this.time - o.start) * o.speed);
+    const tf = { ...overlayTransform(o), ...pose };
     const { cx, cy, dw, dh } = drawnRect(tf, sw, sh, W, H);
+    const fullW = dw / cropRect(tf.crop, 1, 1).sw;
+    const fullH = dh / cropRect(tf.crop, 1, 1).sh;
     let el: CanvasImageSource = source.el;
     const regions = this.mediaById.get(o.mediaId)?.erase;
     if (regions?.length && !this.bypassErase) {
-      el = applyErase(source.el, Math.max(2, Math.round(Math.min(sw, dw))), Math.max(2, Math.round(Math.min(sh, dh))), regions);
+      el = applyErase(source.el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), regions);
     }
-    if (isBeautyOn(o.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, dw))), Math.max(2, Math.round(Math.min(sh, dh))), o.beauty!);
+    if (isBeautyOn(o.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.beauty!);
+    if (o.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.chroma);
     const fp = resolveFilter(o.filter);
     ctx.save();
     applyClipRegion(ctx, tf.clipRegion, W, H);
-    ctx.globalAlpha = o.opacity;
+    ctx.globalAlpha = pose?.opacity ?? o.opacity;
     ctx.translate(cx, cy);
     ctx.rotate((tf.rotation * Math.PI) / 180);
     ctx.scale(tf.flipX ? -1 : 1, tf.flipY ? -1 : 1);
     ctx.filter = filterCss(fp) || 'none';
-    ctx.drawImage(el, -dw / 2, -dh / 2, dw, dh);
+    ctx.drawImage(el, ...sourceRect(el, tf.crop), -dw / 2, -dh / 2, dw, dh);
     ctx.filter = 'none';
     drawFilterOverlays(ctx, -dw / 2, -dh / 2, dw, dh, fp, this.time);
     ctx.restore();
@@ -884,9 +901,18 @@ export function motionAt(motion: ClipMotion | undefined, local: number, length: 
   }
 }
 
-export function drawnRect(tf: ClipTransform, sw: number, sh: number, W: number, H: number) {
+export function drawnRect(tf: ClipTransform, width: number, height: number, W: number, H: number) {
+  // 裁切後大小依剩下的那塊算
+  const { sw, sh } = cropRect(tf.crop, width, height);
   const base = tf.fit === 'cover' ? Math.max(W / sw, H / sh) : Math.min(W / sw, H / sh);
   return { cx: W / 2 + tf.x * W, cy: H / 2 + tf.y * H, dw: sw * base * tf.scale, dh: sh * base * tf.scale };
+}
+
+/** drawImage 要取的來源範圍（像素）。影片、圖片、畫布的尺寸屬性名稱各不相同 */
+function sourceRect(el: CanvasImageSource, crop: ClipTransform['crop']): [number, number, number, number] {
+  const x = el as Partial<{ videoWidth: number; videoHeight: number; naturalWidth: number; naturalHeight: number; displayWidth: number; displayHeight: number; width: number; height: number }>;
+  const { sx, sy, sw, sh } = cropRect(crop, x.videoWidth || x.naturalWidth || x.displayWidth || Number(x.width), x.videoHeight || x.naturalHeight || x.displayHeight || Number(x.height));
+  return [sx, sy, sw, sh];
 }
 
 /** 分割畫面版型：把畫面裁剪在指定矩形內，避免「填滿畫面」時蓋到隔壁區域（來源長寬比跟區域差很多時尤其需要） */

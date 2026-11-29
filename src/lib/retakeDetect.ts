@@ -11,6 +11,14 @@ const RETAKE_WINDOW = 20;
 const SIMILAR_THRESHOLD = 0.6;
 /** 太短的句子（「嗯」「對」之類）很容易誤判相似，不列入比對 */
 const MIN_CHARS = 3;
+/**
+ * 問句要幾乎一樣才算重講：訪談、快問快答常用同一個句型問不同的事
+ * （「那這樣子需要先花錢嗎」「那這樣子要存貨嗎」），用一般門檻會把正常提問剪掉。
+ */
+const QUESTION_THRESHOLD = 0.85;
+/** 不帶內容的起頭語；比對前先拿掉，才不會只因為開場白一樣就判定相似 */
+const OPENERS = /^(?:那麼|那這樣子?|那樣子?|這樣子?|然後|所以|就是|那個|那|欸|嗯|啊)+/;
+const isQuestion = (s: string) => /(?:[嗎呢嘛]|[?？])[。！!」\s]*$/.test(s.trim()) || /[嗎呢][?？]/.test(s);
 
 function levenshtein(a: string, b: string): number {
   const n = a.length;
@@ -30,6 +38,14 @@ function levenshtein(a: string, b: string): number {
 
 const normalize = (s: string) => s.replace(/[\s，,。.！!？?、；;：:]/g, '');
 
+/** 拿掉起頭語後比內容；剩下的內容太短就不算相似 */
+function compare(a: string, b: string) {
+  const x = a.replace(OPENERS, '');
+  const y = b.replace(OPENERS, '');
+  if (x.length < MIN_CHARS || y.length < MIN_CHARS) return 0;
+  return 1 - levenshtein(x, y) / Math.max(x.length, y.length);
+}
+
 export interface RetakePair {
   /** 前一次（NG，建議剪掉）在 segments 裡的索引 */
   earlierIndex: number;
@@ -48,8 +64,9 @@ export function findRetakes(segments: Segment[]): RetakePair[] {
       if (segments[j].start - segments[i].end > RETAKE_WINDOW) break;
       const b = normalize(segments[j].text);
       if (b.length < MIN_CHARS) continue;
-      const similarity = 1 - levenshtein(a, b) / Math.max(a.length, b.length);
-      if (similarity >= SIMILAR_THRESHOLD) {
+      const similarity = a === b ? 1 : compare(a, b);
+      const need = isQuestion(segments[i].text) || isQuestion(segments[j].text) ? QUESTION_THRESHOLD : SIMILAR_THRESHOLD;
+      if (similarity >= need) {
         pairs.push({ earlierIndex: i, laterIndex: j, similarity });
         break; // 找到一次重錄就好，不用再跟更後面的句子比
       }

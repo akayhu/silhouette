@@ -42,3 +42,22 @@ test('findRetakes：一次重錄抓到就好，不會跟更後面的句子重複
   assert.equal(pairs.length, 2);
   assert.deepEqual(pairs.map((p) => [p.earlierIndex, p.laterIndex]), [[0, 1], [1, 2]]);
 });
+
+// 以下句子來自一支真實的快問快答影片
+test('findRetakes：同一個句型問不同的事，不能當成重講剪掉', () => {
+  const segments = [seg(14.7, 17.3, '那這樣子需要先花錢嗎?'), seg(18, 25, '如果你做蝦皮分潤當然不用先花錢啊'), seg(27.4, 28.4, '那這樣子要存貨嗎?')];
+  assert.deepEqual(mod.findRetakes(segments), []);
+  // 辨識結果沒有標點也一樣
+  assert.deepEqual(mod.findRetakes([seg(0, 2, '那這樣子需要先花錢嗎'), seg(8, 9, '那這樣子要存貨嗎')]), []);
+  assert.deepEqual(mod.findRetakes([seg(0, 2, '那這樣子上班族適合做嗎'), seg(4, 6, '那這樣子要拉人加入嗎')]), []);
+});
+
+test('findRetakes：真的把同一個問題或口號重講一次，還是抓得到', () => {
+  assert.equal(mod.findRetakes([seg(0, 2, '那我要怎麼一起做?'), seg(4, 6, '那我要怎麼一起做?')]).length, 1);
+  assert.equal(mod.findRetakes([seg(104, 108, '底下留言加一我傳完整資訊給你'), seg(111, 114, '底下留言加一我傳完整流程給你')]).length, 1);
+  assert.equal(mod.findRetakes([seg(0, 2, '那這樣子我們先看第一個重點'), seg(3, 5, '然後我們先看第一個重點')]).length, 1);
+});
+
+test('findRetakes：只有起頭語一樣、內容太短時不算相似', () => {
+  assert.deepEqual(mod.findRetakes([seg(0, 1, '那這樣子好'), seg(2, 3, '那這樣子對')]), []);
+});

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { ChevronDown, Loader2, Scale, Volume2, VolumeX } from 'lucide-react';
 import type { AudioClip, MediaItem, ProjectData, TrackKey } from '../../lib/types';
-import { audioCategoryOf } from '../../lib/timeline';
+import { audioCategoryOf, DUCK_AMOUNT } from '../../lib/timeline';
 import { applyLevelMatch, matchVoiceLevels } from '../../lib/levelMatch';
 import { Button, useToast } from '../../components/ui';
 import { useEditor } from '../store';
@@ -173,6 +173,39 @@ export function SoundMixer() {
           />
         ))}
       </div>
+      {tracks.some((a) => groupOfAudio(media.get(a.mediaId)) === 'music') && (
+        <div className="mt-4 border-t border-line pt-3">
+          <label className="flex items-center gap-2 text-xs font-bold">
+            <input
+              type="checkbox"
+              className="accent-brand"
+              checked={!data.duck?.off}
+              onChange={(e) => useEditor.getState().commit((d) => ({ ...d, duck: { ...d.duck, off: !e.target.checked } }))}
+            />
+            有人說話時自動壓低配樂
+          </label>
+          {!data.duck?.off && (
+            <label className="mt-2 block text-[11px] text-ink-mute">
+              <span className="flex justify-between">
+                <span>說話時配樂剩下</span>
+                <span className="font-semibold tabular-nums">{pct(data.duck?.amount ?? DUCK_AMOUNT)}</span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={80}
+                step={5}
+                aria-label="說話時配樂音量"
+                className="mt-1 w-full accent-brand"
+                value={Math.round((data.duck?.amount ?? DUCK_AMOUNT) * 100)}
+                onPointerDown={checkpoint}
+                onKeyDown={checkpoint}
+                onChange={(e) => live((d) => ({ ...d, duck: { ...d.duck, amount: Number(e.target.value) / 100 } }))}
+              />
+            </label>
+          )}
+        </div>
+      )}
       {voiceCount > 1 && (
         <Button variant="secondary" size="sm" className="mt-3 w-full" disabled={leveling} onClick={levelMatchVoices}>
           {leveling ? <Loader2 className="size-3.5 animate-spin" /> : <Scale className="size-3.5" />}

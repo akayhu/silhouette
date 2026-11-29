@@ -11,6 +11,7 @@ import { formatTime } from '../lib/format';
 import type { CaptionAnimation, CaptionShadow, CaptionStyle, ClipMotion, ClipTransform, OverlayClip, ProjectData, StickerAnimation, StickerItem } from '../lib/types';
 import { Button, useToast } from '../components/ui';
 import { colorAlpha, ColorPicker, withAlpha } from '../components/ColorPicker';
+import { AudioExtras } from './AudioExtras';
 import { useEditor } from './store';
 import { TranslationField } from './TranslationField';
 
@@ -250,6 +251,7 @@ export function Inspector() {
         <Section title="音量">
           <Slider label="音量" value={Math.round(a.volume * 100)} min={0} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => live((d) => ({ ...d, audio: d.audio.map((x) => (x.id === a.id ? { ...x, volume: v / 100 } : x)) }))} />
         </Section>
+        <AudioExtras key={a.id} clip={a} media={m} />
         <Section title="淡入淡出">
           <div className="space-y-3">
             <Slider label="淡入" value={a.fadeIn ?? 0} min={0} max={Math.min(5, clipLength(a) / 2)} step={0.1} format={(v) => (v ? `${v.toFixed(1)} 秒` : '無')} onStart={checkpoint} onChange={(v) => live((d) => ({ ...d, audio: d.audio.map((x) => (x.id === a.id ? { ...x, fadeIn: v } : x)) }))} />

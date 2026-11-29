@@ -55,3 +55,9 @@ export function applyLevelMatch(d: ProjectData, result: LevelMatchResult): Proje
   if (!result.volumes.size) return d;
   return { ...d, audio: d.audio.map((a) => (result.volumes.has(a.id) ? { ...a, volume: result.volumes.get(a.id)! } : a)) };
 }
+
+/** 單一段聲音拉到和配音相同目標音量需要的 volume；算不出來回傳 null */
+export async function voiceVolumeFor(media: MediaItem, clip: AudioClip): Promise<number | null> {
+  const rms = await clipRms(media, clip);
+  return rms === null ? null : Math.max(MIN_VOLUME, Math.min(MAX_VOLUME, TARGET_RMS / rms));
+}

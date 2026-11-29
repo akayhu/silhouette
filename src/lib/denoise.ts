@@ -74,7 +74,7 @@ export interface DenoiseChain {
   input: AudioNode;
   output: AudioNode;
   /** strength 0–100；0 時所有節點都設成接近不處理（維持圖的連接，不用重新接線） */
-  setStrength: (strength: number) => void;
+  setStrength: (strength: number, deEss?: boolean) => void;
 }
 
 /** 建一條降噪處理鏈：接在聲音來源和下一個節點（例如音量）中間。strength 可以隨時改變，不用重建。 */
@@ -93,19 +93,27 @@ export async function createDenoiseChain(ctx: BaseAudioContext): Promise<Denoise
   presence.Q.value = 1;
   presence.gain.value = 0;
 
-  highpass.connect(gate).connect(presence);
+  // 齒音（ㄙ、ㄘ、ㄒ）集中的頻段，需要時往下壓一點
+  const sibilance = ctx.createBiquadFilter();
+  sibilance.type = 'peaking';
+  sibilance.frequency.value = 7000;
+  sibilance.Q.value = 2;
+  sibilance.gain.value = 0;
+
+  highpass.connect(gate).connect(presence).connect(sibilance);
 
   const gateThreshold = gate.parameters.get('threshold')!;
   const gateStrength = gate.parameters.get('strength')!;
-  const setStrength = (strength: number) => {
+  const setStrength = (strength: number, deEss = false) => {
     const k = Math.min(1, Math.max(0, strength / 100));
     highpass.frequency.setTargetAtTime(20 + k * 80, ctx.currentTime, 0.05);
     presence.gain.setTargetAtTime(k * 3, ctx.currentTime, 0.05);
+    sibilance.gain.setTargetAtTime(deEss ? -5 : 0, ctx.currentTime, 0.05);
     gateThreshold.setValueAtTime(k > 0 ? 0.008 + k * 0.03 : 0, ctx.currentTime);
     gateStrength.setValueAtTime(k, ctx.currentTime);
   };
 
-  return { input: highpass, output: presence, setStrength };
+  return { input: highpass, output: sibilance, setStrength };
 }
 
 /** 把整段錄音跑過降噪鏈，直接烘進一個新的 WAV（錄音上字幕功能用，取代原始錄音檔） */

@@ -5,7 +5,7 @@ import type { Engine } from './engine';
 import { decodeAudio } from './media';
 import { AUDIO_BITRATE, videoBitrate, type ExportSettings } from './exportBitrate';
 import { timeStretch } from './timeStretch';
-import { audioCategoryOf, clipLength, duckGainAt, layoutMain, voiceActivityRanges } from './timeline';
+import { audioCategoryOf, clipLength, duckAmountOf, duckGainAt, layoutMain, voiceActivityRanges } from './timeline';
 import type { ProjectData } from './types';
 
 /**
@@ -125,7 +125,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
   limiter.attack.value = 0.003;
   limiter.release.value = 0.12;
   limiter.connect(ctx.destination);
-  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoiseStrength = 0) => {
+  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoiseStrength = 0, deEss = false) => {
     if (length <= 0 || at >= duration) return;
     const src = ctx.createBufferSource();
     // 變速要保持音高（和預覽一致）：先把用到的那段拉長或縮短，再用原速播放
@@ -144,7 +144,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
     shape(gain.gain);
     if (denoiseStrength > 0) {
       const chain = await createDenoiseChain(ctx);
-      chain.setStrength(denoiseStrength);
+      chain.setStrength(denoiseStrength, deEss);
       src.connect(chain.input);
       chain.output.connect(gain).connect(limiter);
     } else {
@@ -188,6 +188,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
   }
   // 配樂自動閃避：匯出跟預覽要用同一套規則，所以用同一個 duckGainAt 取樣出音量曲線
   const voiceRanges = voiceActivityRanges(data);
+  const duckAmount = duckAmountOf(data);
   for (const a of data.audio) {
     signal.throwIfAborted();
     const m = media.get(a.mediaId);
@@ -203,11 +204,11 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
         const STEP = 0.15;
         for (let local = 0; local <= len; local += STEP) {
           const tAbs = a.start + local;
-          const v = a.volume * Math.max(0, fadeAt(local)) * duckGainAt(voiceRanges, tAbs);
+          const v = a.volume * Math.max(0, fadeAt(local)) * duckGainAt(voiceRanges, tAbs, duckAmount);
           if (local === 0) g.setValueAtTime(v, tAbs);
           else g.linearRampToValueAtTime(v, tAbs);
         }
-        const v = a.volume * Math.max(0, fadeAt(len)) * duckGainAt(voiceRanges, a.start + len);
+        const v = a.volume * Math.max(0, fadeAt(len)) * duckGainAt(voiceRanges, a.start + len, duckAmount);
         g.linearRampToValueAtTime(v, a.start + len);
       } else {
         g.setValueAtTime(a.fadeIn ? 0 : a.volume, a.start);
@@ -217,7 +218,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
           g.linearRampToValueAtTime(0, a.start + len);
         }
       }
-    });
+    }, a.denoise?.strength ?? 0, a.denoise?.deEss);
   }
   signal.throwIfAborted();
   return ctx.startRendering();

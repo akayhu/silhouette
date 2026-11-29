@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
 import { AudioLines, Film, Flag, ImageIcon, Layers, Lock, LockOpen, Redo2, Smile, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut, Pause, Play } from 'lucide-react';
 import type { TrimSide } from '../lib/timeline';
+import { BeatTicks } from './FadeHandles';
+import { projectBeatTimes } from '../lib/beats';
+import { FadeHandles } from './FadeHandles';
+import { fadeFromDrag } from '../lib/fade';
 import { AudioWave, VideoWave } from './AudioWave';
 import { audioCategoryOf, captionLanes, captionTrackKey, clipLength, compactLanes, layoutMain, MIN_CLIP, moveMainClip, overlayEnd, overlayLaneCount, placeOverlayLane, trackLabel, trackOf } from '../lib/timeline';
 import { formatTime } from '../lib/format';
@@ -103,6 +107,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     data.overlays.forEach((o) => !skip(o.id) && pts.push(o.start, overlayEnd(o)));
     data.audio.forEach((a) => !skip(a.id) && pts.push(a.start, a.start + clipLength(a)));
     data.markers.forEach((m) => pts.push(m.time));
+    pts.push(...projectBeatTimes(data));
     return pts;
   };
   const snap = (t: number, pts: number[]) => {
@@ -340,6 +345,8 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     if (!press(e, { type: 'clip', id }, mode)) return;
     const orig = data.clips.find((c) => c.id === id)!;
     const m = media.get(orig.mediaId);
+    const from = placed.find((p) => p.id === id)?.start ?? 0;
+    const beats = projectBeatTimes(data);
     if (mode === 'move') {
       let lastDx = 0;
       drag(
@@ -366,8 +373,14 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
         clips: d.clips.map((c) => {
           if (c.id !== id) return c;
           if (isImage) return { ...c, out: Math.max(0.3, Math.min(600, orig.out + (mode === 'left' ? -dt : dt))) };
-          if (mode === 'left') return { ...c, in: Math.max(0, Math.min(orig.out - MIN_CLIP, orig.in + dt * orig.speed)) };
-          return { ...c, out: Math.min(m?.duration ?? orig.out, Math.max(orig.in + MIN_CLIP, orig.out + dt * orig.speed)) };
+          // 有開節拍標記時，讓這段的結尾（下一個剪接點）吸附到拍點
+          if (mode === 'left') {
+            const inPt = orig.in + dt * orig.speed;
+            const end = snap(from + (orig.out - inPt) / orig.speed, beats);
+            return { ...c, in: Math.max(0, Math.min(orig.out - MIN_CLIP, orig.out - (end - from) * orig.speed)) };
+          }
+          const end = snap(from + (orig.out + dt * orig.speed - orig.in) / orig.speed, beats);
+          return { ...c, out: Math.min(m?.duration ?? orig.out, Math.max(orig.in + MIN_CLIP, orig.in + (end - from) * orig.speed)) };
         }),
       })),
     );
@@ -435,6 +448,13 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+  };
+
+  // 拖音訊片段上緣的圓點調淡入淡出
+  const startFade = (e: RPointerEvent, id: string, side: 'fadeIn' | 'fadeOut') => {
+    if (!press(e, { type: 'audio', id }, 'left')) return;
+    const orig = data.audio.find((a) => a.id === id)!;
+    drag(e, (dt) => live((d) => ({ ...d, audio: d.audio.map((a) => (a.id === id ? { ...a, [side]: fadeFromDrag(orig, side, dt) } : a)) })));
   };
 
   // ---------- 音訊 ----------
@@ -794,6 +814,8 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                         onDown={(e, mode) => startAudio(e, a.id, mode)}
                       >
                         <AudioWave media={m} clip={a} width={clipLength(a) * zoom} />
+                        {a.beats && m?.beat && <BeatTicks clip={a} beat={m.beat} zoom={zoom} />}
+                        <FadeHandles clip={a} zoom={zoom} onDown={(e, side) => startFade(e, a.id, side)} />
                         <span className="relative truncate rounded bg-track-audio/85 px-1 text-[10px] font-bold text-[#0d6b52]">{m?.origin === 'tts' ? '🗣 ' : '♪ '}{m?.name}</span>
                       </Block>
                     );

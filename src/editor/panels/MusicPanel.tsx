@@ -41,7 +41,7 @@ const TABS: { id: Tab; label: string }[] = [
 /** 把音樂庫的曲目加到音訊軌：同一首只建立一次素材 */
 function addTrack(track: LibraryTrack) {
   const existing = useEditor.getState().data.media.find((m) => m.url === track.url);
-  const media: MediaItem = existing ?? { id: uid(), name: track.title, kind: 'audio', url: track.url, duration: track.duration, origin: 'library', peaks: track.peaks };
+  const media: MediaItem = existing ?? { id: uid(), name: track.title, kind: 'audio', url: track.url, duration: track.duration, origin: 'library', peaks: track.peaks, bpm: track.bpm ?? undefined };
   return placeAudio(media, track.category === 'music');
 }
 

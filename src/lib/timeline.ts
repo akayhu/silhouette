@@ -61,7 +61,10 @@ export interface DuckRange {
 }
 const DUCK_GAP = 0.4; // 間隔在這麼短的人聲片段合併成一段，避免配樂音量一直跳動
 const DUCK_RAMP = 0.25; // 淡入淡出到閃避音量的秒數，避免音量瞬間跳一下很突兀
-export const DUCK_AMOUNT = 0.35; // 閃避時配樂降到原音量的比例
+export const DUCK_AMOUNT = 0.35; // 閃避時配樂降到原音量的比例（預設）
+
+/** 這個專案閃避時配樂剩下的音量比例；關掉閃避就是 1（不壓低） */
+export const duckAmountOf = (d: Pick<ProjectData, 'duck'>) => (d.duck?.off ? 1 : Math.min(1, Math.max(0, d.duck?.amount ?? DUCK_AMOUNT)));
 
 /** 專案裡有人聲的時間範圍（合併相鄰很近的幾段） */
 export function voiceActivityRanges(d: Pick<ProjectData, 'captions' | 'audio' | 'media'>): DuckRange[] {
@@ -79,14 +82,14 @@ export function voiceActivityRanges(d: Pick<ProjectData, 'captions' | 'audio' | 
   return merged;
 }
 
-/** 某個時間點的配樂閃避增益（1 = 原音量，DUCK_AMOUNT = 完全閃避），邊界有淡入淡出不會跳音量 */
-export function duckGainAt(ranges: DuckRange[], t: number): number {
+/** 某個時間點的配樂閃避增益（1 = 原音量，amount = 完全閃避），邊界有淡入淡出不會跳音量 */
+export function duckGainAt(ranges: DuckRange[], t: number, amount = DUCK_AMOUNT): number {
   let gain = 1;
   for (const r of ranges) {
     let g = 1;
-    if (t >= r.start && t <= r.end) g = DUCK_AMOUNT;
-    else if (t < r.start && t >= r.start - DUCK_RAMP) g = DUCK_AMOUNT + (1 - DUCK_AMOUNT) * ((r.start - t) / DUCK_RAMP);
-    else if (t > r.end && t <= r.end + DUCK_RAMP) g = DUCK_AMOUNT + (1 - DUCK_AMOUNT) * ((t - r.end) / DUCK_RAMP);
+    if (t >= r.start && t <= r.end) g = amount;
+    else if (t < r.start && t >= r.start - DUCK_RAMP) g = amount + (1 - amount) * ((r.start - t) / DUCK_RAMP);
+    else if (t > r.end && t <= r.end + DUCK_RAMP) g = amount + (1 - amount) * ((t - r.end) / DUCK_RAMP);
     gain = Math.min(gain, g);
   }
   return gain;

@@ -11,6 +11,7 @@ import { Button, ProBadge, useToast } from '../../components/ui';
 import { Chips } from '../Inspector';
 import { ensureUnlocked } from '../locks';
 import { useEditor } from '../store';
+import { MicMeter } from './MicMeter';
 import { Teleprompter } from './Teleprompter';
 
 /** 錄音時讓畫面跟著播放（由編輯器提供） */
@@ -52,6 +53,10 @@ export function RecordCaption({ isPro, guard, playback }: { isPro: boolean; guar
   const [status, setStatus] = useState<string | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
+  /** 給音量表用（ref 改變不會重畫） */
+  const [micStream, setMicStream] = useState<MediaStream | null>(null);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [deviceId, setDeviceId] = useState('');
   const timer = useRef<number>(0);
   /** 取消或重錄時加一，讓還在倒數中的舊流程自己停下來 */
   const session = useRef(0);
@@ -75,11 +80,23 @@ export function RecordCaption({ isPro, guard, playback }: { isPro: boolean; guar
     }
     stream.current?.getTracks().forEach((t) => t.stop());
     stream.current = null;
+    setMicStream(null);
     if (holding.current) playbackRef.current.stop();
     holding.current = false;
   };
 
   useEffect(() => () => release(false), []);
+
+  // 麥克風清單：沒有給過權限前瀏覽器不會給名稱，第一次錄音後才看得到
+  const listDevices = async () => {
+    const all = await navigator.mediaDevices?.enumerateDevices?.().catch(() => []);
+    setDevices((all ?? []).filter((d) => d.kind === 'audioinput' && d.deviceId && d.label));
+  };
+  useEffect(() => {
+    void listDevices();
+    navigator.mediaDevices?.addEventListener?.('devicechange', listDevices);
+    return () => navigator.mediaDevices?.removeEventListener?.('devicechange', listDevices);
+  }, []);
 
   const tick = () => {
     clearInterval(timer.current);
@@ -106,9 +123,13 @@ export function RecordCaption({ isPro, guard, playback }: { isPro: boolean; guar
     // 第一次開麥克風可能要幾秒（或在等使用者按允許），先讓畫面有反應
     setPhase('opening');
     try {
-      const media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const media = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, ...(deviceId && devices.some((d) => d.deviceId === deviceId) ? { deviceId: { exact: deviceId } } : {}) },
+      });
       if (session.current !== mine) return media.getTracks().forEach((t) => t.stop());
       stream.current = media;
+      setMicStream(media);
+      void listDevices();
       holding.current = true;
       playbackRef.current.cue(at);
       if (countIn) {
@@ -302,8 +323,21 @@ export function RecordCaption({ isPro, guard, playback }: { isPro: boolean; guar
         )}
       </div>
 
+      {micStream && <MicMeter stream={micStream} />}
+
       {phase === 'idle' && !clip && (
         <>
+          {devices.length > 1 && (
+            <label className="mt-3 block">
+              <span className="mb-1 block text-xs font-semibold text-ink-soft">麥克風</span>
+              <select className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-sm" value={deviceId} onChange={(e) => setDeviceId(e.target.value)}>
+                <option value="">系統預設</option>
+                {devices.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>{d.label}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <Check checked={countIn} onChange={setCountIn}>開始前倒數 3 秒</Check>
           <Check checked={mute} onChange={setMute}>錄音時專案聲音靜音（避免被麥克風收進去）</Check>
           <Check checked={denoise} onChange={setDenoise}>降噪（濾掉雜訊，人聲更清楚）</Check>

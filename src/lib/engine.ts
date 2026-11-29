@@ -9,7 +9,7 @@ import { applyBeauty, isBeautyOn } from './beauty';
 import { createDenoiseChain, type DenoiseChain } from './denoise';
 import { captionWords } from './captions';
 import { matchEmphasisRanges } from './captionEmphasis';
-import { activeClips, audioCategoryOf, clipLength, duckGainAt, layoutMain, overlayEnd, overlayTransform, totalDuration, transformOf, voiceActivityRanges, type PlacedClip } from './timeline';
+import { activeClips, audioCategoryOf, clipLength, duckAmountOf, duckGainAt, layoutMain, overlayEnd, overlayTransform, totalDuration, transformOf, voiceActivityRanges, type PlacedClip } from './timeline';
 
 interface MediaNode {
   el: HTMLMediaElement;
@@ -141,7 +141,7 @@ export class Engine {
     }
     for (const a of data.audio) {
       const m = byId.get(a.mediaId);
-      if (m?.url && !this.audios.has(a.id)) this.audios.set(a.id, this.mediaNode('audio', m.url));
+      if (m?.url && !this.audios.has(a.id)) this.audios.set(a.id, this.mediaNode('audio', m.url, true));
     }
     for (const [id, node] of this.audios) {
       if (!data.audio.some((a) => a.id === id)) {
@@ -279,10 +279,10 @@ export class Engine {
     this.onError(error);
   }
 
-  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0) {
+  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0, deEss = false) {
     const { el } = node;
     node.gain.gain.value = this.muted ? 0 : volume;
-    node.denoise?.setStrength(denoise);
+    node.denoise?.setStrength(denoise, deEss);
     if (el.playbackRate !== rate) el.playbackRate = rate;
     const drift = Math.abs(el.currentTime - target);
     if (this.playing) {
@@ -347,8 +347,8 @@ export class Engine {
       if (local >= 0 && local < len) {
         const fade = Math.min(1, a.fadeIn ? local / a.fadeIn : 1, a.fadeOut ? (len - local) / a.fadeOut : 1);
         const isMusic = audioCategoryOf(this.mediaById.get(a.mediaId)) === 'music';
-        const duck = isMusic ? duckGainAt(this.voiceRanges, t) : 1;
-        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck);
+        const duck = isMusic ? duckGainAt(this.voiceRanges, t, duckAmountOf(this.data)) : 1;
+        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck, a.denoise?.strength ?? 0, a.denoise?.deEss);
       } else if (!node.el.paused) node.el.pause();
     }
   }

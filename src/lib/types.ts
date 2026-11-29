@@ -64,6 +64,10 @@ export interface MediaItem {
   erase?: EraseRegion[];
   /** 音訊波形（0–1），音樂面板顯示用 */
   peaks?: number[];
+  /** 配樂庫曲目標示的速度 */
+  bpm?: number;
+  /** 偵測到的節拍：速度和第一拍的位置（秒） */
+  beat?: { bpm: number; offset: number };
   /** 本機素材：檔案只存在使用者的裝置，帳戶裡只記檔名與大小（換裝置時用來配對重新提供的檔案） */
   local?: { fileName: string; size: number; type: string };
 }
@@ -119,6 +123,8 @@ export interface ClipBeauty {
 /** 降噪：0–100，0 代表不處理（見 lib/denoise.ts） */
 export interface ClipDenoise {
   strength: number;
+  /** 一併壓低齒音頻段（人聲清理用） */
+  deEss?: boolean;
 }
 
 /** 片段播放時的動態效果（運鏡） */
@@ -152,6 +158,10 @@ export interface AudioClip {
   fadeOut?: number;
   /** 播放快慢，1 為原速 */
   speed?: number;
+  /** 人聲清理的降噪設定；volumeBefore 是清理前的音量，取消時還原 */
+  denoise?: ClipDenoise & { volumeBefore?: number };
+  /** 在時間軸上標出節拍，裁剪時吸附（卡點） */
+  beats?: boolean;
   /** 智能剪輯模板加的配樂／音效（重新套用模板時會先移除） */
   role?: 'template';
 }
@@ -281,6 +291,8 @@ export interface Backdrop {
 }
 
 export interface ProjectData {
+  /** 配樂閃避設定；沒設定 = 開啟，壓到原音量的 35% */
+  duck?: { off?: boolean; amount?: number };
   /** 沒有設定 = 同一畫面模糊放大 */
   backdrop?: Backdrop;
   /** 影片封面 */

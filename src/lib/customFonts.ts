@@ -81,6 +81,12 @@ async function refresh() {
   listeners.forEach((l) => l(fonts));
 }
 
+/** 專案內容裡有用到的自訂字型（打包專案檔用） */
+export async function readFontFiles(projectJson: string): Promise<Stored[]> {
+  const all = (await store('readonly', (s) => s.getAll() as IDBRequest<Stored[]>).catch(() => [])) ?? [];
+  return all.filter((f) => projectJson.includes(JSON.stringify(f.family).slice(1, -1)));
+}
+
 export async function addCustomFont(file: File): Promise<CustomFont> {
   const problem = checkFontFile(file);
   if (problem) throw new Error(problem);

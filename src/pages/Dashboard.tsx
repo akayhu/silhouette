@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { deleteLocalFiles } from '../lib/localMedia';
+import { exportProjectFile, importProjectFile } from '../lib/projectFile';
+import { EXTENSION } from '../lib/projectFileCore';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowDownAZ, Clapperboard, Clock, Copy, Crown, MoreHorizontal, Pencil, Plus, Search, ShoppingBag, Trash2, X } from 'lucide-react';
+import { ArrowDownAZ, Clapperboard, Clock, Copy, Crown, Download, Loader2, MoreHorizontal, Pencil, Plus, Search, ShoppingBag, Trash2, Upload, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDate, formatTime, relativeTime } from '../lib/format';
@@ -117,6 +119,44 @@ export default function Dashboard() {
     }
   };
 
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [transfer, setTransfer] = useState<'export' | 'import' | null>(null);
+
+  const backup = async (p: ProjectSummary) => {
+    setMenu(null);
+    setTransfer('export');
+    try {
+      const { blob, fileName, missing } = await exportProjectFile(user.id, p.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      if (missing.length) toast(`專案檔已下載，但有 ${missing.length} 個素材不在這台裝置，沒有包含在內：${missing.slice(0, 3).join('、')}`, 'error');
+      else toast('專案檔已下載，素材都在裡面', 'success');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setTransfer(null);
+    }
+  };
+
+  const restore = async (file: File) => {
+    setTransfer('import');
+    try {
+      const { id, fontProblems } = await importProjectFile(file);
+      toast(fontProblems ? '專案已匯入，但有自訂字型無法讀取' : '專案已匯入', fontProblems ? 'error' : 'success');
+      refresh();
+      navigate(`/editor/${id}`);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'UPGRADE_REQUIRED') upgrade(err.message);
+      else toast((err as Error).message, 'error');
+    } finally {
+      setTransfer(null);
+    }
+  };
+
   const create = async () => {
     try {
       const { project } = await api.createProject({ name: newName, aspect });
@@ -136,9 +176,26 @@ export default function Dashboard() {
           <h1 className="text-3xl font-black tracking-tight">嗨，{user.name}</h1>
           <p className="mt-1 text-ink-soft">繼續剪輯，或開一個新專案。</p>
         </div>
-        <Button size="lg" onClick={openCreate}>
-          <Plus className="size-5" /> 新增專案
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="lg" variant="secondary" disabled={transfer !== null} onClick={() => (atLimit ? openCreate() : fileInput.current?.click())} title="打開之前匯出的 .pianke 專案檔，會建立一個新專案">
+            {transfer ? <Loader2 className="size-5 animate-spin" /> : <Upload className="size-5" />} {transfer === 'export' ? '打包中…' : transfer === 'import' ? '匯入中…' : '匯入專案檔'}
+          </Button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept={EXTENSION}
+            className="hidden"
+            aria-label="匯入專案檔"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void restore(file);
+            }}
+          />
+          <Button size="lg" onClick={openCreate}>
+            <Plus className="size-5" /> 新增專案
+          </Button>
+        </div>
       </div>
 
       <div className="mt-6 grid gap-4 sm:grid-cols-2">
@@ -281,6 +338,9 @@ export default function Dashboard() {
                   </button>
                   <button className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm hover:bg-sunken" onClick={() => duplicate(p)}>
                     <Copy className="size-4" /> 複製
+                  </button>
+                  <button className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm hover:bg-sunken disabled:opacity-50" disabled={transfer !== null} onClick={() => void backup(p)}>
+                    <Download className="size-4" /> 匯出專案檔
                   </button>
                   <button className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-red-600 hover:bg-red-50" onClick={() => (setDeleting(p), setMenu(null))}>
                     <Trash2 className="size-4" /> 刪除

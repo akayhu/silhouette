@@ -209,7 +209,7 @@ export function MediaPanel() {
       </button>
       <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-ink-mute">
         <HardDrive className="mt-0.5 size-3.5 shrink-0" />
-        素材只存在這台裝置的瀏覽器裡，不會上傳。換電腦或清除瀏覽器資料後需要重新提供素材，請保留原始檔案。
+        素材只存在這台裝置的瀏覽器裡，不會上傳。換電腦或清除瀏覽器資料後需要重新提供素材，請保留原始檔案，或在「我的專案」匯出專案檔備份。
       </p>
       {usage && (
         <p className="mt-1 pl-5 text-[11px] text-ink-mute tabular-nums">

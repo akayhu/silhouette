@@ -11,6 +11,7 @@ import type { Aspect, MediaItem } from '../lib/types';
 import { Button, Logo, notify, useToast } from '../components/ui';
 import { useEditor } from './store';
 import { Preview } from './Preview';
+import { SmallScreenNotice } from './SmallScreenNotice';
 import { useToolNav } from './toolNav';
 import { ToolTabs } from './ToolTabs';
 import { Timeline } from './Timeline';
@@ -509,6 +510,7 @@ export default function Editor() {
 
   return (
     <div data-theme={layout.theme} className="flex h-screen min-w-[1024px] flex-col overflow-hidden bg-canvas">
+      <SmallScreenNotice />
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
         <Link to="/dashboard" className="rounded-lg p-2 text-ink-soft hover:bg-sunken hover:text-ink" aria-label="回到我的專案">
           <ArrowLeft className="size-5" />

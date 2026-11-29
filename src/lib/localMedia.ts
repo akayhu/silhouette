@@ -95,7 +95,7 @@ export async function saveLocalFile(id: string, file: File | Blob, name: string)
   return { url: register(id, file), local: { fileName: name, size: file.size, type: file.type } };
 }
 
-async function readLocalFile(id: string): Promise<StoredFile | null> {
+export async function readLocalFile(id: string): Promise<StoredFile | null> {
   try {
     return await run<StoredFile | null>('readonly', (store, done) => {
       const req = store.get(id);

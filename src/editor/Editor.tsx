@@ -19,6 +19,7 @@ import { MusicPanel } from './panels/MusicPanel';
 import { TextPanel } from './panels/TextPanel';
 import { TranscriptPanel } from './panels/TranscriptPanel';
 import { VoicePanel } from './panels/VoicePanel';
+import type { RecordPlayback } from './panels/RecordCaption';
 import { AIPanel } from './panels/AIPanel';
 import { ErasePanel } from './panels/ErasePanel';
 import { TransitionPanel } from './panels/TransitionPanel';
@@ -302,6 +303,35 @@ export default function Editor() {
     setTab(id);
     if (id !== 'erase') useEditor.getState().setEraseEdit(null);
   };
+  // 錄口白時畫面跟著播放；時間軸是空的或已經到結尾就只錄音
+  const playFrom = async (muted: boolean) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.muted = muted;
+    if (engine.time >= engine.duration - 0.05) return;
+    await engine.play();
+    useEditor.getState().setPlaying(true);
+  };
+  const haltPlayback = () => {
+    engineRef.current?.pause();
+    useEditor.getState().setPlaying(false);
+  };
+  const recordPlayback: RecordPlayback = {
+    cue: (at) => {
+      haltPlayback();
+      seek(at);
+    },
+    start: (at, muted) => {
+      seek(at);
+      return playFrom(muted);
+    },
+    pause: haltPlayback,
+    resume: playFrom,
+    stop: () => {
+      haltPlayback();
+      if (engineRef.current) engineRef.current.muted = false;
+    },
+  };
   const toolsContent = (
     <div className="min-h-0 flex-1 overflow-y-auto">
       {tab === 'media' && <MediaPanel />}
@@ -310,7 +340,7 @@ export default function Editor() {
       {tab === 'music' && <MusicPanel />}
       {tab === 'text' && <TextPanel seek={seek} onOpenVoice={() => changeTab('voice')} />}
       {tab === 'transcript' && <TranscriptPanel seek={seek} playRanges={playRanges} />}
-      {tab === 'voice' && <VoicePanel />}
+      {tab === 'voice' && <VoicePanel playback={recordPlayback} />}
       {tab === 'sticker' && <StickerPanel />}
       {tab === 'filter' && <FilterPanel />}
       {tab === 'beauty' && <BeautyPanel />}

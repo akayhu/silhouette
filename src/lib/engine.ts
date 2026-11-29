@@ -50,6 +50,8 @@ export class Engine {
   bypassErase = false;
   private raf = 0;
   private clockStartWall = 0;
+  /** 錄口白時暫時讓專案聲音靜音（避免被麥克風收進去） */
+  muted = false;
   private clockStartTime = 0;
   time = 0;
   playing = false;
@@ -279,7 +281,7 @@ export class Engine {
 
   private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0) {
     const { el } = node;
-    node.gain.gain.value = volume;
+    node.gain.gain.value = this.muted ? 0 : volume;
     node.denoise?.setStrength(denoise);
     if (el.playbackRate !== rate) el.playbackRate = rate;
     const drift = Math.abs(el.currentTime - target);

@@ -4,6 +4,7 @@ import { createDenoiseChain } from './denoise';
 import type { Engine } from './engine';
 import { decodeAudio } from './media';
 import { AUDIO_BITRATE, videoBitrate, type ExportSettings } from './exportBitrate';
+import { timeStretch } from './timeStretch';
 import { audioCategoryOf, clipLength, duckGainAt, layoutMain, voiceActivityRanges } from './timeline';
 import type { ProjectData } from './types';
 
@@ -127,8 +128,18 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
   const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoiseStrength = 0) => {
     if (length <= 0 || at >= duration) return;
     const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.playbackRate.value = rate;
+    // 變速要保持音高（和預覽一致）：先把用到的那段拉長或縮短，再用原速播放
+    if (rate !== 1) {
+      const from = Math.round(offset * buffer.sampleRate);
+      const to = Math.min(buffer.length, from + Math.round(length * buffer.sampleRate));
+      if (to <= from) return;
+      const stretched = timeStretch(Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c).subarray(from, to)), rate, buffer.sampleRate);
+      const out = ctx.createBuffer(stretched.length, stretched[0].length, buffer.sampleRate);
+      stretched.forEach((samples, c) => out.getChannelData(c).set(samples));
+      src.buffer = out;
+      offset = 0;
+      length = out.duration;
+    } else src.buffer = buffer;
     const gain = ctx.createGain();
     shape(gain.gain);
     if (denoiseStrength > 0) {

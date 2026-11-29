@@ -106,6 +106,12 @@ router.post('/api/billing/ecpay/period-notify', (req, res) => {
     return res.status(400).send('0|CheckMacValue error');
   }
   const order = db.prepare(`SELECT * FROM ecpay_orders WHERE trade_no=?`).get(body.MerchantTradeNo);
+  // 續扣失敗也要留紀錄，管理者才查得到為什麼有人被降回免費版
+  if (order && body.RtnCode !== '1') {
+    db.prepare(`INSERT INTO ecpay_failures (id, trade_no, user_id, amount, message, created_at) VALUES (?, ?, ?, ?, ?, ?)`).run(
+      randomUUID(), order.trade_no, order.user_id, Number(body.Amount) || order.amount, String(body.RtnMsg || '').slice(0, 200), now(),
+    );
+  }
   if (order && body.RtnCode === '1' && body.SimulatePaid !== '1' && Number(body.TotalSuccessTimes) > 1) {
     const user = db.prepare(`SELECT * FROM users WHERE id=?`).get(order.user_id);
     if (user) {

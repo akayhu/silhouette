@@ -16,6 +16,8 @@ const ACTION_LABELS: Record<AdminAuditAction, string> = {
   'create-promo-code': '產生優惠碼',
   'disable-promo-code': '停用優惠碼',
   'enable-promo-code': '啟用優惠碼',
+  'resend-verification': '重寄驗證信',
+  'export-csv': '匯出 CSV',
 };
 
 /** 把 detail 這個 JSON 補充資訊翻成一句話；不同動作存的欄位不一樣 */
@@ -28,6 +30,7 @@ function describeDetail(action: AdminAuditAction, detail: AdminAuditEntry['detai
     const kind = detail?.kind;
     return kind === 'discount' ? `${detail?.code}・折 NT$${detail?.discountAmount}` : `${detail?.code}・免費 ${detail?.months} 個月`;
   }
+  if (action === 'export-csv') return `${detail?.kind === 'members' ? '會員名單' : '付款紀錄'}・${detail?.rows} 筆`;
   if (action === 'disable-promo-code' || action === 'enable-promo-code') return String(detail?.code ?? '—');
   if (Array.isArray(detail?.stopFailed)) return `強制執行：定期扣款沒停掉（訂單 ${detail.stopFailed.join('、')}）`;
   if (detail?.recurringStopped) return '已停止定期扣款';
@@ -40,22 +43,35 @@ export default function AdminAuditLog() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(20);
   const [total, setTotal] = useState(0);
+  const [action, setAction] = useState('');
+  const [target, setTarget] = useState('');
 
   useEffect(() => {
     api
-      .adminAuditLog(page, pageSize)
+      .adminAuditLog(page, pageSize, action, target.trim())
       .then((r) => {
         setEntries(r.entries);
         setTotal(r.total);
       })
       .catch((e) => toast(e.message, 'error'));
-  }, [page, pageSize]);
+  }, [page, pageSize, action, target]);
   useEffect(() => setPage(1), [pageSize]);
 
   return (
     <AdminLayout title="操作紀錄">
       <p className="text-sm text-ink-soft">管理者在後台做的每個操作都會記在這裡：誰、什麼時候、對誰做了什麼，方便之後回溯。</p>
 
+      <div className="my-4 flex flex-wrap gap-2">
+        <select value={action} onChange={(e) => (setAction(e.target.value), setPage(1))} aria-label="篩選動作" className="h-10 rounded-xl border border-line bg-surface px-3 text-xs font-bold text-ink-soft">
+          <option value="">全部動作</option>
+          {Object.entries(ACTION_LABELS).map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <input value={target} onChange={(e) => (setTarget(e.target.value), setPage(1))} placeholder="搜尋對象 Email" aria-label="搜尋對象 Email" className="h-10 flex-1 rounded-xl border border-line bg-surface px-3 text-sm outline-none focus:border-brand sm:max-w-xs" />
+      </div>
       <div className="mt-6 overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-sm">
@@ -79,7 +95,7 @@ export default function AdminAuditLog() {
               {entries?.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-4 py-10 text-center text-ink-mute">
-                    還沒有任何管理者操作紀錄
+                    {action || target.trim() ? '沒有符合的紀錄' : '還沒有任何管理者操作紀錄'}
                   </td>
                 </tr>
               )}

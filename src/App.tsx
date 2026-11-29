@@ -30,6 +30,7 @@ const Account = lazy(() => import('./pages/Account'));
 const Editor = lazy(() => import('./editor/Editor'));
 const AdminOverview = lazy(() => import('./pages/admin/AdminOverview'));
 const AdminMembers = lazy(() => import('./pages/admin/AdminMembers'));
+const AdminOrders = lazy(() => import('./pages/admin/AdminOrders'));
 const AdminPromoCodes = lazy(() => import('./pages/admin/AdminPromoCodes'));
 const AdminAuditLog = lazy(() => import('./pages/admin/AdminAuditLog'));
 
@@ -70,6 +71,7 @@ function AppContent() {
                 <Route path="/editor/:id" element={<RequireAuth><Editor /></RequireAuth>} />
                 <Route path="/admin" element={<RequireAdmin><AdminOverview /></RequireAdmin>} />
                 <Route path="/admin/members" element={<RequireAdmin><AdminMembers /></RequireAdmin>} />
+                <Route path="/admin/orders" element={<RequireAdmin><AdminOrders /></RequireAdmin>} />
                 <Route path="/admin/promo-codes" element={<RequireAdmin><AdminPromoCodes /></RequireAdmin>} />
                 <Route path="/admin/audit-log" element={<RequireAdmin><AdminAuditLog /></RequireAdmin>} />
                 <Route path="*" element={<NotFound />} />

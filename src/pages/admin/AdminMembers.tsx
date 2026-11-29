@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Copy, Crown, KeyRound, RefreshCw, Search, ShieldCheck, Trash2, UserMinus } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Crown, Download, KeyRound, RefreshCw, Search, ShieldCheck, Trash2, UserMinus } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDate } from '../../lib/format';
@@ -7,8 +7,16 @@ import type { AdminMember } from '../../lib/types';
 import { Button, Modal, inputClass, useToast } from '../../components/ui';
 import { AdminLayout } from './AdminLayout';
 import { money } from './charts';
+import { MemberDetail } from './MemberDetail';
 
-type Filter = 'all' | 'pro' | 'trial' | 'free';
+type Filter = 'all' | 'pro' | 'trial' | 'free' | 'unverified';
+type Sort = 'newest' | 'oldest' | 'paid' | 'renews';
+const SORTS: [Sort, string][] = [
+  ['newest', '最新註冊'],
+  ['oldest', '最早註冊'],
+  ['paid', '付款最多'],
+  ['renews', '最快到期'],
+];
 /** 開通期間：0 代表永久（不過期），否則 1～12 個月 */
 const durationLabel = (months: number) => (months === 0 ? '永久' : `${months} 個月`);
 const PAGE_SIZES = [10, 20, 30, 50, 100] as const;
@@ -40,6 +48,8 @@ export default function AdminMembers() {
   const [newPassword, setNewPassword] = useState('');
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sort, setSort] = useState<Sort>('newest');
+  const [viewing, setViewing] = useState<AdminMember | null>(null);
 
   // 輸入框先 debounce 成 debouncedQ，換字、換篩選、換每頁筆數都重設回第 1 頁；換頁本身不用再重設
   const [debouncedQ, setDebouncedQ] = useState('');
@@ -47,11 +57,11 @@ export default function AdminMembers() {
     const t = setTimeout(() => setDebouncedQ(q), 250);
     return () => clearTimeout(t);
   }, [q]);
-  useEffect(() => setPage(1), [debouncedQ, filter, pageSize]);
+  useEffect(() => setPage(1), [debouncedQ, filter, pageSize, sort]);
 
   const load = () =>
     api
-      .adminUsers(debouncedQ, filter, page, pageSize)
+      .adminUsers(debouncedQ, filter, page, pageSize, sort)
       .then((r) => {
         setMembers(r.users);
         setTotal(r.total);
@@ -63,7 +73,7 @@ export default function AdminMembers() {
       });
   useEffect(() => {
     load();
-  }, [debouncedQ, filter, page, pageSize]);
+  }, [debouncedQ, filter, page, pageSize, sort]);
 
   const act = async (fn: () => Promise<unknown>, done: string, forced?: () => Promise<unknown>) => {
     setBusy(true);
@@ -81,7 +91,19 @@ export default function AdminMembers() {
   };
 
   return (
-    <AdminLayout title="會員管理">
+    <AdminLayout
+      title="會員管理"
+      actions={
+        <a
+          href="/api/admin/export/members.csv"
+          download
+          title="含 Email 等個人資料，下載後請妥善保管；匯出會記在操作紀錄"
+          className="flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-bold text-ink-soft hover:text-ink"
+        >
+          <Download className="size-4" /> 匯出會員 CSV
+        </a>
+      }
+    >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <label className="flex h-10 flex-1 items-center gap-2 rounded-xl border border-line bg-surface px-3 focus-within:border-brand">
           <Search className="size-4 text-ink-mute" />
@@ -100,6 +122,7 @@ export default function AdminMembers() {
               ['pro', '付費'],
               ['trial', '試用'],
               ['free', '免費'],
+              ['unverified', '未驗證'],
             ] as [Filter, string][]
           ).map(([id, label]) => (
             <button
@@ -112,6 +135,13 @@ export default function AdminMembers() {
             </button>
           ))}
         </div>
+        <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="排序方式" className="h-10 rounded-xl border border-line bg-surface px-3 text-xs font-bold text-ink-soft">
+          {SORTS.map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="mt-4 overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
@@ -151,13 +181,16 @@ export default function AdminMembers() {
                       <div className="flex items-center gap-3">
                         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-brand-soft text-xs font-bold text-brand">{u.name.slice(0, 1)}</span>
                         <div className="min-w-0">
-                          <div className="truncate font-bold">{u.name}</div>
+                          <button type="button" onClick={() => setViewing(u)} title="查看詳情" className="block max-w-full truncate text-left font-bold underline-offset-2 hover:underline">
+                            {u.name}
+                          </button>
                           <div className="truncate text-xs text-ink-mute">{u.email}</div>
                         </div>
                       </div>
                     </td>
                     <td className="px-4 py-3">
                       <PlanBadge u={u} />
+                      {!u.verified && <span className="ml-1.5 rounded-full bg-red-50 px-2 py-0.5 text-xs font-bold text-red-600">未驗證</span>}
                     </td>
                     <td className="px-4 py-3 text-xs text-ink-soft">
                       {u.plan === 'pro' ? (u.planRenewsAt ? `${formatDate(u.planRenewsAt)}${u.cancelAtPeriodEnd ? '（不續訂）' : ''}` : '永久') : '—'}
@@ -418,6 +451,7 @@ export default function AdminMembers() {
           </Button>
         </div>
       </Modal>
+      <MemberDetail member={viewing} onClose={() => setViewing(null)} />
     </AdminLayout>
   );
 }

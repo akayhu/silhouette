@@ -24,7 +24,7 @@ export interface SessionInfo {
   current: boolean;
 }
 
-export type AdminAuditAction = 'grant' | 'revoke' | 'reset-password' | 'delete-user' | 'create-promo-code' | 'disable-promo-code' | 'enable-promo-code';
+export type AdminAuditAction = 'grant' | 'revoke' | 'reset-password' | 'delete-user' | 'create-promo-code' | 'disable-promo-code' | 'enable-promo-code' | 'resend-verification' | 'export-csv';
 
 export interface AdminAuditEntry {
   id: string;
@@ -432,6 +432,41 @@ export interface AdminMember {
   projects: number;
   totalPaid: number;
   lastPaymentAt: string | null;
+  verified: boolean;
+}
+
+export interface AdminOrder {
+  tradeNo: string;
+  amount: number;
+  /** renew-failed：定期定額的某一期扣款失敗 */
+  status: 'pending' | 'paid' | 'failed' | 'renew-failed';
+  createdAt: string;
+  promoCode: string | null;
+  message?: string | null;
+  email?: string | null;
+  name?: string | null;
+  userId?: string;
+  recurringCancelledAt?: string | null;
+}
+
+export interface AdminMemberDetail {
+  user: AdminMember;
+  lastProjectAt: string | null;
+  devices: number;
+  payments: { id: string; amount: number; cardLast4: string | null; createdAt: string }[];
+  orders: AdminOrder[];
+  failures: { tradeNo: string; amount: number; message: string | null; createdAt: string }[];
+  redemptions: { code: string; redeemedAt: string }[];
+}
+
+export interface AdminSystem {
+  lastBackupAt: string | null;
+  backupCount: number;
+  backupBytes: number;
+  databaseBytes: number;
+  uploadBytes: number;
+  paymentEnv: 'test' | 'production';
+  mailConfigured: boolean;
 }
 
 export interface Voice {

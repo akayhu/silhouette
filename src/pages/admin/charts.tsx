@@ -25,7 +25,9 @@ function niceTicks(max: number) {
   if (max <= 0) return [0, 1];
   const raw = max / 4;
   const pow = Math.pow(10, Math.floor(Math.log10(raw)));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw)!;
+  // 後台的數字都是整數（人數、金額），刻度不能小於 1，不然會出現一排重複的 1、1、0
+  const nice = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw)!;
+  const step = Math.max(1, nice === 2.5 ? 3 : nice);
   const ticks: number[] = [];
   for (let v = 0; v <= max + step * 0.001; v += step) ticks.push(v);
   if (ticks[ticks.length - 1] < max) ticks.push(ticks[ticks.length - 1] + step);

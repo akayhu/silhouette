@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link, Navigate, NavLink, useNavigate } from 'react-router-dom';
-import { ArrowLeft, BarChart3, History, LogOut, ShieldCheck, Ticket, Users } from 'lucide-react';
+import { ArrowLeft, BarChart3, History, LogOut, Receipt, ShieldCheck, Ticket, Users } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
 import { Logo } from '../../components/ui';
 
@@ -17,7 +17,7 @@ export function AdminLayout({ title, actions, children }: { title: string; actio
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const tab = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition ${isActive ? 'bg-brand-soft text-brand' : 'text-ink-soft hover:bg-sunken hover:text-ink'}`;
+    `flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-semibold transition ${isActive ? 'bg-brand-soft text-brand' : 'text-ink-soft hover:bg-sunken hover:text-ink'}`;
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-40 border-b border-line bg-surface/90 backdrop-blur-md">
@@ -32,6 +32,9 @@ export function AdminLayout({ title, actions, children }: { title: string; actio
             </NavLink>
             <NavLink to="/admin/members" className={tab}>
               <Users className="size-4" /> 會員管理
+            </NavLink>
+            <NavLink to="/admin/orders" className={tab}>
+              <Receipt className="size-4" /> 訂單
             </NavLink>
             <NavLink to="/admin/promo-codes" className={tab}>
               <Ticket className="size-4" /> 優惠碼
@@ -58,12 +61,15 @@ export function AdminLayout({ title, actions, children }: { title: string; actio
             </button>
           </div>
         </div>
-        <nav className="flex gap-1 border-t border-line px-4 py-2 sm:hidden">
+        <nav className="flex gap-1 overflow-x-auto border-t border-line px-4 py-2 sm:hidden">
           <NavLink to="/admin" end className={tab}>
             <BarChart3 className="size-4" /> 總覽
           </NavLink>
           <NavLink to="/admin/members" className={tab}>
             <Users className="size-4" /> 會員管理
+          </NavLink>
+          <NavLink to="/admin/orders" className={tab}>
+            <Receipt className="size-4" /> 訂單
           </NavLink>
           <NavLink to="/admin/promo-codes" className={tab}>
             <Ticket className="size-4" /> 優惠碼

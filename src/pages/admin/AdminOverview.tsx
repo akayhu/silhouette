@@ -3,6 +3,7 @@ import { RefreshCw, Table2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import type { AdminStats } from '../../lib/types';
 import { AdminLayout } from './AdminLayout';
+import { SystemStatus } from './SystemStatus';
 import { BarChart, CHART, LineChart, longDate, money, SplitBar } from './charts';
 
 const RANGES = [7, 30, 90] as const;
@@ -171,6 +172,7 @@ export default function AdminOverview() {
           </div>
         )}
       </Card>
+      <SystemStatus />
     </AdminLayout>
   );
 }

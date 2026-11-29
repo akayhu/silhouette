@@ -94,6 +94,14 @@ db.exec(`
     file TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS ecpay_failures (
+    id TEXT PRIMARY KEY,
+    trade_no TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    message TEXT,
+    created_at TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS admin_audit_log (
     id TEXT PRIMARY KEY,
     admin_id TEXT NOT NULL,

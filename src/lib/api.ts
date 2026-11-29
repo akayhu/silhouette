@@ -1,5 +1,5 @@
 import type { ExportInfo, SavedExport } from './exportStore';
-import type { AdminAuditEntry, AdminMember, AdminStats, LibraryTrack, Project, ProjectData, ProjectSummary, PromoCode, SessionInfo, User, Voice } from './types';
+import type { AdminAuditEntry, AdminMember, AdminMemberDetail, AdminOrder, AdminSystem, AdminStats, LibraryTrack, Project, ProjectData, ProjectSummary, PromoCode, SessionInfo, User, Voice } from './types';
 
 export interface TtsResult {
   url: string;
@@ -81,9 +81,14 @@ export const api = {
     }),
 
   adminStats: (days: number) => request<AdminStats>(`/api/admin/stats?days=${days}`),
-  adminUsers: (q: string, plan: 'all' | 'pro' | 'trial' | 'free', page: number, pageSize: number) =>
+  adminUser: (id: string) => request<AdminMemberDetail>(`/api/admin/users/${id}`),
+  adminResendVerification: (id: string) => request(`/api/admin/users/${id}/resend-verification`, json('POST')),
+  adminOrders: (status: 'problem' | 'paid' | 'all', page: number, pageSize: number) =>
+    request<{ orders: AdminOrder[]; total: number }>(`/api/admin/orders?status=${status}&page=${page}&pageSize=${pageSize}`),
+  adminSystem: () => request<AdminSystem>('/api/admin/system'),
+  adminUsers: (q: string, plan: 'all' | 'pro' | 'trial' | 'free' | 'unverified', page: number, pageSize: number, sort: 'newest' | 'oldest' | 'paid' | 'renews' = 'newest') =>
     request<{ users: AdminMember[]; total: number; page: number; pageSize: number }>(
-      `/api/admin/users?q=${encodeURIComponent(q)}&plan=${plan}&page=${page}&pageSize=${pageSize}`,
+      `/api/admin/users?q=${encodeURIComponent(q)}&plan=${plan}&page=${page}&pageSize=${pageSize}&sort=${sort}`,
     ),
   adminGrant: (id: string, months: number) => request(`/api/admin/users/${id}`, json('PATCH', { action: 'grant', months })),
   adminRevoke: (id: string, force = false) => request(`/api/admin/users/${id}`, json('PATCH', { action: 'revoke', force })),
@@ -94,8 +99,10 @@ export const api = {
     request<{ codes: PromoCode[]; total: number; page: number; pageSize: number }>(`/api/admin/promo-codes?page=${page}&pageSize=${pageSize}`),
   adminCreatePromoCode: (d: { kind: 'months'; months: number } | { kind: 'discount'; discountAmount: number }) =>
     request<{ code: PromoCode }>('/api/admin/promo-codes', json('POST', d)),
-  adminAuditLog: (page: number, pageSize: number) =>
-    request<{ entries: AdminAuditEntry[]; total: number; page: number; pageSize: number }>(`/api/admin/audit-log?page=${page}&pageSize=${pageSize}`),
+  adminAuditLog: (page: number, pageSize: number, action = '', target = '') =>
+    request<{ entries: AdminAuditEntry[]; total: number; page: number; pageSize: number }>(
+      `/api/admin/audit-log?page=${page}&pageSize=${pageSize}&action=${action}&target=${encodeURIComponent(target)}`,
+    ),
   music: () => request<{ license: string; items: LibraryTrack[] }>('/api/music'),
   voices: () => request<{ voices: Voice[]; breezy: boolean }>('/api/tts/voices'),
   createVoice: (wav: Blob, name: string, text: string) =>

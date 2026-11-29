@@ -88,6 +88,11 @@ export function createEmailVerification(userId) {
   return token;
 }
 
+/** 建立新的驗證 token 並寄出驗證信 */
+export async function createVerificationLink(user) {
+  await sendVerificationEmail(user.email, user.name, createEmailVerification(user.id));
+}
+
 export function createPasswordReset(userId) {
   const token = randomBytes(32).toString('hex');
   const expires = new Date(Date.now() + PASSWORD_RESET_HOURS * 3600_000).toISOString();

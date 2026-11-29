@@ -67,7 +67,8 @@ function register(id: string, blob: Blob) {
 export const blobForUrl = (url: string) => blobs.get(url);
 export const isLocalMedia = (m: MediaItem) => !!m.local;
 /** 本機素材在這台裝置找不到（需要重新提供） */
-export const isMissing = (m: MediaItem) => !!m.local && !m.url;
+// 分離出的人聲不在這台裝置時直接用原聲，不用請使用者提供檔案
+export const isMissing = (m: MediaItem) => !!m.local && !m.url && m.origin !== 'stem';
 
 let persistAsked = false;
 /** 請瀏覽器把素材當成重要資料，空間不夠時不要自動清掉 */

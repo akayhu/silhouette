@@ -1,3 +1,4 @@
+import { vocalsMedia } from './vocals';
 import { drawBackdrop } from './backdrop';
 import type { Caption, ClipMotion, ClipTransform, MediaItem, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
 import { stickerImage, prepareStickers } from './stickers';
@@ -42,6 +43,8 @@ export class Engine {
   private videos = new Map<string, MediaNode>();
   private layers: [HTMLCanvasElement, HTMLCanvasElement] | null = null;
   private audios = new Map<string, MediaNode>();
+  /** 去掉背景音樂的片段：播放分離出的人聲，影片本身靜音 */
+  private stems = new Map<string, MediaNode>();
   /** 疊加軌每個片段各自一個播放器（同一支影片可以在不同時間同時出現） */
   private overlayNodes = new Map<string, MediaNode>();
   private images = new Map<string, HTMLImageElement>();
@@ -128,6 +131,14 @@ export class Engine {
       const m = byId.get(c.mediaId);
       const key = slotKey(c);
       if (m?.kind === 'video' && m.url && !this.videos.has(key)) this.videos.set(key, this.mediaNode('video', m.url, true));
+      const stem = vocalsMedia(c, data.media);
+      const current = this.stems.get(key);
+      if (current && current.el.src !== stem?.url) {
+        current.el.pause();
+        current.el.removeAttribute('src');
+        this.stems.delete(key);
+      }
+      if (stem && !this.stems.has(key)) this.stems.set(key, this.mediaNode('audio', stem.url, true));
     }
     for (const m of data.media) {
       if (m.kind === 'image' && m.url && !this.images.has(m.id)) {
@@ -237,7 +248,7 @@ export class Engine {
   pause() {
     this.playing = false;
     cancelAnimationFrame(this.raf);
-    for (const n of [...this.videos.values(), ...this.audios.values(), ...this.overlayNodes.values()]) n.el.pause();
+    for (const n of [...this.videos.values(), ...this.audios.values(), ...this.overlayNodes.values(), ...this.stems.values()]) n.el.pause();
   }
 
   seek(t: number) {
@@ -253,7 +264,7 @@ export class Engine {
 
   /** Validate all used video, audio, images and stickers, including the initial seek. */
   async ready(signal?: AbortSignal) {
-    const nodes = [...this.videos.values(), ...this.overlayNodes.values(), ...this.audios.values()];
+    const nodes = [...this.videos.values(), ...this.overlayNodes.values(), ...this.audios.values(), ...this.stems.values()];
     const mediaWait = ({ el }: MediaNode) => {
       const item = this.data.media.find((m) => new URL(m.url, document.baseURI).href === el.src);
       return waitForReady(el, ['canplay', 'seeked', 'loadeddata'],
@@ -308,14 +319,22 @@ export class Engine {
     const active = activeClips(this.placed, t);
     const p = transitionProgress(active, t);
     const used = new Set<string>();
+    const playingStems = new Set<MediaNode>();
     active.forEach((c, i) => {
       const node = this.videos.get(slotKey(c));
       if (!node) return;
       // 轉場中聲音交叉淡化
       const fade = active.length === 2 ? (i === 0 ? 1 - p : p) : 1;
-      this.syncNode(node, c.in + (t - c.start) * c.speed, c.speed, c.volume * fade, c.denoise?.strength ?? 0);
+      const source = c.in + (t - c.start) * c.speed;
+      const stem = this.stems.get(slotKey(c));
+      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade, c.denoise?.strength ?? 0);
+      if (stem) {
+        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade, c.denoise?.strength ?? 0);
+        playingStems.add(stem);
+      }
       used.add(slotKey(c));
     });
+    for (const stem of this.stems.values()) if (!playingStems.has(stem) && !stem.el.paused) stem.el.pause();
     // 預先把下一段跳到開頭，接續時不會卡
     const next = this.placed.find((c) => c.start > t && c.start - t < 1.2 && !used.has(slotKey(c)));
     if (next) {
@@ -537,7 +556,7 @@ export class Engine {
     this.destroyed = true;
     this.onError = undefined;
     this.pause();
-    for (const n of [...this.videos.values(), ...this.audios.values(), ...this.overlayNodes.values()]) {
+    for (const n of [...this.videos.values(), ...this.audios.values(), ...this.overlayNodes.values(), ...this.stems.values()]) {
       n.el.removeAttribute('src');
       n.el.load();
     }

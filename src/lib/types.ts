@@ -57,7 +57,7 @@ export interface MediaItem {
   width?: number;
   height?: number;
   /** 朗讀產生的音訊會標記來源，素材庫用來分組 */
-  origin?: 'upload' | 'tts' | 'library' | 'record';
+  origin?: 'upload' | 'tts' | 'library' | 'record' | 'stem';
   /** 影片／圖片的小縮圖（data URL），時間軸和素材庫使用 */
   thumb?: string;
   /** 去浮水印區域（套用在這個素材的所有片段） */
@@ -142,6 +142,8 @@ export interface VideoClip {
   filter?: ClipFilter;
   motion?: ClipMotion;
   beauty?: ClipBeauty;
+  /** 去掉背景音樂後的人聲（涵蓋素材 [from, to] 秒）；off 表示暫時改回原聲 */
+  vocals?: { mediaId: string; from: number; to: number; off?: boolean };
   denoise?: ClipDenoise;
 }
 

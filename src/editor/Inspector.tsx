@@ -12,6 +12,7 @@ import type { CaptionAnimation, CaptionShadow, CaptionStyle, ClipMotion, ClipTra
 import { Button, useToast } from '../components/ui';
 import { colorAlpha, ColorPicker, withAlpha } from '../components/ColorPicker';
 import { AudioExtras } from './AudioExtras';
+import { VocalsSection } from './VocalsSection';
 import { useEditor } from './store';
 import { TranslationField } from './TranslationField';
 
@@ -210,6 +211,7 @@ export function Inspector() {
             <Section title="音量">
               <Slider label="原音音量" value={Math.round(clip.volume * 100)} min={0} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => update({ volume: v / 100 })} />
             </Section>
+            <VocalsSection key={clip.id} clip={clip} media={m} />
           </>
         )}
         {m?.kind === 'image' && (

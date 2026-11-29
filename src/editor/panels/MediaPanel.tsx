@@ -87,6 +87,8 @@ export function MediaPanel() {
   const [section, setSection] = useState<Section>('upload');
   const projectId = useEditor((s) => s.projectId)!;
   const media = useEditor((s) => s.data.media);
+  /** 分離出的人聲跟著原本的片段走，不另外列在素材庫 */
+  const listed = useMemo(() => media.filter((m) => m.origin !== 'stem'), [media]);
   const images = useMemo(() => media.filter((m) => m.kind === 'image'), [media]);
   const clips = useEditor((s) => s.data.clips);
   const audio = useEditor((s) => s.data.audio);
@@ -299,8 +301,8 @@ export function MediaPanel() {
             <Loader2 className="size-4 animate-spin" /> 加入中：<span className="truncate">{u.name}</span>
           </div>
         ))}
-        {media.length === 0 && uploading.length === 0 && <p className="py-6 text-center text-xs text-ink-mute">還沒有素材</p>}
-        {media.map((m) => (
+        {listed.length === 0 && uploading.length === 0 && <p className="py-6 text-center text-xs text-ink-mute">還沒有素材</p>}
+        {listed.map((m) => (
           <div key={m.id} className="group flex items-center gap-3 rounded-xl border border-line bg-surface p-1.5 transition hover:border-brand/40 hover:shadow-card">
             <div className="relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-sunken">
               {m.thumb ? <img src={m.thumb} alt="" className="h-full w-full object-cover" /> : m.kind === 'audio' ? <Music className="size-5 text-mint" /> : <Film className="size-5 text-ink-mute" />}

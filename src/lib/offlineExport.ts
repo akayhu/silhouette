@@ -4,6 +4,7 @@ import { createDenoiseChain } from './denoise';
 import type { Engine } from './engine';
 import { decodeAudio } from './media';
 import { AUDIO_BITRATE, videoBitrate, type ExportSettings } from './exportBitrate';
+import { vocalsMedia } from './vocals';
 import { timeStretch } from './timeStretch';
 import { audioCategoryOf, clipLength, duckAmountOf, duckGainAt, layoutMain, voiceActivityRanges } from './timeline';
 import type { ProjectData } from './types';
@@ -158,14 +159,16 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
     signal.throwIfAborted();
     const m = media.get(c.mediaId);
     if (m?.kind !== 'video' || c.volume <= 0) continue;
-    const buffer = await audioOf(m.url, false, m.name);
+    // 去掉背景音樂的片段改用分離出的人聲，時間從分離範圍的起點算
+    const stem = vocalsMedia(c, data.media);
+    const buffer = await audioOf((stem ?? m).url, false, m.name);
     if (!buffer) continue;
     const fadeIn = c.overlap;
     const fadeOut = placed[i + 1]?.overlap ?? 0;
     await play(
       buffer,
       c.start,
-      c.in,
+      stem ? Math.max(0, c.in - c.vocals!.from) : c.in,
       (c.end - c.start) * c.speed,
       c.speed,
       (g) => {

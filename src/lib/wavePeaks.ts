@@ -24,6 +24,20 @@ export function peaksFromSamples(samples: ArrayLike<number>, sampleRate: number,
 }
 
 /**
+ * 分段解碼用：把一小段取樣依它在素材裡的時間併進 peaks（每格取最大振幅），
+ * 這樣不用把整支影片的聲音同時放在記憶體裡。
+ */
+export function addToPeaks(peaks: number[], samples: ArrayLike<number>, sampleRate: number, timestamp: number, perSecond = PEAKS_PER_SECOND) {
+  for (let j = 0; j < samples.length; j += 8) {
+    const i = Math.floor((timestamp + j / sampleRate) * perSecond);
+    if (i < 0) continue;
+    while (peaks.length <= i) peaks.push(0);
+    const v = Math.min(1, Math.abs(samples[j]));
+    if (v > peaks[i]) peaks[i] = v;
+  }
+}
+
+/**
  * 把音訊的 [inPoint, outPoint]（素材秒數）這一段，取樣成 count 條高度（0～1）。
  * peaksPerSecond：peaks 陣列每秒有幾個值（精細的是 PEAKS_PER_SECOND；素材附帶的粗略波形是 長度 / 秒數）。
  */

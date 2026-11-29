@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 const code = stripTypeScriptTypes(await readFile(new URL('../src/lib/wavePeaks.ts', import.meta.url), 'utf8'));
-const { peaksFromSamples, barsFor, displayHeight, PEAKS_PER_SECOND } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+const { peaksFromSamples, barsFor, addToPeaks, displayHeight, PEAKS_PER_SECOND } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 
 test('取樣資料算出每秒固定數量的峰值，靜音是 0、滿格是 1', () => {
   const sr = 8000;
@@ -47,4 +47,18 @@ test('波形高度跟著音量縮放，但有下限', () => {
   assert.equal(displayHeight(1, 1), 1);
   assert.ok(displayHeight(1, 0.5) < displayHeight(1, 1));
   assert.ok(displayHeight(1, 0) >= 0.2);
+});
+
+test('分段併入的結果依時間落在正確的格子，跨段取最大值', () => {
+  const peaks = [];
+  const loud = new Float32Array(800).fill(0.5);
+  addToPeaks(peaks, loud, 8000, 1);
+  assert.equal(peaks.length, 22);
+  assert.equal(peaks[0], 0);
+  assert.equal(peaks[20], 0.5);
+  addToPeaks(peaks, new Float32Array(400).fill(-0.9), 8000, 1);
+  assert.equal(peaks[20], Math.fround(0.9));
+  assert.equal(peaks[21], 0.5);
+  addToPeaks(peaks, loud, 8000, -0.05);
+  assert.equal(peaks.length, 22);
 });

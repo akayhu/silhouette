@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { barsFor, displayHeight, PEAKS_PER_SECOND, peaksFromSamples } from '../lib/wavePeaks';
+import { ALL_FORMATS, AudioSampleSink, BlobSource, Input, UrlSource } from 'mediabunny';
+import { blobForUrl } from '../lib/localMedia';
+import { addToPeaks, barsFor, displayHeight, PEAKS_PER_SECOND, peaksFromSamples } from '../lib/wavePeaks';
 import type { AudioClip, MediaItem } from '../lib/types';
 
-/** 太長或太大的素材不在時間軸上解碼（記憶體吃太多）：音訊改用素材附帶的粗略波形，影片就不畫 */
-const MAX_DECODE_SECONDS = 1200;
-const MAX_DECODE_BYTES = 300 * 1024 * 1024;
-/** 畫波形用不到高音質，用低取樣率解碼，記憶體省很多 */
+/** 分段解碼的長度上限：記憶體不吃素材大小，但太長的素材解碼要很久 */
+const MAX_DECODE_SECONDS = 3600;
+/** 分段解碼不支援的格式才整檔解碼，這條路很吃記憶體，限制小檔 */
+const MAX_WHOLE_BYTES = 300 * 1024 * 1024;
+const MAX_WHOLE_SECONDS = 1200;
+/** 畫波形用不到高音質，整檔解碼時用低取樣率，記憶體省很多 */
 const DECODE_RATE = 8000;
 
 const done = new Map<string, number[] | null>();
@@ -27,13 +31,42 @@ function schedule<T>(job: () => Promise<T>): Promise<T> {
   });
 }
 
-function loadPeaks(url: string): Promise<number[] | null> {
+/** 一小段一小段讀取、解碼聲音，幾 GB 的手機影片也能算；沒有音軌回傳 null */
+async function streamPeaks(url: string): Promise<number[] | null> {
+  const blob = blobForUrl(url);
+  const input = new Input({ source: blob ? new BlobSource(blob) : new UrlSource(url), formats: ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryAudioTrack();
+    if (!track) return null;
+    if (!(await track.canDecode())) throw new Error('無法分段解碼這種聲音格式');
+    const peaks: number[] = [];
+    let buffer = new Float32Array(0);
+    for await (const sample of new AudioSampleSink(track).samples()) {
+      const options = { planeIndex: 0, format: 'f32-planar' } as const;
+      const length = sample.allocationSize(options) / 4;
+      if (buffer.length < length) buffer = new Float32Array(length);
+      sample.copyTo(buffer, options);
+      addToPeaks(peaks, buffer.subarray(0, length), sample.sampleRate, sample.timestamp);
+      sample.close();
+    }
+    return peaks.length ? peaks : null;
+  } finally {
+    input.dispose();
+  }
+}
+
+async function wholePeaks(url: string, duration: number, bytes: number): Promise<number[] | null> {
+  if (bytes > MAX_WHOLE_BYTES || duration > MAX_WHOLE_SECONDS) return null;
+  const buf = await new OfflineAudioContext(1, 1, DECODE_RATE).decodeAudioData(await (await fetch(url)).arrayBuffer());
+  return peaksFromSamples(buf.getChannelData(0), buf.sampleRate);
+}
+
+function loadPeaks(url: string, duration: number, bytes: number): Promise<number[] | null> {
   let p = pending.get(url);
   if (!p) {
     p = schedule(async () => {
       try {
-        const buf = await new OfflineAudioContext(1, 1, DECODE_RATE).decodeAudioData(await (await fetch(url)).arrayBuffer());
-        return peaksFromSamples(buf.getChannelData(0), buf.sampleRate);
+        return await streamPeaks(url).catch(() => wholePeaks(url, duration, bytes));
       } catch {
         return null;
       }
@@ -46,19 +79,19 @@ function loadPeaks(url: string): Promise<number[] | null> {
   return p;
 }
 
-/** 音訊或影片聲音的精細波形（每秒 20 個峰值）；還沒算好、算不出來或素材太大是 null */
+/** 音訊或影片聲音的精細波形（每秒 20 個峰值）；還沒算好、算不出來或素材太長是 null */
 function useWavePeaks(url: string | undefined, duration: number, bytes = 0) {
-  const ok = !!url && duration > 0 && duration <= MAX_DECODE_SECONDS && bytes <= MAX_DECODE_BYTES;
+  const ok = !!url && duration > 0 && duration <= MAX_DECODE_SECONDS;
   const [peaks, setPeaks] = useState<number[] | null>(() => (ok ? done.get(url!) ?? null : null));
   useEffect(() => {
     if (!ok) return setPeaks(null);
     let alive = true;
     if (done.has(url!)) setPeaks(done.get(url!) ?? null);
-    else void loadPeaks(url!).then((r) => alive && setPeaks(r));
+    else void loadPeaks(url!, duration, bytes).then((r) => alive && setPeaks(r));
     return () => {
       alive = false;
     };
-  }, [ok, url]);
+  }, [ok, url, duration, bytes]);
   return peaks;
 }
 
@@ -85,7 +118,7 @@ export function AudioWave({ media, clip, width }: { media: MediaItem | undefined
 
 /**
  * 主軌影片片段底部的人聲波形：看得出哪裡在講話、哪裡是停頓，方便剪。
- * 只畫片段用到的範圍；沒有音軌、素材太長太大時不畫。
+ * 只畫片段用到的範圍；沒有音軌、素材超過一小時時不畫。
  */
 export function VideoWave({ media, clip, width }: { media: MediaItem; clip: { in: number; out: number; volume: number }; width: number }) {
   const peaks = useWavePeaks(media.url, media.duration, media.local?.size);

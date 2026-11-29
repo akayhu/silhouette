@@ -18,7 +18,7 @@ const MIN_CHARS = 3;
 const QUESTION_THRESHOLD = 0.85;
 /** 不帶內容的起頭語；比對前先拿掉，才不會只因為開場白一樣就判定相似 */
 const OPENERS = /^(?:那麼|那這樣子?|那樣子?|這樣子?|然後|所以|就是|那個|那|欸|嗯|啊)+/;
-const isQuestion = (s: string) => /(?:[嗎呢嘛]|[?？])[。！!」\s]*$/.test(s.trim()) || /[嗎呢][?？]/.test(s);
+export const isQuestion = (s: string) => /(?:[嗎呢嘛]|[?？])[。！!」\s]*$/.test(s.trim()) || /[嗎呢][?？]/.test(s);
 
 function levenshtein(a: string, b: string): number {
   const n = a.length;

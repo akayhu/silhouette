@@ -116,3 +116,23 @@ test('停用的優惠碼不能查詢、兌換或結帳，重新啟用後恢復',
   await login('d@example.test');
   assert.equal((await server.request('/api/billing/promo/redeem', { code })).status, 200);
 });
+
+test('訂閱中的帳號要先取消訂閱，才能兌換免費月數', async () => {
+  await login('boss@example.test');
+  const { code } = (await (await server.request('/api/admin/promo-codes', { kind: 'months', months: 1 })).json()).code;
+  const e = addUser('e@example.test');
+  addOrder(e, 'TRADE-E');
+  const before = userRow(e).plan_renews_at;
+  await login('e@example.test');
+  for (const url of ['/api/billing/promo/check', '/api/billing/promo/redeem']) {
+    const res = await server.request(url, { code });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /取消訂閱/);
+  }
+  assert.equal(userRow(e).plan_renews_at, before);
+
+  assert.equal((await server.request('/api/billing/cancel', {})).status, 200);
+  assert.equal(calls.at(-1).MerchantTradeNo, 'TRADE-E');
+  assert.equal((await server.request('/api/billing/promo/redeem', { code })).status, 200);
+  assert.ok(userRow(e).plan_renews_at > before, '月數接在原到期日後面');
+});

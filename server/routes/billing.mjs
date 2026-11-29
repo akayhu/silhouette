@@ -148,6 +148,10 @@ router.get('/api/billing/payments', requireAuth, (req, res) => {
   });
 });
 
+// 訂閱中（會自動扣款）的帳號不能兌換免費月數：兌換不會停掉扣款，卡照扣、下次扣款通知還會蓋掉送的月數
+const isSubscribing = (user) => user.plan === 'pro' && user.plan_source === 'paid' && !user.plan_cancel_at_period_end;
+const SUBSCRIBING_ERROR = '你目前訂閱中、會自動扣款。請先到帳戶頁取消訂閱，再兌換免費月數（剩下的天數會保留，月數接在後面）';
+
 // 查詢優惠碼：不會兌換，單純回傳這組碼是「免費月數」還是「折扣金額」，前端依類型決定接下來要怎麼做
 router.post('/api/billing/promo/check', requireAuth, (req, res) => {
   const code = String(req.body.code || '').trim().slice(0, 20).toUpperCase();
@@ -158,6 +162,7 @@ router.post('/api/billing/promo/check', requireAuth, (req, res) => {
     return res.status(400).json({ error: '這組優惠碼你已經用過了' });
   }
   if (promo.kind === 'discount') return res.json({ kind: 'discount', discountAmount: promo.discount_amount });
+  if (isSubscribing(req.user)) return res.status(400).json({ error: SUBSCRIBING_ERROR });
   return res.json({ kind: 'months', months: promo.months });
 });
 
@@ -170,6 +175,7 @@ router.post('/api/billing/promo/redeem', requireAuth, (req, res) => {
   if (db.prepare(`SELECT 1 FROM promo_redemptions WHERE code=? AND user_id=?`).get(code, req.user.id)) {
     return res.status(400).json({ error: '這組優惠碼你已經用過了' });
   }
+  if (isSubscribing(req.user)) return res.status(400).json({ error: SUBSCRIBING_ERROR });
   grantProMonths(req.user, promo.months, 'promo');
   db.prepare(`INSERT INTO promo_redemptions (code, user_id, redeemed_at) VALUES (?, ?, ?)`).run(code, req.user.id, now());
   res.json({ user: publicUser(refreshPlan(db.prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id))), months: promo.months });

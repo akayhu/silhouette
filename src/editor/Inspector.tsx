@@ -16,6 +16,10 @@ import { VocalsSection } from './VocalsSection';
 import { DetachAudio, FlipButtons } from './ClipTools';
 import { cropRect } from '../lib/pose';
 import { ChromaSection, CropSection, CutoutSection, CurveControls, KeyframeSection, ReverseButton } from './AdvancedClip';
+import { shapeName } from '../lib/shapes';
+import { ShapeFields } from './ShapeControls';
+import { FontSelect } from './FontSelect';
+import { AnimationSection } from './AnimationSection';
 import { useEditor } from './store';
 import { TranslationField } from './TranslationField';
 
@@ -185,6 +189,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
         <CropSection kind="clip" id={clip.id} />
         <KeyframeSection kind="clip" id={clip.id} seek={seek} />
         <CutoutSection kind="clip" id={clip.id} />
+        <AnimationSection kind="clip" id={clip.id} />
         <ChromaSection kind="clip" id={clip.id} />
         <Section title="分割畫面版型">
           <div className="grid grid-cols-2 gap-1.5">
@@ -301,14 +306,9 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
         />
         <TranslationField caption={c} />
       </Section>
+      <AnimationSection kind="caption" id={c.id} />
       <Section title="字型">
-        <select className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-sm" value={s.font} onChange={(e) => setStyle({ font: e.target.value })}>
-          {FONTS.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.label}
-            </option>
-          ))}
-        </select>
+        <FontSelect builtIn={FONTS} value={s.font} onChange={(font) => setStyle({ font })} />
         <div className="mt-3 space-y-3">
           <Slider label="大小" value={s.size} min={28} max={140} onStart={checkpoint} onChange={(v) => setStyle({ size: v }, false)} />
           {wrapsToTwoLines && (
@@ -643,13 +643,7 @@ function MultiInspector() {
         <>
           <Section title={`字幕樣式（${caps.length} 句）`}>
             <div className="space-y-3">
-              <select className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-sm" value={s0.font} onChange={(e) => setCaps({ font: e.target.value })}>
-                {FONTS.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
+              <FontSelect builtIn={FONTS} value={s0.font} onChange={(font) => setCaps({ font })} />
               <Slider label="大小" value={s0.size} min={28} max={140} onStart={checkpoint} onChange={(v) => setCaps({ size: v }, false)} />
               {anyTwoLines && (
                 <Slider
@@ -759,11 +753,11 @@ function StickerInspector({ id }: { id: string }) {
   };
   return (
     <div>
-      <Section title="貼紙" aside={<span className="text-[11px] text-ink-mute">{formatTime(st.start, true)} – {formatTime(st.end, true)}</span>}>
+      <Section title={st.shape ? '圖形' : '貼紙'} aside={<span className="text-[11px] text-ink-mute">{formatTime(st.start, true)} – {formatTime(st.end, true)}</span>}>
         <div className="flex items-center gap-3">
           {def && <img src={stickerUrl(def)} alt="" className="size-14 rounded-xl bg-sunken p-1.5" />}
           <div>
-            <div className="text-sm font-bold">{def?.name ?? '貼紙'}</div>
+            <div className="text-sm font-bold">{st.shape ? shapeName(st.shape.kind) : (def?.name ?? '貼紙')}</div>
             <div className="text-[11px] text-ink-mute">在右側預覽畫面可以直接拖曳位置</div>
           </div>
         </div>
@@ -781,9 +775,15 @@ function StickerInspector({ id }: { id: string }) {
           <Slider label="垂直" value={Math.round(st.y * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ y: v / 100 })} />
         </div>
       </Section>
+      {st.shape && (
+        <Section title="圖形樣式">
+          <ShapeFields shape={st.shape} onStart={checkpoint} onChange={(shape, record) => set({ shape }, record)} />
+        </Section>
+      )}
       <Section title="動畫">
         <Chips options={STICKER_ANIMS} value={st.animation} onChange={(animation) => set({ animation }, true)} />
       </Section>
+      <AnimationSection kind="sticker" id={st.id} />
       <div className="grid grid-cols-2 gap-2 p-4">
         <Button variant="secondary" onClick={duplicate}>
           <Copy className="size-4" /> 複製一個
@@ -827,6 +827,7 @@ function OverlayInspector({ id, seek }: { id: string; seek: (t: number) => void 
       <CropSection kind="overlay" id={o.id} />
       <KeyframeSection kind="overlay" id={o.id} seek={seek} />
       <CutoutSection kind="overlay" id={o.id} />
+      <AnimationSection kind="overlay" id={o.id} />
       <ChromaSection kind="overlay" id={o.id} />
       <Section title="外觀">
         <Slider label="透明度" value={Math.round(o.opacity * 100)} min={5} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />

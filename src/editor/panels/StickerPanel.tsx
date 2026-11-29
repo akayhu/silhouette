@@ -6,6 +6,7 @@ import type { StickerItem } from '../../lib/types';
 import { useToast } from '../../components/ui';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
+import { ShapeButtons } from '../ShapeControls';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 
 const DEFAULT_SECONDS = 3;
@@ -51,6 +52,7 @@ export function StickerPanel() {
       <div className={panelContentClass}>
       <h2 className="text-sm font-extrabold">貼紙</h2>
       <p className="mt-1 text-xs text-ink-mute">原創設計，無版權問題，可用於個人與商業影片。點一下加入，會從播放頭開始顯示 3 秒。</p>
+      <ShapeButtons />
 
       {recommended.length > 0 && (
         <div className="mt-3">

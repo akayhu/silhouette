@@ -1,3 +1,5 @@
+import { animPose, STILL } from './elementAnim';
+import { drawShape } from './shapes';
 import { CutoutMasks } from './cutout';
 import { applyChroma } from './chroma';
 import { cropRect, poseAt } from './pose';
@@ -278,7 +280,7 @@ export class Engine {
     };
     const images = [...this.images.values()];
     await Promise.all([
-      prepareStickers(this.data.stickers.map((s) => s.stickerId), signal),
+      prepareStickers(this.data.stickers.filter((s) => !s.shape).map((s) => s.stickerId), signal),
       ...nodes.map(mediaWait),
       ...images.map((img) => waitForReady(img, ['load'],
         () => img.complete && img.naturalWidth > 0, () => img.complete && !img.naturalWidth,
@@ -426,14 +428,17 @@ export class Engine {
     // 貼紙在影像之上、字幕之下
     for (const st of this.data.stickers ?? []) {
       if (this.time < st.start || this.time >= st.end) continue;
-      const img = stickerImage(st.stickerId, () => !this.destroyed && !this.playing && this.render());
-      if (!img) continue;
+      const img = st.shape ? null : stickerImage(st.stickerId, () => !this.destroyed && !this.playing && this.render());
+      if (!img && !st.shape) continue;
       const pose = stickerPose(st, this.time, W, H, this.playing || this.offline);
       ctx.save();
-      ctx.globalAlpha = st.opacity * pose.alpha;
-      ctx.translate(pose.cx, pose.cy);
-      ctx.rotate((pose.rotation * Math.PI) / 180);
-      ctx.drawImage(img, -pose.size / 2, -pose.size / 2, pose.size, pose.size);
+      const an = this.playing || this.offline ? animPose(st.anim, this.time - st.start, st.end - st.start) : STILL;
+      ctx.globalAlpha = st.opacity * pose.alpha * an.alpha;
+      ctx.translate(pose.cx + an.dx * W, pose.cy + an.dy * H);
+      ctx.rotate(((pose.rotation + an.rotation) * Math.PI) / 180);
+      ctx.scale(an.scale, an.scale);
+      if (st.shape) drawShape(ctx, st.shape, pose.size);
+      else ctx.drawImage(img!, -pose.size / 2, -pose.size / 2, pose.size, pose.size);
       ctx.restore();
     }
 
@@ -549,8 +554,12 @@ export class Engine {
     }
     ctx.filter = css || 'none';
     const mo = motionAt(clip.motion, this.time - clip.start, clip.end - clip.start);
-    ctx.translate(cx + mo.dx * W, cy + mo.dy * H);
-    ctx.rotate((tf.rotation * Math.PI) / 180);
+    // 進出場動畫只在播放和匯出時套用，暫停編輯時看得到完整畫面
+    const an = this.playing || this.offline ? animPose(clip.anim, this.time - clip.start, clip.end - clip.start) : STILL;
+    ctx.translate(cx + (mo.dx + an.dx) * W, cy + (mo.dy + an.dy) * H);
+    ctx.rotate(((tf.rotation + an.rotation) * Math.PI) / 180);
+    ctx.scale(an.scale, an.scale);
+    ctx.globalAlpha *= an.alpha;
     ctx.scale(mo.scale * (tf.flipX ? -1 : 1), mo.scale * (tf.flipY ? -1 : 1));
     ctx.globalAlpha *= pose?.opacity ?? 1;
     ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
@@ -589,8 +598,11 @@ export class Engine {
     ctx.save();
     applyClipRegion(ctx, tf.clipRegion, W, H);
     ctx.globalAlpha = pose?.opacity ?? o.opacity;
-    ctx.translate(cx, cy);
-    ctx.rotate((tf.rotation * Math.PI) / 180);
+    const an = this.playing || this.offline ? animPose(o.anim, this.time - o.start, overlayEnd(o) - o.start) : STILL;
+    ctx.translate(cx + an.dx * W, cy + an.dy * H);
+    ctx.rotate(((tf.rotation + an.rotation) * Math.PI) / 180);
+    ctx.scale(an.scale, an.scale);
+    ctx.globalAlpha *= an.alpha;
     ctx.scale(tf.flipX ? -1 : 1, tf.flipY ? -1 : 1);
     ctx.filter = filterCss(fp) || 'none';
     ctx.drawImage(el, ...sourceRect(el, tf.crop), -dw / 2, -dh / 2, dw, dh);
@@ -1123,9 +1135,11 @@ export function drawCaption(ctx: CanvasRenderingContext2D, c: Caption, t: number
   const top = -layout.blockH / 2;
   const lineY = (i: number) => top + lh * (i + 0.5);
   const tY = (k: number) => top + layout.mainH + layout.gap + layout.tLh * (k + 0.5);
-  ctx.globalAlpha = alpha;
-  ctx.translate(layout.cx, layout.cy + dy + yOffset);
-  ctx.scale(zoom, zoom);
+  const an = animate ? animPose(c.anim, t - c.start, c.end - c.start) : STILL;
+  ctx.globalAlpha = alpha * an.alpha;
+  ctx.translate(layout.cx + an.dx * W, layout.cy + dy + yOffset + an.dy * H);
+  ctx.rotate((an.rotation * Math.PI) / 180);
+  ctx.scale(zoom * an.scale, zoom * an.scale);
 
   // 陰影：有底色時投在底色框上；沒有底色時先畫一次文字外形只留陰影，再正常畫文字，避免描邊和字各投一次
   const shadow = s.shadow;

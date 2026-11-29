@@ -182,6 +182,8 @@ export interface VideoClip {
   curve?: { id: string; speed: number; preset: string };
   /** 倒放中：原本的素材和範圍 */
   reversed?: { mediaId: string; from: number; to: number; vocals?: { mediaId: string; from: number; to: number; off?: boolean } };
+  /** 進場、出場、循環動畫 */
+  anim?: ElementAnim;
 }
 
 /** 音訊軌可自由擺放 */
@@ -259,6 +261,8 @@ export interface Caption {
   role?: 'flower' | 'card';
   /** 圖卡種類（role 是 card 時） */
   cardKind?: 'banner' | 'section' | 'lower' | 'end' | 'handle';
+  /** 進場、出場、循環動畫 */
+  anim?: ElementAnim;
 }
 
 export type StickerAnimation = 'none' | 'pop' | 'bounce' | 'wobble' | 'pulse' | 'spin' | 'float';
@@ -283,11 +287,32 @@ export interface OverlayClip {
   keyframes?: Keyframe[];
   chroma?: ClipChroma;
   cutout?: boolean;
+  /** 進場、出場、循環動畫 */
+  anim?: ElementAnim;
+}
+
+export interface ElementAnim {
+  in?: 'fade' | 'pop' | 'zoom' | 'slideUp' | 'slideDown' | 'slideLeft' | 'slideRight' | 'spin';
+  out?: ElementAnim['in'];
+  loop?: 'breathe' | 'float' | 'swing' | 'shake' | 'blink';
+}
+
+export type ShapeKind = 'arrow' | 'circle' | 'rect' | 'block' | 'underline';
+
+export interface StickerShape {
+  kind: ShapeKind;
+  color: string;
+  /** 線條粗細（寬度的百分比） */
+  thickness: number;
+  /** 高／寬 */
+  ratio: number;
 }
 
 export interface StickerItem {
   id: string;
   stickerId: string;
+  /** 有值就是圖形，不是貼紙圖片 */
+  shape?: StickerShape;
   start: number;
   end: number;
   x: number;
@@ -296,6 +321,8 @@ export interface StickerItem {
   rotation: number;
   opacity: number;
   animation: StickerAnimation;
+  /** 進場、出場、循環動畫 */
+  anim?: ElementAnim;
 }
 
 /** 時間軸的軌道：音訊依類型（背景音樂／人聲／音效）分成各自獨立的軌道，可各自鎖定、靜音 */

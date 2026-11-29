@@ -15,6 +15,7 @@ export const SHORTCUTS: { group: string; items: [string[], string][] }[] = [
       [['J'], '倒退 1 秒（Shift + J 倒退 5 秒）'],
       [['L'], '前進 1 秒（Shift + L 前進 5 秒）'],
       [['←', '→'], '前後移動一格（按住 Shift 移動 1 秒）'],
+      [['↑', '↓'], '跳到上一個／下一個剪接點'],
       [['Home'], '跳到開頭'],
       [['End'], '跳到結尾'],
     ],

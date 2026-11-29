@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type ReactNode, useCallback } from 'react';
 import { AudioLines, Film, Flag, ImageIcon, Layers, Lock, LockOpen, Redo2, Smile, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut, Pause, Play, Camera, Copy, Snowflake } from 'lucide-react';
 import type { TrimSide } from '../lib/timeline';
 import { BeatTicks } from './FadeHandles';
 import { projectBeatTimes } from '../lib/beats';
+import { shapeName } from '../lib/shapes';
+import { ContextMenu, type MenuItem } from './ContextMenu';
 import { FadeHandles } from './FadeHandles';
 import { fadeFromDrag } from '../lib/fade';
 import { AudioWave, VideoWave } from './AudioWave';
@@ -66,7 +68,7 @@ function TrimIcon({ side }: { side: TrimSide }) {
   );
 }
 
-export function Timeline({ height, seek, split, trim, remove, togglePlay, onCover, addMarker, duplicate, freeze, snapshot }: { height: number; seek: (t: number) => void; split: () => void; trim: (side: TrimSide) => void; remove: () => void; togglePlay: () => void; onCover: () => void; addMarker: () => void; duplicate: () => void; freeze: () => void; snapshot: () => void }) {
+export function Timeline({ height, seek, split, trim, remove, togglePlay, onCover, addMarker, duplicate, freeze, snapshot, copy, paste }: { height: number; seek: (t: number) => void; split: () => void; trim: (side: TrimSide) => void; remove: () => void; togglePlay: () => void; onCover: () => void; addMarker: () => void; duplicate: () => void; freeze: () => void; snapshot: () => void; copy: () => void; paste: (() => void) | null }) {
   const coverThumb = useEditor((s) => s.data.cover?.thumb);
   const data = useEditor((s) => s.data);
   const zoom = useEditor((s) => s.zoom);
@@ -457,6 +459,30 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     drag(e, (dt) => live((d) => ({ ...d, audio: d.audio.map((a) => (a.id === id ? { ...a, [side]: fadeFromDrag(orig, side, dt) } : a)) })));
   };
 
+  // ---------- 右鍵選單 ----------
+  const [menu, setMenu] = useState<{ x: number; y: number; item: SelItem | null } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const openMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const [type, id] = (e.target as HTMLElement).closest('[data-item]')?.getAttribute('data-item')?.split(':') ?? [];
+    const item = type ? ({ type, id } as SelItem) : null;
+    // 右鍵點到沒選的項目就改選它；點到已選的保留多選
+    if (item && !useEditor.getState().selected.some((s) => s.id === item.id)) select(item);
+    setMenu({ x: e.clientX, y: e.clientY, item });
+  };
+  const menuItems = (item: SelItem | null): MenuItem[] => {
+    const pasteItem = { label: '貼上', hint: '⌘V', disabled: !paste, run: () => paste?.() };
+    if (!item) return [pasteItem, { label: '在播放頭加標記', hint: 'M', run: addMarker }];
+    return [
+      { label: '在播放頭分割', hint: '⌘B', run: split },
+      { label: '複製', hint: '⌘C', run: copy },
+      pasteItem,
+      { label: '重複', hint: '⌘D', run: duplicate },
+      ...(item.type === 'clip' ? [{ label: '定格目前畫面', run: freeze }] : []),
+      { label: '刪除', hint: 'Delete', run: remove },
+    ];
+  };
+
   // ---------- 音訊 ----------
   const startAudio = (e: RPointerEvent, id: string, mode: 'move' | 'left' | 'right') => {
     if (!press(e, { type: 'audio', id }, mode)) return;
@@ -674,7 +700,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                 select(null);
               }}
             />
-            <div ref={tracksRef} className="relative" onPointerDown={onBackground}>
+            <div ref={tracksRef} className="relative" onPointerDown={onBackground} onContextMenu={openMenu}>
               {/* 字幕軌：重疊的字幕（含花字）會自動分到不同列，每一列可以各自鎖定 */}
               {Array.from({ length: capLaneCount }, (_, lane) => (
                 <div key={lane} className={`relative h-10 border-b border-line/60 ${lockedRow(captionTrackKey(lane))}`}>
@@ -683,6 +709,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                     .map(({ c }) => (
                       <CaptionBlock
                         key={c.id}
+                        item={`caption:${c.id}`}
                         c={c}
                         left={x(c.start)}
                         width={(c.end - c.start) * zoom}
@@ -700,6 +727,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                   return (
                     <Block
                       key={st.id}
+                      item={`sticker:${st.id}`}
                       left={x(st.start)}
                       width={(st.end - st.start) * zoom}
                       top={5}
@@ -709,7 +737,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                       onDown={(e, mode) => startSpan(e, 'sticker', st.id, mode)}
                     >
                       {def && <img src={stickerUrl(def)} alt="" className="mr-1 size-5 shrink-0" draggable={false} />}
-                      <span className="truncate text-[11px] font-bold text-[#8a6100]">{def?.name ?? '貼紙'}</span>
+                      <span className="truncate text-[11px] font-bold text-[#8a6100]">{st.shape ? shapeName(st.shape.kind) : (def?.name ?? '貼紙')}</span>
                     </Block>
                   );
                 })}
@@ -729,6 +757,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                   return (
                     <Block
                       key={o.id}
+                      item={`overlay:${o.id}`}
                       left={x(o.start)}
                       width={clipLength(o) * zoom}
                       top={ovRowTop(o.lane) - OV_TOP + 5}
@@ -755,6 +784,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                   return (
                     <Block
                       key={c.id}
+                      item={`clip:${c.id}`}
                       left={x(c.start) + dx}
                       width={(c.end - c.start) * zoom}
                       top={6}
@@ -814,6 +844,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                     return (
                       <Block
                         key={a.id}
+                        item={`audio:${a.id}`}
                         left={x(a.start)}
                         width={clipLength(a) * zoom}
                         top={4 + lane * 40}
@@ -844,6 +875,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
           </div>
         </div>
       </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.item)} onClose={closeMenu} />}
     </section>
   );
 
@@ -856,7 +888,9 @@ function CaptionBlock({
   top,
   selected,
   onDown,
+  item,
 }: {
+  item: string;
   c: Caption;
   left: number;
   width: number;
@@ -865,7 +899,7 @@ function CaptionBlock({
   onDown: (e: RPointerEvent, mode: 'move' | 'left' | 'right') => void;
 }) {
   return (
-    <Block left={left} width={width} top={top} height={30} selected={selected} className="border-track-caption-edge bg-track-caption" onDown={onDown}>
+    <Block item={item} left={left} width={width} top={top} height={30} selected={selected} className="border-track-caption-edge bg-track-caption" onDown={onDown}>
       <span className="truncate text-[11px] font-bold text-[#b2432a]">{c.text || '（空白字幕）'}</span>
     </Block>
   );
@@ -892,7 +926,8 @@ function TrackLabel({
 }) {
   const name = trackLabel(track);
   return (
-    <div className={`group/track flex items-center gap-1 border-b border-line/60 pr-1 pl-3 ${h} ${locked ? 'text-ink-mute' : ''}`} style={style}>
+    <div
+      className={`group/track flex items-center gap-1 border-b border-line/60 pr-1 pl-3 ${h} ${locked ? 'text-ink-mute' : ''}`} style={style}>
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {onToggleMute && (
@@ -934,7 +969,9 @@ function Block({
   style,
   children,
   onDown,
+  item,
 }: {
+  item: string;
   left: number;
   width: number;
   top: number;
@@ -947,6 +984,7 @@ function Block({
 }) {
   return (
     <div
+      data-item={item}
       className={`group absolute flex cursor-grab items-center overflow-hidden rounded-lg border-2 px-2 active:cursor-grabbing ${className} ${selected ? 'z-10 ring-2 ring-brand ring-offset-1' : ''}`}
       style={{ left, width: Math.max(4, width), top, height, ...style }}
       onPointerDown={(e) => onDown(e, 'move')}

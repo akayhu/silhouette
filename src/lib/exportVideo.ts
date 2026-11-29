@@ -1,3 +1,4 @@
+import { loadCustomFonts } from './customFonts';
 import { Engine } from './engine';
 import { renderCover } from './cover';
 import { supportedExportMimes, waitForReady } from './exportSupport';
@@ -106,6 +107,8 @@ async function verifyOutput(blob: Blob, width: number, height: number, duration:
  * 逐格匯出中途失敗（不是使用者取消）也會自動改用即時錄製再試一次。
  */
 export async function exportVideo(canvas: HTMLCanvasElement, source: ProjectData, options: ExportOptions): Promise<ExportResult> {
+  // 自訂字型要先註冊好，匯出的字幕才會用到
+  await loadCustomFonts();
   const duration = Math.min(validateExport(source), options.test ? 5 : Infinity);
   const config = needsRealtime(source) ? null : await offlineConfig(canvas.width, canvas.height, settingsOf(options));
   if (config) {

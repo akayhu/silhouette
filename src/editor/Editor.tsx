@@ -19,6 +19,8 @@ import { MusicPanel } from './panels/MusicPanel';
 import { TextPanel } from './panels/TextPanel';
 import { TranscriptPanel } from './panels/TranscriptPanel';
 import { copyItems, duplicateItems, insertFreeze, pasteItems, type Copied } from '../lib/clipboard';
+import { onFontsChange } from '../lib/customFonts';
+import { nextCut } from '../lib/cuts';
 import { captureSourceFrame } from '../lib/frameCapture';
 import { saveLocalFile } from '../lib/localMedia';
 import { VoicePanel } from './panels/VoicePanel';
@@ -242,8 +244,11 @@ export default function Editor() {
     select({ type: 'marker', id });
   }, []);
 
+  // 自訂字型載入好、或之後新增移除時，重畫預覽
+  useEffect(() => onFontsChange(() => engineRef.current?.render()), []);
   // 複製的內容只留在這次編輯的記憶體裡
   const clipboard = useRef<Copied | null>(null);
+  const [, setClipboardVersion] = useState(0);
   const toast = useToast();
   const apply = useCallback((result: ReturnType<typeof pasteItems>) => {
     if (!result.pasted.length) return false;
@@ -257,6 +262,7 @@ export default function Editor() {
     const copied = copyItems(data, selected);
     if (!copied) return false;
     clipboard.current = copied;
+    setClipboardVersion((v) => v + 1);
     return true;
   }, []);
   const paste = useCallback(() => {
@@ -360,6 +366,10 @@ export default function Editor() {
       } else if (e.key === 'Home' || e.key === 'End') {
         e.preventDefault();
         seek(e.key === 'Home' ? 0 : useEditor.getState().data.duration);
+      } else if (!mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        const { data, time } = useEditor.getState();
+        seek(nextCut(data.clips, time, e.key === 'ArrowDown' ? 1 : -1));
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
         const step = e.shiftKey ? 1 : 1 / 30;
@@ -490,7 +500,7 @@ export default function Editor() {
     />
   );
   // 引導中時間軸縮小，讓位給引導步驟（不改使用者設定的高度）
-  const timelinePanel = <Timeline height={guide ? Math.min(layout.timeline, 190) : layout.timeline} seek={seek} split={split} trim={trim} remove={removeSelected} togglePlay={togglePlay} onCover={() => setCoverOpen(true)} addMarker={addMarker} duplicate={duplicate} freeze={() => void freeze()} snapshot={snapshot} />;
+  const timelinePanel = <Timeline height={guide ? Math.min(layout.timeline, 190) : layout.timeline} seek={seek} split={split} trim={trim} remove={removeSelected} togglePlay={togglePlay} onCover={() => setCoverOpen(true)} addMarker={addMarker} duplicate={duplicate} freeze={() => void freeze()} snapshot={snapshot} copy={() => void copy()} paste={clipboard.current ? paste : null} />;
 
   return (
     <div data-theme={layout.theme} className="flex h-screen min-w-[1024px] flex-col overflow-hidden bg-canvas">

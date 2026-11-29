@@ -2,8 +2,8 @@
 import { Router } from 'express';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { db, now } from '../db.mjs';
-import { requireAuth, publicUser, grantProMonths, refreshPlan } from '../helpers.mjs';
-import { ecpayCheckMacValue, ecpayVerifyMac, ecpayDate, ecpayPeriodAction } from '../ecpay.mjs';
+import { requireAuth, publicUser, grantProMonths, refreshPlan, stopRecurring } from '../helpers.mjs';
+import { ecpayCheckMacValue, ecpayVerifyMac, ecpayDate } from '../ecpay.mjs';
 import { PRO_PRICE_TWD, APP_URL, ECPAY_MERCHANT_ID, ECPAY_HOST, ECPAY_PERIOD_MONTHS } from '../env.mjs';
 
 const router = Router();
@@ -18,7 +18,7 @@ router.post('/api/billing/ecpay/checkout', requireAuth, (req, res) => {
   if (req.body.code) {
     const code = String(req.body.code).trim().slice(0, 20).toUpperCase();
     const promo = db.prepare(`SELECT * FROM promo_codes WHERE code=?`).get(code);
-    if (!promo || promo.kind !== 'discount') return res.status(400).json({ error: '優惠碼不存在或已失效' });
+    if (!promo || promo.disabled_at || promo.kind !== 'discount') return res.status(400).json({ error: '優惠碼不存在或已失效' });
     if (db.prepare(`SELECT 1 FROM promo_redemptions WHERE code=? AND user_id=?`).get(code, req.user.id)) {
       return res.status(400).json({ error: '這組優惠碼你已經用過了' });
     }
@@ -115,6 +115,12 @@ router.post('/api/billing/ecpay/period-notify', (req, res) => {
       db.prepare(`INSERT INTO payments (id, user_id, amount, card_last4, created_at) VALUES (?, ?, ?, ?, ?)`).run(
         randomUUID(), user.id, Number(body.Amount) || order.amount, null, now(),
       );
+    } else {
+      // 帳號已經刪除卻還被扣款（終止失敗或強制刪除）：錢確實收了，要記下來才能退款
+      console.error('[ecpay] 已刪除的帳號仍被扣款，請到綠界後台終止並退款', order.trade_no);
+      db.prepare(`INSERT INTO payments (id, user_id, amount, card_last4, created_at) VALUES (?, ?, ?, ?, ?)`).run(
+        randomUUID(), order.user_id, Number(body.Amount) || order.amount, null, now(),
+      );
     }
   }
   res.send('1|OK');
@@ -128,18 +134,8 @@ router.post('/api/billing/ecpay/result', (req, res) => {
 });
 
 router.post('/api/billing/cancel', requireAuth, async (req, res) => {
-  // 折扣優惠碼的訂單是一次性付款，沒有在綠界設定定期定額，不用也不能呼叫終止 API
-  const order = db
-    .prepare(`SELECT * FROM ecpay_orders WHERE user_id=? AND status='paid' AND promo_code IS NULL ORDER BY created_at DESC LIMIT 1`)
-    .get(req.user.id);
-  if (order) {
-    try {
-      await ecpayPeriodAction(order.trade_no, 'Cancel');
-    } catch (e) {
-      console.error('[ecpay] 終止定期定額失敗', e);
-      return res.status(502).json({ error: '向金流商終止訂閱失敗，請稍後再試' });
-    }
-  }
+  const { failed } = await stopRecurring(req.user.id);
+  if (failed.length) return res.status(502).json({ error: '向金流商終止訂閱失敗，請稍後再試' });
   db.prepare(`UPDATE users SET plan_cancel_at_period_end=1 WHERE id=?`).run(req.user.id);
   res.json({ user: publicUser(refreshPlan(db.prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id))) });
 });
@@ -157,7 +153,7 @@ router.post('/api/billing/promo/check', requireAuth, (req, res) => {
   const code = String(req.body.code || '').trim().slice(0, 20).toUpperCase();
   if (!code) return res.status(400).json({ error: '請輸入優惠碼' });
   const promo = db.prepare(`SELECT * FROM promo_codes WHERE code=?`).get(code);
-  if (!promo) return res.status(400).json({ error: '優惠碼不存在或已失效' });
+  if (!promo || promo.disabled_at) return res.status(400).json({ error: '優惠碼不存在或已失效' });
   if (db.prepare(`SELECT 1 FROM promo_redemptions WHERE code=? AND user_id=?`).get(code, req.user.id)) {
     return res.status(400).json({ error: '這組優惠碼你已經用過了' });
   }
@@ -170,7 +166,7 @@ router.post('/api/billing/promo/redeem', requireAuth, (req, res) => {
   const code = String(req.body.code || '').trim().slice(0, 20).toUpperCase();
   if (!code) return res.status(400).json({ error: '請輸入優惠碼' });
   const promo = db.prepare(`SELECT * FROM promo_codes WHERE code=?`).get(code);
-  if (!promo || promo.kind !== 'months') return res.status(400).json({ error: '優惠碼不存在或已失效' });
+  if (!promo || promo.disabled_at || promo.kind !== 'months') return res.status(400).json({ error: '優惠碼不存在或已失效' });
   if (db.prepare(`SELECT 1 FROM promo_redemptions WHERE code=? AND user_id=?`).get(code, req.user.id)) {
     return res.status(400).json({ error: '這組優惠碼你已經用過了' });
   }

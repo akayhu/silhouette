@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Copy, Crown, KeyRound, RefreshCw, Search, ShieldCheck, Trash2, UserMinus } from 'lucide-react';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDate } from '../../lib/format';
 import type { AdminMember } from '../../lib/types';
@@ -33,6 +33,9 @@ export default function AdminMembers() {
   const [months, setMonths] = useState(1);
   const [deleting, setDeleting] = useState<AdminMember | null>(null);
   const [confirmText, setConfirmText] = useState('');
+  const [revoking, setRevoking] = useState<AdminMember | null>(null);
+  // 定期扣款停不掉時，要管理者到綠界處理好再決定要不要繼續
+  const [forcing, setForcing] = useState<{ message: string; run: () => Promise<unknown>; done: string } | null>(null);
   const [resetting, setResetting] = useState<AdminMember | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [copied, setCopied] = useState(false);
@@ -62,14 +65,15 @@ export default function AdminMembers() {
     load();
   }, [debouncedQ, filter, page, pageSize]);
 
-  const act = async (fn: () => Promise<unknown>, done: string) => {
+  const act = async (fn: () => Promise<unknown>, done: string, forced?: () => Promise<unknown>) => {
     setBusy(true);
     try {
       await fn();
       toast(done, 'success');
       return await load();
     } catch (e) {
-      toast((e as Error).message, 'error');
+      if (forced && e instanceof ApiError && e.code === 'ECPAY_CANCEL_FAILED') setForcing({ message: e.message, run: forced, done });
+      else toast((e as Error).message, 'error');
       return null;
     } finally {
       setBusy(false);
@@ -171,7 +175,7 @@ export default function AdminMembers() {
                               variant="secondary"
                               size="sm"
                               disabled={busy}
-                              onClick={() => act(() => api.adminRevoke(u.id), `已將 ${u.name} 改回免費版`)}
+                              onClick={() => setRevoking(u)}
                             >
                               <UserMinus className="size-3.5" /> 取消付費
                             </Button>
@@ -341,10 +345,55 @@ export default function AdminMembers() {
         </div>
       </Modal>
 
+      <Modal open={!!revoking} onClose={() => setRevoking(null)}>
+        <h2 className="text-xl font-extrabold">取消付費</h2>
+        <p className="mt-2 text-sm leading-relaxed text-ink-soft">
+          「{revoking?.name}」會<b className="text-ink">立刻</b>改回免費版，剩下的天數不保留。如果還在定期扣款，會同時向綠界停止；已經扣的款項不會自動退費。
+        </p>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setRevoking(null)}>
+            先不要
+          </Button>
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={() => {
+              const u = revoking!;
+              setRevoking(null);
+              void act(() => api.adminRevoke(u.id), `已將 ${u.name} 改回免費版`, () => api.adminRevoke(u.id, true));
+            }}
+          >
+            確定取消付費
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal open={!!forcing} onClose={() => setForcing(null)}>
+        <h2 className="text-xl font-extrabold text-red-600">定期扣款沒有停掉</h2>
+        <p className="mt-2 text-sm leading-relaxed text-ink-soft">{forcing?.message}。</p>
+        <p className="mt-2 text-sm leading-relaxed text-ink-soft">請先到綠界廠商後台確認這幾筆定期定額已經終止。<b className="text-ink">沒有終止就繼續，信用卡還是會被扣款。</b></p>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setForcing(null)}>
+            取消
+          </Button>
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={() => {
+              const f = forcing!;
+              setForcing(null);
+              void act(f.run, f.done);
+            }}
+          >
+            已在綠界處理，繼續
+          </Button>
+        </div>
+      </Modal>
+
       <Modal open={!!deleting} onClose={() => setDeleting(null)}>
         <h2 className="text-xl font-extrabold text-red-600">刪除帳號</h2>
         <p className="mt-2 text-sm leading-relaxed text-ink-soft">
-          將永久刪除「{deleting?.name}」的帳號、所有專案、上傳的影片和自訂聲音，<b className="text-ink">無法復原</b>。付款紀錄會保留，營收報表不受影響。
+          將永久刪除「{deleting?.name}」的帳號、所有專案、上傳的影片和自訂聲音，<b className="text-ink">無法復原</b>。付款紀錄會保留，營收報表不受影響。如果還在定期扣款，會先向綠界停止。
         </p>
         <label className="mt-4 block text-xs font-semibold text-ink-soft">
           請輸入這位會員的 Email 確認刪除
@@ -360,7 +409,7 @@ export default function AdminMembers() {
             onClick={async () => {
               const u = deleting!;
               setDeleting(null);
-              const result = await act(() => api.adminDelete(u.id), `已刪除 ${u.name} 的帳號`);
+              const result = await act(() => api.adminDelete(u.id), `已刪除 ${u.name} 的帳號`, () => api.adminDelete(u.id, true));
               // 刪掉目前頁面最後一位會員時，這一頁會變空，自動退回上一頁
               if (result && result.users.length === 0 && page > 1) setPage((p) => Math.max(1, p - 1));
             }}

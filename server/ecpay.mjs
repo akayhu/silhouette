@@ -1,6 +1,6 @@
 // 綠界 ECPay 檢查碼、下單工具函式與「信用卡定期定額訂單作業」API
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { ECPAY_HASH_KEY, ECPAY_HASH_IV, ECPAY_HOST, ECPAY_MERCHANT_ID } from './env.mjs';
+import { ECPAY_HASH_KEY, ECPAY_HASH_IV, ECPAY_API_HOST, ECPAY_MERCHANT_ID } from './env.mjs';
 
 // 把字串編碼成跟 .NET UrlEncode 一致的格式：JS 的 encodeURIComponent 本來就不會
 // 編碼 ~ 和 '，但 .NET 會，所以這三個差異要手動補上；空白 .NET 編成 +，JS 編成 %20。
@@ -45,8 +45,9 @@ export async function ecpayPeriodAction(tradeNo, action) {
     TimeStamp: Math.floor(Date.now() / 1000),
   };
   fields.CheckMacValue = ecpayCheckMacValue(fields);
-  const resp = await fetch(`${ECPAY_HOST}/Cashier/CreditCardPeriodAction`, {
+  const resp = await fetch(`${ECPAY_API_HOST}/Cashier/CreditCardPeriodAction`, {
     method: 'POST',
+    signal: AbortSignal.timeout(15_000),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(fields).toString(),
   });

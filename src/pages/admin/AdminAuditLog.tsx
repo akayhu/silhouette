@@ -14,6 +14,8 @@ const ACTION_LABELS: Record<AdminAuditAction, string> = {
   'reset-password': '重設密碼',
   'delete-user': '刪除帳號',
   'create-promo-code': '產生優惠碼',
+  'disable-promo-code': '停用優惠碼',
+  'enable-promo-code': '啟用優惠碼',
 };
 
 /** 把 detail 這個 JSON 補充資訊翻成一句話；不同動作存的欄位不一樣 */
@@ -26,6 +28,9 @@ function describeDetail(action: AdminAuditAction, detail: AdminAuditEntry['detai
     const kind = detail?.kind;
     return kind === 'discount' ? `${detail?.code}・折 NT$${detail?.discountAmount}` : `${detail?.code}・免費 ${detail?.months} 個月`;
   }
+  if (action === 'disable-promo-code' || action === 'enable-promo-code') return String(detail?.code ?? '—');
+  if (Array.isArray(detail?.stopFailed)) return `強制執行：定期扣款沒停掉（訂單 ${detail.stopFailed.join('、')}）`;
+  if (detail?.recurringStopped) return '已停止定期扣款';
   return '—';
 }
 

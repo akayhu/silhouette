@@ -1,7 +1,7 @@
 // ---------- 管理後台 ----------
 import { Router } from 'express';
 import { db, now } from '../db.mjs';
-import { requireAuth, requireAdmin, grantProMonths, generatePromoCode, hashPassword, logAdminAction, deleteUserCompletely } from '../helpers.mjs';
+import { requireAuth, requireAdmin, grantProMonths, generatePromoCode, hashPassword, logAdminAction, deleteUserCompletely, stopRecurring } from '../helpers.mjs';
 import { UPLOAD_DIR, MAX_PROMO_DISCOUNT_TWD, PRO_PRICE_TWD } from '../env.mjs';
 
 const router = Router();
@@ -90,7 +90,17 @@ router.get('/api/admin/users', requireAuth, requireAdmin, (req, res) => {
 });
 
 // 管理者直接開通或取消付費：開通不會產生付款紀錄，到期自動回到免費版
-router.patch('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
+/** 停不掉定期扣款時先擋下來；管理者到綠界後台處理好，可以帶 force 繼續，操作紀錄會留下訂單編號 */
+async function stopBeforeAdminAction(req, res, userId) {
+  const { stopped, failed } = await stopRecurring(userId);
+  if (failed.length && req.body?.force !== true) {
+    res.status(502).json({ error: `無法向綠界停止定期扣款（訂單 ${failed.join('、')}），沒有做任何變更`, code: 'ECPAY_CANCEL_FAILED' });
+    return null;
+  }
+  return { ...(stopped ? { recurringStopped: stopped } : {}), ...(failed.length ? { stopFailed: failed } : {}) };
+}
+
+router.patch('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
   const user = db.prepare(`SELECT * FROM users WHERE id=?`).get(req.params.id);
   if (!user) return res.status(404).json({ error: '找不到這個會員' });
   // 跟刪除會員一樣擋掉其他管理者帳號：不然管理者（或被盜用的 session）能改掉另一個
@@ -106,8 +116,10 @@ router.patch('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
     }
     logAdminAction(req.user, 'grant', user, { months });
   } else if (req.body.action === 'revoke') {
+    const detail = await stopBeforeAdminAction(req, res, user.id);
+    if (!detail) return;
     db.prepare(`UPDATE users SET plan='free', plan_source=NULL, plan_renews_at=NULL, plan_cancel_at_period_end=0 WHERE id=?`).run(user.id);
-    logAdminAction(req.user, 'revoke', user);
+    logAdminAction(req.user, 'revoke', user, detail);
   } else if (req.body.action === 'reset-password') {
     const password = String(req.body.password || '');
     if (password.length < 8) return res.status(400).json({ error: '密碼至少需要 8 個字元' });
@@ -151,7 +163,7 @@ router.get('/api/admin/promo-codes', requireAuth, requireAdmin, (req, res) => {
   const total = db.prepare(`SELECT COUNT(*) AS n FROM promo_codes`).get().n;
   const codes = db
     .prepare(
-      `SELECT p.code, p.kind, p.months, p.discount_amount AS discountAmount, p.created_at AS createdAt,
+      `SELECT p.code, p.kind, p.months, p.discount_amount AS discountAmount, p.created_at AS createdAt, p.disabled_at AS disabledAt,
               (SELECT COUNT(*) FROM promo_redemptions r WHERE r.code = p.code) AS redemptions
        FROM promo_codes p ORDER BY p.created_at DESC LIMIT ? OFFSET ?`,
     )
@@ -159,18 +171,29 @@ router.get('/api/admin/promo-codes', requireAuth, requireAdmin, (req, res) => {
   res.json({ codes, total, page, pageSize });
 });
 
+// 停用／重新啟用優惠碼：停用後不能再兌換或用來結帳，已經兌換的人不受影響
+router.patch('/api/admin/promo-codes/:code', requireAuth, requireAdmin, (req, res) => {
+  if (typeof req.body.disabled !== 'boolean') return res.status(400).json({ error: '不支援的操作' });
+  const result = db.prepare(`UPDATE promo_codes SET disabled_at=? WHERE code=?`).run(req.body.disabled ? now() : null, req.params.code);
+  if (!result.changes) return res.status(404).json({ error: '找不到這組優惠碼' });
+  logAdminAction(req.user, req.body.disabled ? 'disable-promo-code' : 'enable-promo-code', null, { code: req.params.code });
+  res.json({ ok: true });
+});
+
 // 刪除會員：連同專案、上傳檔案、自訂聲音與登入狀態；付款紀錄保留以維持營收報表正確
-router.delete('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
+router.delete('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
   const user = db.prepare(`SELECT * FROM users WHERE id=?`).get(req.params.id);
   if (!user) return res.status(404).json({ error: '找不到這個會員' });
   if (user.id === req.user.id) return res.status(400).json({ error: '不能刪除自己的帳號' });
   if (user.role === 'admin') return res.status(400).json({ error: '不能刪除管理者帳號' });
+  const detail = await stopBeforeAdminAction(req, res, user.id);
+  if (!detail) return;
   try {
     deleteUserCompletely(user, { uploadDir: UPLOAD_DIR });
   } catch (err) {
     return res.status(500).json({ error: '刪除失敗：' + err.message });
   }
-  logAdminAction(req.user, 'delete-user', user);
+  logAdminAction(req.user, 'delete-user', user, detail);
   res.json({ ok: true });
 });
 

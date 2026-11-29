@@ -48,6 +48,16 @@ export default function AdminPromoCodes() {
     }
   };
 
+  const setDisabled = async (code: string, disabled: boolean) => {
+    try {
+      await api.adminSetPromoDisabled(code, disabled);
+      toast(disabled ? `已停用 ${code}` : `已重新啟用 ${code}`, 'success');
+      await load();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  };
+
   const copy = (code: string) => {
     navigator.clipboard.writeText(code).then(() => {
       setCopied(code);
@@ -60,7 +70,7 @@ export default function AdminPromoCodes() {
       <div className="rounded-3xl border border-line bg-surface p-6 shadow-card">
         <h2 className="text-lg font-extrabold">產生新的優惠碼</h2>
         <p className="mt-1 text-sm text-ink-soft">
-          兌換不會產生付款紀錄，也不會計入營收（折扣碼實際扣款的金額會）。同一組優惠碼每個人都能用，但每個人只能兌換一次。
+          兌換不會產生付款紀錄，也不會計入營收（折扣碼實際扣款的金額會）。同一組優惠碼每個人都能用，但每個人只能兌換一次。外流或活動結束時可以停用，已經兌換的人不受影響。
         </p>
 
         <div className="mt-4 flex rounded-xl bg-sunken p-0.5" role="group" aria-label="優惠碼類型">
@@ -148,15 +158,23 @@ export default function AdminPromoCodes() {
               )}
               {codes?.map((c) => (
                 <tr key={c.code} className="border-t border-line align-middle">
-                  <td className="px-4 py-3 font-mono font-bold tabular-nums">{c.code}</td>
+                  <td className="px-4 py-3 font-mono font-bold tabular-nums">
+                    <span className={c.disabledAt ? 'text-ink-mute line-through' : ''}>{c.code}</span>
+                    {c.disabledAt && <span className="ml-2 rounded-full bg-sunken px-2 py-0.5 font-sans text-xs text-ink-soft">已停用</span>}
+                  </td>
                   <td className="px-4 py-3 text-right tabular-nums">{c.kind === 'discount' ? `折 NT$${c.discountAmount}` : `免費 ${c.months} 個月`}</td>
                   <td className="px-4 py-3 text-right tabular-nums">{c.redemptions}</td>
                   <td className="px-4 py-3 text-xs text-ink-soft">{formatDate(c.createdAt)}</td>
                   <td className="px-4 py-3 text-right">
-                    <Button variant="secondary" size="sm" onClick={() => copy(c.code)}>
-                      {copied === c.code ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                      {copied === c.code ? '已複製' : '複製'}
-                    </Button>
+                    <div className="flex justify-end gap-1.5">
+                      <Button variant="secondary" size="sm" onClick={() => copy(c.code)}>
+                        {copied === c.code ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                        {copied === c.code ? '已複製' : '複製'}
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={() => void setDisabled(c.code, !c.disabledAt)}>
+                        {c.disabledAt ? '啟用' : '停用'}
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}

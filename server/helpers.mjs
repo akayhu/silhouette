@@ -1,4 +1,5 @@
 // 跨路由共用的工具函式與中介層：密碼、session、會員方案、限流
+import { ecpayPeriodAction } from './ecpay.mjs';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -83,6 +84,27 @@ export function generatePromoCode() {
     if (!db.prepare(`SELECT 1 FROM promo_codes WHERE code=?`).get(code)) return code;
   }
   throw new Error('無法產生唯一的優惠碼，請再試一次');
+}
+
+/**
+ * 向綠界終止這個會員所有還在跑的定期定額。取消付費、刪除帳號都要先做，不然信用卡會繼續被扣。
+ * 折扣優惠碼訂單是一次性付款，沒有定期定額。回傳停掉幾筆、哪些停不掉（訂單編號）
+ */
+export async function stopRecurring(userId) {
+  const orders = db
+    .prepare(`SELECT trade_no FROM ecpay_orders WHERE user_id=? AND status='paid' AND promo_code IS NULL AND recurring_cancelled_at IS NULL`)
+    .all(userId);
+  const failed = [];
+  for (const { trade_no: tradeNo } of orders) {
+    try {
+      await ecpayPeriodAction(tradeNo, 'Cancel');
+      db.prepare(`UPDATE ecpay_orders SET recurring_cancelled_at=? WHERE trade_no=?`).run(now(), tradeNo);
+    } catch (err) {
+      console.error('[ecpay] 終止定期定額失敗', tradeNo, err);
+      failed.push(tradeNo);
+    }
+  }
+  return { stopped: orders.length - failed.length, failed };
 }
 
 // 徹底刪除一個會員：連同專案、上傳檔案、自訂聲音與登入狀態；付款紀錄保留以維持營收報表正確。

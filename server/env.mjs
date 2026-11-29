@@ -22,6 +22,8 @@ export const ECPAY_MERCHANT_ID = process.env.ECPAY_MERCHANT_ID || '2000132';
 export const ECPAY_HASH_KEY = process.env.ECPAY_HASH_KEY || '5294y06JbISpM5x9';
 export const ECPAY_HASH_IV = process.env.ECPAY_HASH_IV || 'v77hoKGq4kWxNNIS';
 export const ECPAY_HOST = ECPAY_ENV === 'production' ? 'https://payment.ecpay.com.tw' : 'https://payment-stage.ecpay.com.tw';
+// 終止定期定額這類「伺服器打給綠界」的網址；只有自動測試會改成本機的假綠界（正式環境不吃這個設定）
+export const ECPAY_API_HOST = (ECPAY_ENV !== 'production' && process.env.ECPAY_API_HOST) || ECPAY_HOST;
 // 使用者實際瀏覽這個網站的網址（正式上線請設成正式網域；本機開發預設 Vite 的網址）
 export const APP_URL = (process.env.APP_URL || 'http://localhost:5173').replace(/\/+$/, '');
 // 定期定額每期月數固定為 1（每月扣款一次）

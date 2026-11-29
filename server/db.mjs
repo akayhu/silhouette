@@ -119,6 +119,15 @@ if (!promoColumns.includes('kind')) db.exec(`ALTER TABLE promo_codes ADD COLUMN 
 if (!promoColumns.includes('discount_amount')) db.exec(`ALTER TABLE promo_codes ADD COLUMN discount_amount INTEGER`);
 const ecpayOrderColumns = db.prepare(`PRAGMA table_info(ecpay_orders)`).all().map((c) => c.name);
 if (!ecpayOrderColumns.includes('promo_code')) db.exec(`ALTER TABLE ecpay_orders ADD COLUMN promo_code TEXT`);
+if (!promoColumns.includes('disabled_at')) db.exec(`ALTER TABLE promo_codes ADD COLUMN disabled_at TEXT`);
+// 記錄定期定額是否已經向綠界終止。舊資料裡「自己取消、還在有效期內」的訂閱視為已終止
+if (!ecpayOrderColumns.includes('recurring_cancelled_at')) {
+  db.exec(`ALTER TABLE ecpay_orders ADD COLUMN recurring_cancelled_at TEXT`);
+  if (userColumns.includes('plan_source')) {
+    db.exec(`UPDATE ecpay_orders SET recurring_cancelled_at = created_at
+             WHERE user_id IN (SELECT id FROM users WHERE plan='pro' AND plan_source='paid' AND plan_cancel_at_period_end=1)`);
+  }
+}
 
 // 舊資料庫補欄位：Email 驗證（舊帳號視為已驗證，避免這次改動把既有使用者鎖在外面）
 if (!userColumns.includes('email_verified_at')) {

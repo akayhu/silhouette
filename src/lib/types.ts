@@ -24,7 +24,7 @@ export interface SessionInfo {
   current: boolean;
 }
 
-export type AdminAuditAction = 'grant' | 'revoke' | 'reset-password' | 'delete-user' | 'create-promo-code';
+export type AdminAuditAction = 'grant' | 'revoke' | 'reset-password' | 'delete-user' | 'create-promo-code' | 'disable-promo-code' | 'enable-promo-code';
 
 export interface AdminAuditEntry {
   id: string;
@@ -37,6 +37,8 @@ export interface AdminAuditEntry {
 }
 
 export interface PromoCode {
+  /** 停用時間；沒有 = 可以使用 */
+  disabledAt?: string | null;
   code: string;
   kind: 'months' | 'discount';
   months: number;

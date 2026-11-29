@@ -11,7 +11,7 @@ import {
   publicUser,
   requireAuth,
   rateLimit,
-  deleteUserCompletely,
+  deleteUserCompletely, stopRecurring,
 } from '../helpers.mjs';
 import { sendVerificationEmail, sendPasswordResetEmail, sendAccountExistsEmail, createEmailVerification, createPasswordReset } from '../mail.mjs';
 import { APP_URL, COOKIE_SECURE, TRIAL_DAYS, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, UPLOAD_DIR } from '../env.mjs';
@@ -252,10 +252,13 @@ router.get('/api/auth/export-data', requireAuth, (req, res) => {
 // 使用者自己刪除帳號：連同專案、上傳檔案、自訂聲音與登入狀態。
 // 確認方式是輸入自己的 Email（不用密碼）：Google 登入的帳號沒有使用者自己知道的真正密碼
 // （註冊時是系統隨機產生的），要求輸入密碼反而會讓這些帳號完全無法自助刪除
-router.delete('/api/auth/me', requireAuth, deleteAccountLimiter, (req, res) => {
+router.delete('/api/auth/me', requireAuth, deleteAccountLimiter, async (req, res) => {
   if (String(req.body.confirmEmail || '').trim().toLowerCase() !== req.user.email) {
     return res.status(400).json({ error: '請輸入你帳號的 Email 以確認刪除' });
   }
+  // 先停掉定期扣款；停不掉就不刪，不然帳號沒了、卡還在扣
+  const { failed } = await stopRecurring(req.user.id);
+  if (failed.length) return res.status(502).json({ error: '無法向金流商停止定期扣款，帳號沒有刪除。請稍後再試，或聯絡客服協助' });
   try {
     deleteUserCompletely(req.user, { uploadDir: UPLOAD_DIR });
   } catch (err) {

@@ -139,7 +139,7 @@ export default function Account() {
               <Button variant="danger" onClick={() => setConfirmDelete(true)}>
                 刪除帳號
               </Button>
-              <p className="mt-2 text-xs text-ink-mute">會永久刪除你的帳號、所有專案與朗讀聲音，無法復原。</p>
+              <p className="mt-2 text-xs text-ink-mute">會永久刪除你的帳號、所有專案與朗讀聲音，無法復原。訂閱中的話會同時停止扣款。</p>
             </div>
           </div>
         </section>

@@ -86,9 +86,10 @@ export const api = {
       `/api/admin/users?q=${encodeURIComponent(q)}&plan=${plan}&page=${page}&pageSize=${pageSize}`,
     ),
   adminGrant: (id: string, months: number) => request(`/api/admin/users/${id}`, json('PATCH', { action: 'grant', months })),
-  adminRevoke: (id: string) => request(`/api/admin/users/${id}`, json('PATCH', { action: 'revoke' })),
+  adminRevoke: (id: string, force = false) => request(`/api/admin/users/${id}`, json('PATCH', { action: 'revoke', force })),
   adminResetPassword: (id: string, password: string) => request(`/api/admin/users/${id}`, json('PATCH', { action: 'reset-password', password })),
-  adminDelete: (id: string) => request(`/api/admin/users/${id}`, json('DELETE')),
+  adminDelete: (id: string, force = false) => request(`/api/admin/users/${id}`, json('DELETE', { force })),
+  adminSetPromoDisabled: (code: string, disabled: boolean) => request(`/api/admin/promo-codes/${encodeURIComponent(code)}`, json('PATCH', { disabled })),
   adminPromoCodes: (page: number, pageSize: number) =>
     request<{ codes: PromoCode[]; total: number; page: number; pageSize: number }>(`/api/admin/promo-codes?page=${page}&pageSize=${pageSize}`),
   adminCreatePromoCode: (d: { kind: 'months'; months: number } | { kind: 'discount'; discountAmount: number }) =>

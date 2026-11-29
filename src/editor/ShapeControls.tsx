@@ -18,8 +18,7 @@ export function ShapeButtons() {
   };
   return (
     <div className="mt-3">
-      <div className="mb-2 text-xs font-extrabold text-ink-soft">圖形（圈重點用）</div>
-      <div className="grid grid-cols-5 gap-1.5">
+      <div className="grid grid-cols-3 gap-1.5">
         {SHAPES.map((s) => (
           <button key={s.kind} className="flex flex-col items-center gap-0.5 rounded-xl border border-line py-2 text-[11px] font-bold text-ink-soft hover:border-brand/40 hover:text-brand" onClick={() => add(s.kind)}>
             <span className="text-lg leading-none" style={{ color: s.color }} aria-hidden>{ICONS[s.kind]}</span>
@@ -62,8 +61,7 @@ export function EffectButtons() {
   };
   return (
     <div className="mt-3">
-      <div className="mb-2 text-xs font-extrabold text-ink-soft">畫面特效（作用在整個影像）</div>
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="grid grid-cols-2 gap-1.5">
         {SCREEN_EFFECTS.map((e) => (
           <button key={e.id} className="rounded-xl border border-line py-2 text-[11px] font-bold text-ink-soft hover:border-brand/40 hover:text-brand" onClick={() => add(e.id)}>
             {e.label}

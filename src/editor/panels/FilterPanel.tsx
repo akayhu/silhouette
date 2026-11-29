@@ -5,6 +5,7 @@ import { clipAt, layoutMain } from '../../lib/timeline';
 import type { ProjectData, TrackKey } from '../../lib/types';
 import { Button, useToast } from '../../components/ui';
 import { Slider } from '../Inspector';
+import { useToolNav } from '../toolNav';
 import { useEditor } from '../store';
 import { LockedBanner } from '../locks';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
@@ -27,7 +28,14 @@ const ADJUSTMENTS: { key: keyof ClipFilter; label: string; min: number; max: num
 ];
 
 export function FilterPanel() {
-  const [section, setSection] = useState<Section>('preset');
+  // 從「去背」按「挑背景顏色」過來時直接開背景頁
+  const backdropRequest = useToolNav((st) => st.backdrop);
+  const [section, setSection] = useState<Section>(() => (backdropRequest ? 'backdrop' : 'preset'));
+  useEffect(() => {
+    if (!backdropRequest) return;
+    setSection('backdrop');
+    useToolNav.setState({ backdrop: 0 });
+  }, [backdropRequest]);
   const toast = useToast();
   const data = useEditor((s) => s.data);
   const time = useEditor((s) => s.time);

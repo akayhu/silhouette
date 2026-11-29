@@ -204,9 +204,9 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
   const busyLabel = isAI ? progressLabel(progress) : '產生中…';
   const sections: { id: Section; label: string }[] = [
     { id: 'tts', label: '文字朗讀' },
-    ...(breezy ? [{ id: 'myvoice' as const, label: '我的聲音' }] : []),
     { id: 'record', label: '錄音' },
-    { id: 'captions', label: '配音' },
+    ...(breezy ? [{ id: 'myvoice' as const, label: '我的聲音' }] : []),
+    { id: 'captions', label: '字幕配音' },
   ];
 
   return (

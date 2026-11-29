@@ -11,6 +11,7 @@ import type { Aspect, MediaItem } from '../lib/types';
 import { Button, Logo, notify, useToast } from '../components/ui';
 import { useEditor } from './store';
 import { Preview } from './Preview';
+import { useToolNav } from './toolNav';
 import { ToolTabs } from './ToolTabs';
 import { Timeline } from './Timeline';
 import { Inspector } from './Inspector';
@@ -53,12 +54,12 @@ const tabs = [
   { id: 'music', label: '音樂', icon: Music },
   { id: 'text', label: '字幕', icon: Type },
   { id: 'transcript', label: '文字剪輯', icon: TextCursorInput },
-  { id: 'sticker', label: '貼紙', icon: Smile },
+  { id: 'sticker', label: '貼紙特效', icon: Smile },
   { id: 'filter', label: '濾鏡', icon: Palette },
   { id: 'beauty', label: '美肌', icon: ScanFace },
   { id: 'denoise', label: '降噪', icon: Mic },
   { id: 'transition', label: '轉場', icon: ArrowRightLeft },
-  { id: 'voice', label: '朗讀', icon: AudioLines },
+  { id: 'voice', label: '配音', icon: AudioLines },
   { id: 'ai', label: 'AI 工具', icon: Sparkles },
   { id: 'erase', label: '智能全消', icon: Eraser },
 ] as const;
@@ -91,6 +92,10 @@ export default function Editor() {
   useEffect(() => {
     if (junction) setTab('transition');
   }, [junction]);
+  const backdropRequest = useToolNav((s) => s.backdrop);
+  useEffect(() => {
+    if (backdropRequest) setTab('filter');
+  }, [backdropRequest]);
   const canUndo = useEditor((s) => s.past.length > 0);
   const canRedo = useEditor((s) => s.future.length > 0);
   const undo = useEditor((s) => s.undo);

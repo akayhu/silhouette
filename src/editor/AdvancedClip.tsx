@@ -1,4 +1,4 @@
-import { Diamond, Loader2, Trash2, X } from 'lucide-react';
+import { Diamond, Loader2, Palette, Trash2, X } from 'lucide-react';
 import { create } from 'zustand';
 import { Button, useToast } from '../components/ui';
 import { DEFAULT_CHROMA } from '../lib/chroma';
@@ -13,6 +13,7 @@ import type { ClipChroma, ClipCrop, MediaItem, OverlayClip, ProjectData, VideoCl
 import { Chips, Section, Slider } from './Inspector';
 import { ensureUnlocked } from './locks';
 import { useEditor } from './store';
+import { openBackdrop } from './toolNav';
 
 type Kind = 'clip' | 'overlay';
 type Item = VideoClip | OverlayClip;
@@ -68,6 +69,15 @@ export function CropSection({ kind, id }: { kind: Kind; id: string }) {
   );
 }
 
+/** 主軌去背後的底色在「濾鏡 → 背景」，給一個直接過去的按鈕 */
+function BackdropLink() {
+  return (
+    <Button variant="secondary" size="sm" className="mt-3 w-full" onClick={openBackdrop}>
+      <Palette className="size-3.5" /> 挑背景顏色
+    </Button>
+  );
+}
+
 /** AI 人物去背：不需要布幕 */
 export function CutoutSection({ kind, id }: { kind: Kind; id: string }) {
   const { item } = useItem(kind, id);
@@ -82,6 +92,7 @@ export function CutoutSection({ kind, id }: { kind: Kind; id: string }) {
         {kind === 'overlay' ? '背景會露出下面的主軌畫面。' : '背景換成「濾鏡 → 背景」選的底色；沒選就是黑色。'}
         AI 在你的瀏覽器裡逐格處理，不需要綠幕。頭髮邊緣較粗，角落偶爾有殘影（可用「裁切」去掉）；播放時邊緣可能慢一格。
       </p>
+      {kind === 'clip' && item.cutout && <BackdropLink />}
     </Section>
   );
 }
@@ -115,6 +126,7 @@ export function ChromaSection({ kind, id }: { kind: Kind; id: string }) {
       <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">
         {kind === 'overlay' ? '去掉的地方會露出下面的主軌畫面。' : '去掉的地方露出「濾鏡 → 背景」選的底色；沒選就是黑色。'}適合在單色布幕前拍的素材，不是人物去背。
       </p>
+      {kind === 'clip' && chroma && <BackdropLink />}
     </Section>
   );
 }
@@ -175,7 +187,7 @@ export function KeyframeSection({ kind, id, seek }: { kind: Kind; id: string; se
         </div>
       )}
       <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">
-        {keys.length ? '移到別的時間點調整滑桿，就會多一個關鍵影格。有關鍵影格時，上面「畫面」的位置、大小、角度不作用。' : '例如開頭放小、結尾放大：兩個時間點各加一個，中間會平順地變化。'}
+        {keys.length ? '移到別的時間點調整滑桿，就會多一個關鍵影格。有關鍵影格時，「畫面」分頁的位置、大小、角度不作用。' : '例如開頭放小、結尾放大：兩個時間點各加一個，中間會平順地變化。'}
       </p>
     </Section>
   );

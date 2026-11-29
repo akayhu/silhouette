@@ -34,9 +34,11 @@ function addSticker(def: StickerDef) {
   return true;
 }
 
+const SECTIONS: { id: StickerCategory | 'shape' | 'effect'; label: string }[] = [...STICKER_CATEGORIES, { id: 'shape', label: '圖形' }, { id: 'effect', label: '特效' }];
+
 export function StickerPanel() {
   const toast = useToast();
-  const [cat, setCat] = useState<StickerCategory>('face');
+  const [cat, setCat] = useState<(typeof SECTIONS)[number]['id']>('face');
   const captions = useEditor((s) => s.data.captions);
   const list = STICKERS.filter((s) => s.category === cat);
   // 為你推薦：規則式比對字幕內容，不呼叫任何 AI API
@@ -48,12 +50,18 @@ export function StickerPanel() {
 
   return (
     <PanelShell>
-      <PanelNav sections={STICKER_CATEGORIES} value={cat} onChange={setCat} />
+      <PanelNav sections={SECTIONS} value={cat} onChange={setCat} />
       <div className={panelContentClass}>
+      {cat === 'shape' || cat === 'effect' ? (
+        <>
+          <h2 className="text-sm font-extrabold">{cat === 'shape' ? '圖形' : '畫面特效'}</h2>
+          <p className="mt-1 text-xs text-ink-mute">{cat === 'shape' ? '圈重點用。加到畫面後可拖曳、旋轉，在右側改顏色和粗細。' : '作用在整個影像，字幕和貼紙不受影響。加上後在時間軸拖曳調整時間。'}</p>
+          {cat === 'shape' ? <ShapeButtons /> : <EffectButtons />}
+        </>
+      ) : (
+      <>
       <h2 className="text-sm font-extrabold">貼紙</h2>
       <p className="mt-1 text-xs text-ink-mute">原創設計，無版權問題，可用於個人與商業影片。點一下加入，會從播放頭開始顯示 3 秒。</p>
-      <ShapeButtons />
-      <EffectButtons />
 
       {recommended.length > 0 && (
         <div className="mt-3">
@@ -88,6 +96,8 @@ export function StickerPanel() {
         ))}
       </div>
       <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">加入後可以在右側預覽畫面直接拖曳位置，或在中間的屬性區調整大小、角度和動畫。</p>
+      </>
+      )}
       </div>
     </PanelShell>
   );

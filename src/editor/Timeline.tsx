@@ -856,7 +856,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                       >
                         <AudioWave media={m} clip={a} width={clipLength(a) * zoom} />
                         {a.beats && m?.beat && <BeatTicks clip={a} beat={m.beat} zoom={zoom} />}
-                        <FadeHandles clip={a} zoom={zoom} onDown={(e, side) => startFade(e, a.id, side)} />
+                        <FadeHandles clip={a} zoom={zoom} selected={selIds.has(a.id)} onDown={(e, side) => startFade(e, a.id, side)} />
                         <span className="relative truncate rounded bg-track-audio/85 px-1 text-[10px] font-bold text-[#0d6b52]">{m?.origin === 'tts' ? '🗣 ' : '♪ '}{m?.name}</span>
                       </Block>
                     );

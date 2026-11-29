@@ -3,7 +3,7 @@ import { beatTimes, type Beat } from '../lib/beats';
 import type { AudioClip } from '../lib/types';
 
 /** 音訊片段上的淡入淡出斜線和可拖曳的圓點；圓點在滑過或選取片段時比較明顯 */
-export function FadeHandles({ clip, zoom, onDown }: { clip: AudioClip; zoom: number; onDown: (e: RPointerEvent, side: 'fadeIn' | 'fadeOut') => void }) {
+export function FadeHandles({ clip, zoom, selected, onDown }: { clip: AudioClip; zoom: number; selected: boolean; onDown: (e: RPointerEvent, side: 'fadeIn' | 'fadeOut') => void }) {
   const length = (clip.out - clip.in) / (clip.speed ?? 1);
   const width = length * zoom;
   // 太窄的片段放不下兩個圓點，用右側面板調整就好
@@ -29,7 +29,7 @@ export function FadeHandles({ clip, zoom, onDown }: { clip: AudioClip; zoom: num
               aria-valuenow={value}
               title={`${label} ${value.toFixed(1)} 秒（拖曳調整）`}
               data-testid={`fade-${side}`}
-              className={`absolute top-0 z-20 size-2.5 cursor-ew-resize rounded-full border border-white bg-[#0d6b52] ${value > 0 ? '' : 'opacity-0 group-hover:opacity-100'}`}
+              className={`absolute top-0 z-20 size-2.5 cursor-ew-resize rounded-full border border-white bg-[#0d6b52] ${value > 0 || selected ? '' : 'opacity-0 group-hover:opacity-100'}`}
               style={side === 'fadeIn' ? { left: offset } : { right: offset }}
               onPointerDown={(e) => onDown(e, side)}
             />

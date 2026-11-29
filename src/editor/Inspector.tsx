@@ -22,6 +22,7 @@ import { ShapeFields } from './ShapeControls';
 import { FontSelect } from './FontSelect';
 import { AnimationSection } from './AnimationSection';
 import { VoiceEffectPicker } from './VoiceEffectPicker';
+import { useClipTabs } from './ClipTabs';
 import { useEditor } from './store';
 import { TranslationField } from './TranslationField';
 
@@ -146,6 +147,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
   const time = useEditor((s) => s.time);
   const toast = useToast();
   const { commit, live, checkpoint, select } = useEditor.getState();
+  const clipTabs = useClipTabs(data.media.find((x) => x.id === data.clips.find((c) => c.id === selection?.id)?.mediaId)?.kind === 'video');
 
   if (selected.length > 1) return <MultiInspector />;
 
@@ -187,43 +189,51 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
             {m?.kind === 'video' && ` ・ 來源 ${formatTime(clip.in, true)} – ${formatTime(clip.out, true)}`}
           </div>
         </Section>
-        <FrameSection clipId={clip.id} />
-        <CropSection kind="clip" id={clip.id} />
-        <KeyframeSection kind="clip" id={clip.id} seek={seek} />
-        <CutoutSection kind="clip" id={clip.id} />
-        <AnimationSection kind="clip" id={clip.id} />
-        <ChromaSection kind="clip" id={clip.id} />
-        <Section title="分割畫面版型">
-          <div className="grid grid-cols-2 gap-1.5">
-            {SPLIT_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => applySplit(p)}
-                className="rounded-xl border-2 border-line py-2 text-xs font-bold text-ink-soft transition hover:border-brand/40 hover:text-brand"
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">
-            {overlayNow ? '會同時調整這個主軌片段和目前播放頭位置的疊加片段。' : '目前播放頭沒有疊加片段，請先疊加一個素材再套用。'}
-          </p>
-        </Section>
-        <Section title="動態效果">
-          <Chips
-            options={MOTIONS}
-            value={clip.motion ?? 'none'}
-            onChange={(motion) => commit((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, motion: motion === 'none' ? undefined : motion } : c)) }))}
-          />
-          <p className="mt-2 text-[11px] text-ink-mute">播放這段時的運鏡，「AI 自動剪輯」也會自動設定。</p>
-        </Section>
-        {m?.kind === 'video' && (
+        {clipTabs.bar}
+        {clipTabs.tab === 'frame' && (
+          <>
+            <FrameSection clipId={clip.id} />
+            <CropSection kind="clip" id={clip.id} />
+            {m?.kind === 'image' && (
+              <Section title="顯示時間">
+                <Slider label="長度" value={clip.out} min={0.5} max={30} step={0.1} format={(v) => `${v.toFixed(1)} 秒`} onStart={checkpoint} onChange={(v) => update({ out: v })} />
+              </Section>
+            )}
+            <Section title="分割畫面版型">
+              <div className="grid grid-cols-2 gap-1.5">
+                {SPLIT_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => applySplit(p)}
+                    className="rounded-xl border-2 border-line py-2 text-xs font-bold text-ink-soft transition hover:border-brand/40 hover:text-brand"
+                  >
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">
+                {overlayNow ? '會同時調整這個主軌片段和目前播放頭位置的疊加片段。' : '目前播放頭沒有疊加片段，請先疊加一個素材再套用。'}
+              </p>
+            </Section>
+          </>
+        )}
+        {clipTabs.tab === 'cutout' && (
+          <>
+            <CutoutSection kind="clip" id={clip.id} />
+            <ChromaSection kind="clip" id={clip.id} />
+          </>
+        )}
+        {clipTabs.tab === 'speed' && m?.kind === 'video' && (
           <>
             <Section title="變速">
               <Chips options={SPEEDS.map((s) => ({ id: s, label: `${s}x` }))} value={clip.speed} onChange={(speed) => commit((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, speed } : c)) }))} />
               <CurveControls clip={clip} />
               <ReverseButton key={clip.id} clip={clip} media={m} />
             </Section>
+          </>
+        )}
+        {clipTabs.tab === 'sound' && m?.kind === 'video' && (
+          <>
             <Section title="音量">
               <Slider label="原音音量" value={Math.round(clip.volume * 100)} min={0} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => update({ volume: v / 100 })} />
               <VoiceEffectPicker value={clip.voice} onChange={(voice) => commit((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, voice } : c)) }))} />
@@ -232,10 +242,19 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
             <VocalsSection key={clip.id} clip={clip} media={m} />
           </>
         )}
-        {m?.kind === 'image' && (
-          <Section title="顯示時間">
-            <Slider label="長度" value={clip.out} min={0.5} max={30} step={0.1} format={(v) => `${v.toFixed(1)} 秒`} onStart={checkpoint} onChange={(v) => update({ out: v })} />
-          </Section>
+        {clipTabs.tab === 'motion' && (
+          <>
+            <AnimationSection kind="clip" id={clip.id} />
+            <KeyframeSection kind="clip" id={clip.id} seek={seek} />
+            <Section title="動態效果">
+              <Chips
+                options={MOTIONS}
+                value={clip.motion ?? 'none'}
+                onChange={(motion) => commit((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, motion: motion === 'none' ? undefined : motion } : c)) }))}
+              />
+              <p className="mt-2 text-[11px] text-ink-mute">播放這段時的運鏡，「AI 自動剪輯」也會自動設定。</p>
+            </Section>
+          </>
         )}
         <div className="p-4">
           <Button variant="danger" className="w-full" onClick={() => (commit((d) => removeMainClip(d, clip.id)), select(null))}>
@@ -783,84 +802,98 @@ function StickerInspector({ id }: { id: string }) {
           </div>
         </div>
       </Section>
-      <Section title="外觀">
-        <div className="space-y-3">
-          <Slider label="大小" value={Math.round(st.scale * 100)} min={20} max={300} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ scale: v / 100 })} />
-          <Slider label="旋轉" value={st.rotation} min={-180} max={180} format={(v) => `${v}°`} onStart={checkpoint} onChange={(v) => set({ rotation: v })} />
-          <Slider label="透明度" value={Math.round(st.opacity * 100)} min={10} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />
+          <Section title="外觀">
+            <div className="space-y-3">
+              <Slider label="大小" value={Math.round(st.scale * 100)} min={20} max={300} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ scale: v / 100 })} />
+              <Slider label="旋轉" value={st.rotation} min={-180} max={180} format={(v) => `${v}°`} onStart={checkpoint} onChange={(v) => set({ rotation: v })} />
+              <Slider label="透明度" value={Math.round(st.opacity * 100)} min={10} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />
+            </div>
+          </Section>
+          <Section title="位置" aside={<button className="text-[11px] font-bold text-ink-soft hover:text-brand" onClick={() => set({ x: 0.5, y: 0.5 }, true)}>置中</button>}>
+            <div className="space-y-3">
+              <Slider label="水平" value={Math.round(st.x * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ x: v / 100 })} />
+              <Slider label="垂直" value={Math.round(st.y * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ y: v / 100 })} />
+            </div>
+          </Section>
+          {st.shape && (
+            <Section title="圖形樣式">
+              <ShapeFields shape={st.shape} onStart={checkpoint} onChange={(shape, record) => set({ shape }, record)} />
+            </Section>
+          )}
+          <Section title="動畫">
+            <Chips options={STICKER_ANIMS} value={st.animation} onChange={(animation) => set({ animation }, true)} />
+          </Section>
+          <AnimationSection kind="sticker" id={st.id} />
+          <div className="grid grid-cols-2 gap-2 p-4">
+            <Button variant="secondary" onClick={duplicate}>
+              <Copy className="size-4" /> 複製一個
+            </Button>
+            <Button variant="danger" onClick={() => (commit((d) => ({ ...d, stickers: d.stickers.filter((x) => x.id !== id) })), select(null))}>
+              <Trash2 className="size-4" /> 刪除
+            </Button>
+          </div>
         </div>
-      </Section>
-      <Section title="位置" aside={<button className="text-[11px] font-bold text-ink-soft hover:text-brand" onClick={() => set({ x: 0.5, y: 0.5 }, true)}>置中</button>}>
-        <div className="space-y-3">
-          <Slider label="水平" value={Math.round(st.x * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ x: v / 100 })} />
-          <Slider label="垂直" value={Math.round(st.y * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ y: v / 100 })} />
-        </div>
-      </Section>
-      {st.shape && (
-        <Section title="圖形樣式">
-          <ShapeFields shape={st.shape} onStart={checkpoint} onChange={(shape, record) => set({ shape }, record)} />
-        </Section>
-      )}
-      <Section title="動畫">
-        <Chips options={STICKER_ANIMS} value={st.animation} onChange={(animation) => set({ animation }, true)} />
-      </Section>
-      <AnimationSection kind="sticker" id={st.id} />
-      <div className="grid grid-cols-2 gap-2 p-4">
-        <Button variant="secondary" onClick={duplicate}>
-          <Copy className="size-4" /> 複製一個
-        </Button>
-        <Button variant="danger" onClick={() => (commit((d) => ({ ...d, stickers: d.stickers.filter((x) => x.id !== id) })), select(null))}>
-          <Trash2 className="size-4" /> 刪除
-        </Button>
-      </div>
-    </div>
-  );
-}
+      );
+    }
 
-function OverlayInspector({ id, seek }: { id: string; seek: (t: number) => void }) {
-  const o = useEditor((s) => s.data.overlays.find((x) => x.id === id));
-  const media = useEditor((s) => s.data.media.find((m) => m.id === o?.mediaId));
-  const lanes = useEditor((s) => overlayLaneCount(s.data.overlays));
-  const { commit, live, checkpoint, select } = useEditor.getState();
-  if (!o) return null;
-  const set = (patch: Partial<OverlayClip>, record = false) => {
-    const fn = (d: ProjectData) => ({ ...d, overlays: d.overlays.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
-    record ? commit(fn) : live(fn);
-  };
-  // 換層後收掉空的層，層級保持連續
-  const moveLane = (delta: number) =>
-    commit((d) => ({ ...d, overlays: placeOverlayLane(d.overlays, id, o.lane + delta, o.lane) }));
-  return (
-    <div>
-      <Section title={`疊加片段・第 ${o.lane + 1} 層`} aside={<span className="text-[11px] text-ink-mute">{formatTime(o.start, true)} – {formatTime(overlayEnd(o), true)}</span>}>
-        <div className="truncate text-sm font-bold">{media?.name}</div>
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          <Button variant="secondary" size="sm" onClick={() => moveLane(1)} disabled={o.lane >= lanes}>
-            <ArrowUp className="size-3.5" /> 上移一層
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => moveLane(-1)} disabled={o.lane === 0}>
-            <ArrowDown className="size-3.5" /> 下移一層
-          </Button>
-        </div>
-        <p className="mt-2 text-[11px] text-ink-mute">上層的畫面會蓋在下層上面；也可以在時間軸上下拖曳換層。</p>
-      </Section>
-      <FrameSection clipId={o.id} kind="overlay" />
-      <CropSection kind="overlay" id={o.id} />
-      <KeyframeSection kind="overlay" id={o.id} seek={seek} />
-      <CutoutSection kind="overlay" id={o.id} />
-      <AnimationSection kind="overlay" id={o.id} />
-      <ChromaSection kind="overlay" id={o.id} />
-      <Section title="外觀">
-        <Slider label="透明度" value={Math.round(o.opacity * 100)} min={5} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />
-      </Section>
-      {media?.kind === 'video' && (
+    function OverlayInspector({ id, seek }: { id: string; seek: (t: number) => void }) {
+      const o = useEditor((s) => s.data.overlays.find((x) => x.id === id));
+      const media = useEditor((s) => s.data.media.find((m) => m.id === o?.mediaId));
+      const lanes = useEditor((s) => overlayLaneCount(s.data.overlays));
+      const { commit, live, checkpoint, select } = useEditor.getState();
+      const clipTabs = useClipTabs(media?.kind === 'video');
+      if (!o) return null;
+      const set = (patch: Partial<OverlayClip>, record = false) => {
+        const fn = (d: ProjectData) => ({ ...d, overlays: d.overlays.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
+        record ? commit(fn) : live(fn);
+      };
+      // 換層後收掉空的層，層級保持連續
+      const moveLane = (delta: number) =>
+        commit((d) => ({ ...d, overlays: placeOverlayLane(d.overlays, id, o.lane + delta, o.lane) }));
+      return (
+        <div>
+          <Section title={`疊加片段・第 ${o.lane + 1} 層`} aside={<span className="text-[11px] text-ink-mute">{formatTime(o.start, true)} – {formatTime(overlayEnd(o), true)}</span>}>
+            <div className="truncate text-sm font-bold">{media?.name}</div>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <Button variant="secondary" size="sm" onClick={() => moveLane(1)} disabled={o.lane >= lanes}>
+                <ArrowUp className="size-3.5" /> 上移一層
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => moveLane(-1)} disabled={o.lane === 0}>
+                <ArrowDown className="size-3.5" /> 下移一層
+              </Button>
+            </div>
+            <p className="mt-2 text-[11px] text-ink-mute">上層的畫面會蓋在下層上面；也可以在時間軸上下拖曳換層。</p>
+          </Section>
+          {clipTabs.bar}
+          {clipTabs.tab === 'frame' && (
+            <>
+              <FrameSection clipId={o.id} kind="overlay" />
+              <CropSection kind="overlay" id={o.id} />
+          <Section title="外觀">
+            <Slider label="透明度" value={Math.round(o.opacity * 100)} min={5} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />
+          </Section>
+        </>
+      )}
+      {clipTabs.tab === 'cutout' && (
         <>
+          <CutoutSection kind="overlay" id={o.id} />
+          <ChromaSection kind="overlay" id={o.id} />
+        </>
+      )}
+      {clipTabs.tab === 'speed' && media?.kind === 'video' && (
           <Section title="變速">
             <Chips options={SPEEDS.map((v) => ({ id: v, label: `${v}x` }))} value={o.speed} onChange={(speed) => set({ speed }, true)} />
           </Section>
+      )}
+      {clipTabs.tab === 'sound' && media?.kind === 'video' && (
           <Section title="音量">
             <Slider label="原音音量" value={Math.round(o.volume * 100)} min={0} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ volume: v / 100 })} />
           </Section>
+      )}
+      {clipTabs.tab === 'motion' && (
+        <>
+          <AnimationSection kind="overlay" id={o.id} />
+          <KeyframeSection kind="overlay" id={o.id} seek={seek} />
         </>
       )}
       <div className="p-4">

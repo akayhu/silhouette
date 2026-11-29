@@ -126,6 +126,7 @@ const FIND = `window.__find = (kind, text) => {
   const body = (e) => e.textContent.replace(/\\s+/g, ' ').trim();
   const best = (list, f) => list.find((e) => f(e) === text) || list.find((e) => f(e).startsWith(text)) || list.find((e) => f(e).includes(text));
   if (kind === 'tab') return all('[role="tab"]').find((e) => body(e) === text);
+  if (kind === 'itab') return all('[aria-label="片段屬性"] [role="tab"]').find((e) => body(e) === text);
   if (kind === 'label') return best(all('button'), name);
   if (kind === 'menu') return best(all('[role="menuitem"]'), body);
   if (kind === 'check') return all('label').find((e) => body(e).includes(text) && e.querySelector('input[type="checkbox"]'));
@@ -236,6 +237,7 @@ async function run(step, base) {
   const [kind, a, b] = step;
   switch (kind) {
     case 'tab':
+    case 'itab':
     case 'click':
     case 'label':
     case 'menu':
@@ -351,6 +353,8 @@ async function highlight(rects) {
       const n = document.createElement('div');
       n.textContent = String(i + 1);
       n.style.cssText = 'position:absolute;left:-14px;top:-14px;width:28px;height:28px;border-radius:50%;background:#ff3b30;color:#fff;font:800 16px/28px sans-serif;text-align:center;box-shadow:0 0 0 3px #fff';
+      // 很小的目標（淡入淡出圓點）把號碼移開，才不會整個蓋住
+      if (r.width < 20) n.style.left = n.style.top = '-30px';
       d.appendChild(n);
       document.body.appendChild(d);
     });
@@ -360,7 +364,13 @@ async function highlight(rects) {
 /** 走到「要按那個控制」的前一刻，框出沿路的按鈕 */
 async function locate(item, base) {
   const marks = [];
-  const mark = async (kind, text) => marks.push((await box(kind, text)).rect);
+  // 先記元素，等全部捲動完再量位置（右側面板捲動後，先量的框會對不到）
+  const mark = async (kind, text) => marks.push((await box(kind, text)).handle);
+  const add = async (handle) => {
+    await handle.evaluate((e) => e.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+    await wait(150);
+    marks.push(handle);
+  };
   for (const step of item.steps) {
     const [kind, a] = step;
     if (kind === 'tab' || kind === 'sub') {
@@ -368,16 +378,21 @@ async function locate(item, base) {
       await mark(kind === 'tab' ? 'tab' : 'click', a);
       continue;
     }
+    if (kind === 'itab') {
+      await run(step, base);
+      await mark('itab', a);
+      continue;
+    }
     if (kind === 'seek') {
       await run(step, base);
       continue;
     }
     if (['click', 'label', 'check', 'select', 'slider', 'point'].includes(kind)) await mark(kind === 'point' ? 'click' : kind, a);
-    else if (kind === 'right') marks.push(await (await page.waitForSelector('[data-item^="clip:"]')).boundingBox());
-    else if (kind === 'add') marks.push(await (await page.evaluateHandle(() => [...document.querySelectorAll('button')].find((e) => (e.getAttribute('aria-label') ?? '').endsWith('加到音訊軌') && e.getClientRects().length))).asElement().boundingBox());
-    else if (kind === 'sticker') marks.push(await (await page.$$('button img'))[1].boundingBox());
+    else if (kind === 'right') await add(await page.waitForSelector('[data-item^="clip:"]'));
+    else if (kind === 'add') await add((await page.evaluateHandle(() => [...document.querySelectorAll('button')].find((e) => (e.getAttribute('aria-label') ?? '').endsWith('加到音訊軌') && e.getClientRects().length))).asElement());
+    else if (kind === 'sticker') await add((await page.$$('button img'))[1]);
     else if (kind === 'junction') await mark('label', '加入轉場');
-    else if (kind === 'dragFade') await showAudio(), marks.push(await (await page.$$('[data-testid="fade-fadeIn"]')).at(-1).boundingBox());
+    else if (kind === 'dragFade') await showAudio(), await add((await page.$$('[data-testid="fade-fadeIn"]')).at(-1));
     else if (kind === 'prompt') await mark('input', '提詞稿');
     else if (kind === 'type') await mark('input', a);
     else if (kind === 'load' || kind === 'deselect' || kind === 'wait') continue;
@@ -385,7 +400,12 @@ async function locate(item, base) {
   }
   // 字型、字幕等在右側面板的功能，沿路沒有分頁可框，只框控制本身
   await page.evaluate(() => document.getElementById('__cursor')?.remove());
-  await highlight(marks.slice(-3));
+  const rects = [];
+  for (const handle of marks.slice(-3)) {
+    const rect = await handle.boundingBox();
+    if (rect) rects.push(rect);
+  }
+  await highlight(rects);
   await wait(200);
   await page.screenshot({ path: path.join(OUT, `${item.id}.webp`), type: 'webp', quality: 78 });
   await page.evaluate(() => document.querySelectorAll('.__mark').forEach((e) => e.remove()));

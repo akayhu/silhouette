@@ -5,7 +5,7 @@ import { formatTime } from '../../lib/format';
 import { captionWords, cutTranscript, mainDuration } from '../../lib/timeline';
 import type { Caption } from '../../lib/types';
 import { cutSummary } from '../../lib/rangePreview';
-import { findRetakeCues, type RetakeCue } from '../../lib/retakeCues';
+import { suggestCuts, type CutSuggestion } from '../../lib/cutSuggestions';
 import { Button, useToast } from '../../components/ui';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
@@ -67,7 +67,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
   const currentDuration = useEditor((s) => mainDuration(s.data.clips));
   const summary = cutSummary(baseDuration, currentDuration);
   const { lines, tokens } = useMemo(() => buildTokens(captions), [captions]);
-  const cues = useMemo(() => findRetakeCues(lines.map((l) => l.caption)), [lines]);
+  const suggestions = useMemo(() => suggestCuts(lines.map((l) => l.caption)), [lines]);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
 
@@ -82,9 +82,9 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
   const fillers = useMemo(() => tokens.filter((t) => FILLER.test(t.text)), [tokens]);
   const untimed = lines.filter((l) => !l.timed).length;
 
-  // 把一段可能的重拍整段選起來，使用者確認後按「剪掉」
-  const pickCue = (c: RetakeCue) => {
-    setPicked(new Set([...picked, ...tokens.filter((t) => t.start >= c.start - 0.01 && t.end <= c.end + 0.01).map((t) => t.key)]));
+  // 把一段建議整段選起來，使用者確認後按「剪掉」
+  const pickSuggestion = (c: CutSuggestion) => {
+    setPicked(new Set([...picked, ...tokens.filter((t) => (t.start + t.end) / 2 >= c.start && (t.start + t.end) / 2 <= c.end).map((t) => t.key)]));
     seek(c.start);
   };
 
@@ -156,18 +156,18 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
             </Button>
           </div>
         )}
-        {cues.length > 0 && (
-          <div className="mt-3 rounded-xl bg-amber-50 p-3" aria-label="可能的重拍指導">
-            <div className="text-xs font-extrabold text-amber-900">可能是重拍指導（{cues.length} 處）</div>
-            <p className="mt-1 text-[11px] leading-relaxed text-amber-800">聽到像「你講……好了」「重來」這類指導語。先試聽，確定要剪再按「選取」和「剪掉」。</p>
+        {suggestions.length > 0 && (
+          <div className="mt-3 rounded-xl bg-amber-50 p-3" aria-label="可能要剪的段落">
+            <div className="text-xs font-extrabold text-amber-900">可能要剪的段落（{suggestions.length} 處）</div>
+            <p className="mt-1 text-[11px] leading-relaxed text-amber-800">找到重講的句子或「再一次」「你要說」這類指導語。不會自動剪：先試聽，確定要剪再按「選取」和「剪掉」。</p>
             <ul className="mt-2 space-y-2">
-              {cues.map((c) => (
+              {suggestions.map((c) => (
                 <li key={c.start} className="rounded-lg bg-white/80 p-2 text-[11px] text-[#16171b]">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold tabular-nums">{formatTime(c.start)} - {formatTime(c.end)}</span>
+                    <span className="font-bold tabular-nums">{formatTime(c.start)} - {formatTime(c.end)}　{c.reasons.join('・')}</span>
                     <span className="flex gap-2">
                       <button className="font-bold text-brand" onClick={() => playRanges([[c.start, c.end]])}>試聽</button>
-                      <button className="font-bold text-brand" onClick={() => pickCue(c)}>選取</button>
+                      <button className="font-bold text-brand" onClick={() => pickSuggestion(c)}>選取</button>
                     </span>
                   </div>
                   <p className="mt-0.5 line-clamp-2 leading-relaxed">{c.text}</p>

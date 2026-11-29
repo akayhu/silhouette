@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 const code = stripTypeScriptTypes(await readFile(new URL('../src/lib/wavePeaks.ts', import.meta.url), 'utf8'));
-const { peaksFromSamples, barsFor, addToPeaks, displayHeight, PEAKS_PER_SECOND } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+const { peaksFromSamples, barsFor, addToPeaks, normalizePeaks, displayHeight, PEAKS_PER_SECOND } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 
 test('取樣資料算出每秒固定數量的峰值，靜音是 0、滿格是 1', () => {
   const sr = 8000;
@@ -61,4 +61,13 @@ test('分段併入的結果依時間落在正確的格子，跨段取最大值',
   assert.equal(peaks[21], 0.5);
   addToPeaks(peaks, loud, 8000, -0.05);
   assert.equal(peaks.length, 22);
+});
+
+test('小聲的素材放大到看得清楚，大聲的不變，無聲的底噪不放大', () => {
+  const quiet = [...Array(98).fill(0.03), 0.225, 0.225, 0.45];
+  assert.equal(normalizePeaks(quiet)[98], 0.9);
+  assert.equal(normalizePeaks(quiet)[100], 1);
+  assert.deepEqual(normalizePeaks([0.1, 0.95, 0.95]), [0.1, 0.95, 0.95]);
+  assert.deepEqual(normalizePeaks([0.001, 0.01]), [0.001, 0.01]);
+  assert.deepEqual(normalizePeaks([]), []);
 });

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ALL_FORMATS, AudioSampleSink, BlobSource, Input, UrlSource } from 'mediabunny';
 import { blobForUrl } from '../lib/localMedia';
-import { addToPeaks, barsFor, displayHeight, PEAKS_PER_SECOND, peaksFromSamples } from '../lib/wavePeaks';
+import { addToPeaks, barsFor, displayHeight, normalizePeaks, PEAKS_PER_SECOND, peaksFromSamples } from '../lib/wavePeaks';
 import type { AudioClip, MediaItem } from '../lib/types';
 
 /** 分段解碼的長度上限：記憶體不吃素材大小，但太長的素材解碼要很久 */
@@ -66,7 +66,8 @@ function loadPeaks(url: string, duration: number, bytes: number): Promise<number
   if (!p) {
     p = schedule(async () => {
       try {
-        return await streamPeaks(url).catch(() => wholePeaks(url, duration, bytes));
+        const peaks = await streamPeaks(url).catch(() => wholePeaks(url, duration, bytes));
+        return peaks && normalizePeaks(peaks);
       } catch {
         return null;
       }

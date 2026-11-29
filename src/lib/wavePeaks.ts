@@ -38,6 +38,17 @@ export function addToPeaks(peaks: number[], samples: ArrayLike<number>, sampleRa
 }
 
 /**
+ * 手機收音常常很小聲，照原始振幅畫會只剩一排點。依整支素材裡「偏大聲」的部分（第 99 百分位，
+ * 不受單一爆音影響）放大到接近滿格；最多放大 8 倍，幾乎無聲的素材不放大以免把底噪當人聲。
+ */
+export function normalizePeaks(peaks: number[]): number[] {
+  const ref = [...peaks].sort((a, b) => a - b)[Math.floor((peaks.length - 1) * 0.99)] ?? 0;
+  if (ref < 0.02) return peaks;
+  const gain = Math.min(8, Math.max(1, 0.9 / ref));
+  return peaks.map((p) => Math.min(1, p * gain));
+}
+
+/**
  * 把音訊的 [inPoint, outPoint]（素材秒數）這一段，取樣成 count 條高度（0～1）。
  * peaksPerSecond：peaks 陣列每秒有幾個值（精細的是 PEAKS_PER_SECOND；素材附帶的粗略波形是 長度 / 秒數）。
  */

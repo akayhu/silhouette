@@ -4,7 +4,7 @@ import { AlertTriangle, Film, HardDrive, ImageIcon, Layers, Loader2, Music, Plus
 import { formatTime, uid } from '../../lib/format';
 import { kindOf, probe, videoPoster } from '../../lib/media';
 import type { MediaItem, ProjectData } from '../../lib/types';
-import { ProBadge, useToast, useUpgrade } from '../../components/ui';
+import { Button, Modal, useToast } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { useAutoEdit } from '../AutoEditDialog';
 import { useEditor } from '../store';
@@ -53,15 +53,6 @@ export function addToOverlay(m: MediaItem) {
   select({ type: 'overlay', id: item.id });
 }
 
-const AUTO_KEY = 'pianke.autoEdit';
-const readAuto = () => {
-  try {
-    return localStorage.getItem(AUTO_KEY) !== 'off';
-  } catch {
-    return true;
-  }
-};
-
 /**
  * 加入一個素材檔：讀出長度與縮圖、存到這台裝置（本機優先），加進素材庫。
  * 素材面板與首次使用引導共用；不放上時間軸，由呼叫端決定。
@@ -97,24 +88,25 @@ export function MediaPanel() {
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const toast = useToast();
-  const upgrade = useUpgrade();
   const { user } = useAuth();
   const isPro = user?.plan === 'pro';
-  // 上傳影片後自動剪空拍、上字幕（專業版）；開關記在這台瀏覽器
-  const [autoOn, setAutoOn] = useState(readAuto);
-  const autoEdit = isPro && autoOn;
-  const toggleAuto = (on: boolean) => {
-    if (on && !isPro) return upgrade('上傳後自動剪輯是專業版功能，會自動剪掉空拍並加上字幕。');
-    setAutoOn(on);
-    try {
-      localStorage.setItem(AUTO_KEY, on ? 'on' : 'off');
-    } catch {
-      /* 無法儲存就只在這次有效 */
-    }
+  // 選了影片先問要不要自動剪輯（專業版功能，免費版直接加入、不打擾）
+  const [asking, setAsking] = useState<File[] | null>(null);
+
+  const upload = (files: FileList | File[]) => {
+    // 先轉成陣列：呼叫端接著會清空 input，FileList 會跟著變空
+    const list = Array.from(files);
+    if (isPro && list.some((f) => kindOf(f) === 'video')) setAsking(list);
+    else void addFiles(list, false);
+  };
+  const answer = (autoEdit: boolean) => {
+    const list = asking;
+    setAsking(null);
+    if (list) void addFiles(list, autoEdit);
   };
 
-  const upload = async (files: FileList | File[]) => {
-    for (const file of Array.from(files)) {
+  const addFiles = async (files: File[], autoEdit: boolean) => {
+    for (const file of files) {
       const kind = kindOf(file);
       if (!kind) {
         toast(`不支援的檔案：${file.name}`, 'error');
@@ -186,8 +178,26 @@ export function MediaPanel() {
     }));
   };
 
+  const videos = asking?.filter((f) => kindOf(f) === 'video').length ?? 0;
+
   return (
     <PanelShell>
+      <Modal open={!!asking} onClose={() => answer(false)}>
+        <h2 className="flex items-center gap-2 text-xl font-extrabold">
+          <Sparkles className="size-5 text-coral" /> 要自動剪輯嗎？
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-ink-soft">
+          {videos > 1 ? `這 ${videos} 支影片` : '這支影片'}可以先剪掉沒有人聲的空拍、自動上字幕，完成後讓你選剪輯前或剪輯後的版本。
+        </p>
+        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={() => answer(false)}>
+            不用，直接加入
+          </Button>
+          <Button onClick={() => answer(true)}>
+            <Sparkles className="size-4" /> 自動剪輯
+          </Button>
+        </div>
+      </Modal>
       <PanelNav sections={SECTIONS} value={section} onChange={setSection} />
       <div className={panelContentClass}>
       {section === 'upload' && <>
@@ -254,16 +264,6 @@ export function MediaPanel() {
         </div>
       )}
       <input ref={input} type="file" multiple accept="video/*,image/*,audio/*" className="hidden" onChange={(e) => (e.target.files && upload(e.target.files), (e.target.value = ''))} />
-      <label className="mt-2.5 flex cursor-pointer items-start gap-2.5 rounded-xl bg-sunken/60 px-3 py-2.5">
-        <input type="checkbox" checked={autoEdit} onChange={(e) => toggleAuto(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-brand" />
-        <span className="min-w-0 text-xs">
-          <span className="flex items-center gap-1.5 font-bold">
-            <Sparkles className="size-3.5 text-coral" /> 加入影片後自動剪輯
-            {!isPro && <ProBadge />}
-          </span>
-          <span className="mt-0.5 block text-[11px] leading-relaxed text-ink-mute">剪掉沒有人聲的空拍、自動上字幕，完成後讓你選剪輯前或剪輯後的版本。</span>
-        </span>
-      </label>
       </>}
 
       {section === 'images' && <>

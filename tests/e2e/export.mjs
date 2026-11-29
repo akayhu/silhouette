@@ -100,8 +100,6 @@ try {
   const projectId = page.url().split('/editor/')[1].split(/[?#]/)[0];
   await page.waitForSelector('input[type="file"][accept="video/*,image/*,audio/*"]');
   await wait(1000);
-  // 關掉「加入影片後自動剪輯」，不然會下載語音辨識模型
-  await page.evaluate(() => [...document.querySelectorAll('label')].find((l) => l.textContent.includes('加入影片後自動剪輯'))?.querySelector('input:checked')?.click());
 
   begin(`上傳 ${SOURCE_SECONDS} 秒的測試影片`);
   await page.addScriptTag({ path: MEDIABUNNY });
@@ -134,6 +132,8 @@ try {
   const source = path.join(work, 'source.mp4');
   fs.writeFileSync(source, Buffer.from(base64, 'base64'));
   await (await page.$('input[type="file"][accept="video/*,image/*,audio/*"]')).uploadFile(source);
+  // 試用中是專業版，會先問要不要自動剪輯；選不用，不然會下載語音辨識模型
+  await click('不用，直接加入');
   const saved = async () => (await api(`/api/projects/${projectId}`)).project.data;
   await until('片段進時間軸並存檔', async () => (await saved()).clips.length === 1);
 

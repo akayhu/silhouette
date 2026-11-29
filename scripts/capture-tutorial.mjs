@@ -482,12 +482,14 @@ try {
     await wait(400);
   };
   await open();
-  await page.evaluate(() => [...document.querySelectorAll('label')].find((l) => l.textContent.includes('加入影片後自動剪輯'))?.querySelector('input:checked')?.click());
   await wait(800);
   let count = 0;
   for (const file of [files.demo, files.green, files.voice]) {
     const input = await page.waitForSelector('input[type="file"][accept="video/*,image/*,audio/*"]');
     await input.uploadFile(file);
+    // 影片會先問要不要自動剪輯（聲音檔不會）
+    await wait(800);
+    await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '不用，直接加入')?.click());
     count++;
     for (let i = 0; i < 40; i++) {
       await wait(500);
@@ -501,7 +503,6 @@ try {
     if (i > 60) throw new Error('示範素材沒有加進去：' + names.join() + ' ｜ ' + (await page.evaluate(() => document.body.innerText.slice(0, 600))));
   }
   await wait(1500);
-  await page.evaluate(() => [...document.querySelectorAll('label')].find((l) => l.textContent.includes('加入影片後自動剪輯'))?.querySelector('input:checked')?.click());
   const base = await page.evaluate(async () => {
     const media = (await import('/src/editor/store.ts')).useEditor.getState().data.media;
     const library = (await (await fetch('/api/music')).json().catch(() => null)) ?? null;

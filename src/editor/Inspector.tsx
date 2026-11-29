@@ -15,7 +15,7 @@ import { AudioExtras } from './AudioExtras';
 import { VocalsSection } from './VocalsSection';
 import { DetachAudio, FlipButtons } from './ClipTools';
 import { cropRect } from '../lib/pose';
-import { ChromaSection, CropSection, CurveControls, KeyframeSection, ReverseButton } from './AdvancedClip';
+import { ChromaSection, CropSection, CutoutSection, CurveControls, KeyframeSection, ReverseButton } from './AdvancedClip';
 import { useEditor } from './store';
 import { TranslationField } from './TranslationField';
 
@@ -184,6 +184,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
         <FrameSection clipId={clip.id} />
         <CropSection kind="clip" id={clip.id} />
         <KeyframeSection kind="clip" id={clip.id} seek={seek} />
+        <CutoutSection kind="clip" id={clip.id} />
         <ChromaSection kind="clip" id={clip.id} />
         <Section title="分割畫面版型">
           <div className="grid grid-cols-2 gap-1.5">
@@ -825,6 +826,7 @@ function OverlayInspector({ id, seek }: { id: string; seek: (t: number) => void 
       <FrameSection clipId={o.id} kind="overlay" />
       <CropSection kind="overlay" id={o.id} />
       <KeyframeSection kind="overlay" id={o.id} seek={seek} />
+      <CutoutSection kind="overlay" id={o.id} />
       <ChromaSection kind="overlay" id={o.id} />
       <Section title="外觀">
         <Slider label="透明度" value={Math.round(o.opacity * 100)} min={5} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />

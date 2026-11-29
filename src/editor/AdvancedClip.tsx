@@ -68,6 +68,24 @@ export function CropSection({ kind, id }: { kind: Kind; id: string }) {
   );
 }
 
+/** AI 人物去背：不需要布幕 */
+export function CutoutSection({ kind, id }: { kind: Kind; id: string }) {
+  const { item } = useItem(kind, id);
+  if (!item) return null;
+  return (
+    <Section title="人物去背">
+      <label className="flex items-center gap-2 text-xs font-bold">
+        <input type="checkbox" className="accent-brand" checked={!!item.cutout} onChange={(e) => useEditor.getState().commit(patchItem(kind, id, (c) => ({ ...c, cutout: e.target.checked || undefined })))} />
+        只留下人，去掉背景
+      </label>
+      <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">
+        {kind === 'overlay' ? '背景會露出下面的主軌畫面。' : '背景換成「濾鏡 → 背景」選的底色；沒選就是黑色。'}
+        AI 在你的瀏覽器裡逐格處理，不需要綠幕。頭髮邊緣較粗，角落偶爾有殘影（可用「裁切」去掉）；播放時邊緣可能慢一格。
+      </p>
+    </Section>
+  );
+}
+
 /** 綠幕摳像 */
 export function ChromaSection({ kind, id }: { kind: Kind; id: string }) {
   const { item } = useItem(kind, id);

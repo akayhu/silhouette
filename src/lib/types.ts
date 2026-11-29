@@ -176,6 +176,8 @@ export interface VideoClip {
   keyframes?: Keyframe[];
   /** 綠幕摳像 */
   chroma?: ClipChroma;
+  /** AI 人物去背 */
+  cutout?: boolean;
   /** 曲線變速：同一組的幾小段，speed 是套用前的倍速 */
   curve?: { id: string; speed: number; preset: string };
   /** 倒放中：原本的素材和範圍 */
@@ -280,6 +282,7 @@ export interface OverlayClip {
   role?: 'broll';
   keyframes?: Keyframe[];
   chroma?: ClipChroma;
+  cutout?: boolean;
 }
 
 export interface StickerItem {

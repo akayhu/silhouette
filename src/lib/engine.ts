@@ -1,3 +1,4 @@
+import { CutoutMasks } from './cutout';
 import { applyChroma } from './chroma';
 import { cropRect, poseAt } from './pose';
 import { vocalsMedia } from './vocals';
@@ -45,6 +46,8 @@ export class Engine {
   private videos = new Map<string, MediaNode>();
   private layers: [HTMLCanvasElement, HTMLCanvasElement] | null = null;
   private audios = new Map<string, MediaNode>();
+  /** 人物去背的遮罩 */
+  private cutouts = new CutoutMasks();
   /** 去掉背景音樂的片段：播放分離出的人聲，影片本身靜音 */
   private stems = new Map<string, MediaNode>();
   /** 疊加軌每個片段各自一個播放器（同一支影片可以在不同時間同時出現） */
@@ -385,6 +388,15 @@ export class Engine {
     const overlays = (this.data.overlays ?? []).filter((o) => this.time >= o.start && this.time < overlayEnd(o)).sort((a, b) => a.lane - b.lane);
     const overlaySources = overlays.map((o) => this.overlaySource(o));
     if (sources.some((s) => !s) || overlaySources.some((s) => !s)) return false;
+    // 預覽：遮罩在背景算，算好之前用上一格的；逐格匯出時 renderAt 已經先算好
+    if (!this.offline) {
+      for (const { id, source, key } of this.cutoutTargets(active, sources, overlays, overlaySources)) {
+        void this.cutouts
+          .update(id, source, key)
+          ?.then(() => !this.destroyed && !this.playing && !this.offline && this.render())
+          .catch((error) => console.warn(error));
+      }
+    }
 
     ctx.save();
     if (this.data.backdrop) drawBackdrop(ctx, this.data.backdrop, W, H);
@@ -471,7 +483,27 @@ export class Engine {
         return waitForReady(el, ['seeked'], () => !el.seeking && el.readyState >= 2, () => !!el.error, '影片素材', signal, 20_000);
       }),
     );
+    // 去背的片段要等這一格的遮罩算好才畫
+    const active = activeClips(this.placed, this.time);
+    const overlays = (this.data.overlays ?? []).filter((o) => this.time >= o.start && this.time < overlayEnd(o));
+    for (const { id, source, key } of this.cutoutTargets(active, active.map((c) => this.frameSource(c)), overlays, overlays.map((o) => this.overlaySource(o)))) {
+      await this.cutouts.exact(id, source, key);
+    }
     if (!this.render()) throw new Error(`第 ${this.time.toFixed(2)} 秒的畫面無法取得，請確認素材可播放後重試。`);
+  }
+
+  /** 這一刻需要去背的片段和它目前的畫面 */
+  private cutoutTargets(
+    clips: PlacedClip[],
+    sources: ({ el: CanvasImageSource } | null)[],
+    overlays: OverlayClip[],
+    overlaySources: ({ el: CanvasImageSource } | null)[],
+  ) {
+    return [...clips.map((c, i) => [c, sources[i]] as const), ...overlays.map((o, i) => [o, overlaySources[i]] as const)].flatMap(([item, source]) => {
+      if (!item.cutout || !source) return [];
+      const frame = this.offline ? this.time : ((source.el as Partial<HTMLVideoElement>).currentTime ?? 0);
+      return [{ id: item.id, source: source.el, key: `${item.mediaId}:${frame.toFixed(3)}` }];
+    });
   }
 
   /** 畫一個片段的畫面：模糊背景＋依畫面設定擺放的影像（含去浮水印） */
@@ -492,6 +524,7 @@ export class Engine {
     // 美肌：在 GPU 上處理，尺寸同去浮水印（不超過原始解析度）
     if (isBeautyOn(clip.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.beauty!);
     if (clip.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.chroma);
+    if (clip.cutout) el = this.cutouts.apply(clip.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))));
     const from = sourceRect(el, tf.crop);
     // 濾鏡：CSS 濾鏡處理亮度／對比／飽和等，其餘用疊加層
     const fp = resolveFilter(clip.filter);
@@ -500,7 +533,7 @@ export class Engine {
     applyClipRegion(ctx, tf.clipRegion, W, H);
     // 背景：使用者選了純色／漸層／圓點就畫它；沒選就把同一畫面放大模糊，避免黑邊
     if (this.data?.backdrop) drawBackdrop(ctx, this.data.backdrop, W, H);
-    else if (clip.chroma) {
+    else if (clip.chroma || clip.cutout) {
       // 摳掉的地方不能再墊同一個畫面（綠色又會出現）
       ctx.fillStyle = '#111';
       ctx.fillRect(0, 0, W, H);
@@ -551,6 +584,7 @@ export class Engine {
     }
     if (isBeautyOn(o.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.beauty!);
     if (o.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.chroma);
+    if (o.cutout) el = this.cutouts.apply(o.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))));
     const fp = resolveFilter(o.filter);
     ctx.save();
     applyClipRegion(ctx, tf.clipRegion, W, H);

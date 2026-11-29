@@ -296,6 +296,7 @@ export const strip = (p: PlacedClip): VideoClip => ({
   vocals: p.vocals,
   keyframes: p.keyframes,
   chroma: p.chroma,
+  cutout: p.cutout,
   curve: p.curve,
   reversed: p.reversed,
 });

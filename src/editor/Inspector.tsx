@@ -16,10 +16,12 @@ import { VocalsSection } from './VocalsSection';
 import { DetachAudio, FlipButtons } from './ClipTools';
 import { cropRect } from '../lib/pose';
 import { ChromaSection, CropSection, CutoutSection, CurveControls, KeyframeSection, ReverseButton } from './AdvancedClip';
+import { screenEffectName } from '../lib/screenFx';
 import { shapeName } from '../lib/shapes';
 import { ShapeFields } from './ShapeControls';
 import { FontSelect } from './FontSelect';
 import { AnimationSection } from './AnimationSection';
+import { VoiceEffectPicker } from './VoiceEffectPicker';
 import { useEditor } from './store';
 import { TranslationField } from './TranslationField';
 
@@ -224,6 +226,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
             </Section>
             <Section title="音量">
               <Slider label="原音音量" value={Math.round(clip.volume * 100)} min={0} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => update({ volume: v / 100 })} />
+              <VoiceEffectPicker value={clip.voice} onChange={(voice) => commit((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, voice } : c)) }))} />
               <DetachAudio key={clip.id} clip={clip} media={m} />
             </Section>
             <VocalsSection key={clip.id} clip={clip} media={m} />
@@ -267,6 +270,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
         </Section>
         <Section title="音量">
           <Slider label="音量" value={Math.round(a.volume * 100)} min={0} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => live((d) => ({ ...d, audio: d.audio.map((x) => (x.id === a.id ? { ...x, volume: v / 100 } : x)) }))} />
+          <VoiceEffectPicker value={a.voice} onChange={(voice) => commit((d) => ({ ...d, audio: d.audio.map((x) => (x.id === a.id ? { ...x, voice } : x)) }))} />
         </Section>
         <AudioExtras key={a.id} clip={a} media={m} />
         <Section title="淡入淡出">
@@ -746,6 +750,23 @@ function StickerInspector({ id }: { id: string }) {
     const fn = (d: ProjectData) => ({ ...d, stickers: d.stickers.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
     record ? commit(fn) : live(fn);
   };
+  if (st.effect) {
+    const effect = st.effect;
+    return (
+      <div>
+        <Section title="畫面特效" aside={<span className="text-[11px] text-ink-mute">{formatTime(st.start, true)} – {formatTime(st.end, true)}</span>}>
+          <div className="mb-3 text-sm font-bold">{screenEffectName(effect.kind)}</div>
+          <Slider label="強度" value={effect.strength} min={10} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(strength) => set({ effect: { ...effect, strength } })} />
+          <p className="mt-2 text-[11px] text-ink-mute">在時間軸的貼紙軌拖曳調整時間；按播放看效果。字幕和貼紙不受影響。</p>
+        </Section>
+        <div className="p-4">
+          <Button variant="danger" className="w-full" onClick={() => (commit((d) => ({ ...d, stickers: d.stickers.filter((x) => x.id !== id) })), select(null))}>
+            <Trash2 className="size-4" /> 刪除特效
+          </Button>
+        </div>
+      </div>
+    );
+  }
   const duplicate = () => {
     const copy = { ...st, id: uid(), x: Math.min(0.9, st.x + 0.08), y: Math.min(0.9, st.y + 0.08) };
     commit((d) => ({ ...d, stickers: [...d.stickers, copy] }));

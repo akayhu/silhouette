@@ -5,6 +5,8 @@ import type { Engine } from './engine';
 import { decodeAudio } from './media';
 import { AUDIO_BITRATE, videoBitrate, type ExportSettings } from './exportBitrate';
 import { vocalsMedia } from './vocals';
+import type { VoiceEffect } from './types';
+import { createVoiceChain } from './voiceFx';
 import { timeStretch } from './timeStretch';
 import { audioCategoryOf, clipLength, duckAmountOf, duckGainAt, layoutMain, voiceActivityRanges } from './timeline';
 import type { ProjectData } from './types';
@@ -52,6 +54,8 @@ export class EncoderError extends Error {
 
 /** H.264 High 4.0 夠 1080p30；1080p60 需要 4.2 以上，所以先試 5.0 */
 const VIDEO_CODECS = ['avc1.640028', 'avc1.640032', 'avc1.4d0028', 'avc1.42e028'];
+/** 4K 需要 H.264 5.1 以上 */
+const VIDEO_CODECS_4K = ['avc1.640033', 'avc1.640034', 'avc1.4d0033', 'avc1.42e033'];
 const VIDEO_CODECS_HIGH_RATE = ['avc1.640032', 'avc1.64002a', 'avc1.4d0032', 'avc1.640028'];
 
 async function supported<T extends VideoEncoderConfig | AudioEncoderConfig>(config: T, check: (c: T) => Promise<{ supported?: boolean }>) {
@@ -70,7 +74,7 @@ export async function offlineConfig(width: number, height: number, settings: Exp
   if (typeof VideoEncoder === 'undefined' || typeof AudioEncoder === 'undefined' || typeof VideoFrame === 'undefined' || typeof AudioData === 'undefined') return null;
   const video: VideoEncoderConfig[] = [];
   for (const hardwareAcceleration of ['prefer-hardware', 'prefer-software', 'no-preference'] as const) {
-    for (const codec of settings.fps > 30 && width * height > 1280 * 720 ? VIDEO_CODECS_HIGH_RATE : VIDEO_CODECS) {
+    for (const codec of width * height > 1920 * 1088 ? VIDEO_CODECS_4K : settings.fps > 30 && width * height > 1280 * 720 ? VIDEO_CODECS_HIGH_RATE : VIDEO_CODECS) {
       const config: VideoEncoderConfig = {
         codec,
         width,
@@ -126,7 +130,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
   limiter.attack.value = 0.003;
   limiter.release.value = 0.12;
   limiter.connect(ctx.destination);
-  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoiseStrength = 0, deEss = false) => {
+  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoiseStrength = 0, deEss = false, voice?: VoiceEffect) => {
     if (length <= 0 || at >= duration) return;
     const src = ctx.createBufferSource();
     // 變速要保持音高（和預覽一致）：先把用到的那段拉長或縮短，再用原速播放
@@ -143,14 +147,20 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
     } else src.buffer = buffer;
     const gain = ctx.createGain();
     shape(gain.gain);
+    let tail: AudioNode = src;
     if (denoiseStrength > 0) {
       const chain = await createDenoiseChain(ctx);
       chain.setStrength(denoiseStrength, deEss);
-      src.connect(chain.input);
-      chain.output.connect(gain).connect(limiter);
-    } else {
-      src.connect(gain).connect(limiter);
+      tail.connect(chain.input);
+      tail = chain.output;
     }
+    if (voice) {
+      const chain = await createVoiceChain(ctx);
+      chain.set(voice);
+      tail.connect(chain.input);
+      tail = chain.output;
+    }
+    tail.connect(gain).connect(limiter);
     src.start(at, offset, length);
   };
 
@@ -180,6 +190,8 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
         }
       },
       c.denoise?.strength ?? 0,
+      false,
+      c.voice,
     );
   }
   for (const o of data.overlays) {
@@ -221,7 +233,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
           g.linearRampToValueAtTime(0, a.start + len);
         }
       }
-    }, a.denoise?.strength ?? 0, a.denoise?.deEss);
+    }, a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice);
   }
   signal.throwIfAborted();
   return ctx.startRendering();

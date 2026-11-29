@@ -1,3 +1,4 @@
+import { drawScreenEffect } from './screenFx';
 import { animPose, STILL } from './elementAnim';
 import { drawShape } from './shapes';
 import { CutoutMasks } from './cutout';
@@ -5,7 +6,7 @@ import { applyChroma } from './chroma';
 import { cropRect, poseAt } from './pose';
 import { vocalsMedia } from './vocals';
 import { drawBackdrop } from './backdrop';
-import type { Caption, ClipMotion, ClipTransform, MediaItem, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
+import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
 import { stickerImage, prepareStickers } from './stickers';
 import { waitForReady } from './exportSupport';
 import type { DecodedFrame, FrameDecoder } from './frameDecoder';
@@ -13,6 +14,7 @@ import { drawFilterOverlays, filterCss, resolveFilter } from './filters';
 import { applyErase } from './erase';
 import { applyBeauty, isBeautyOn } from './beauty';
 import { createDenoiseChain, type DenoiseChain } from './denoise';
+import { createVoiceChain, type VoiceChain } from './voiceFx';
 import { captionWords } from './captions';
 import { matchEmphasisRanges } from './captionEmphasis';
 import { activeClips, audioCategoryOf, clipLength, duckAmountOf, duckGainAt, layoutMain, overlayEnd, overlayTransform, totalDuration, transformOf, voiceActivityRanges, type PlacedClip } from './timeline';
@@ -21,6 +23,7 @@ interface MediaNode {
   el: HTMLMediaElement;
   gain: GainNode;
   denoise?: DenoiseChain;
+  voice?: VoiceChain;
 }
 
 export interface EngineOptions {
@@ -48,6 +51,7 @@ export class Engine {
   private videos = new Map<string, MediaNode>();
   private layers: [HTMLCanvasElement, HTMLCanvasElement] | null = null;
   private audios = new Map<string, MediaNode>();
+  private fxCanvas: HTMLCanvasElement | null = null;
   /** 人物去背的遮罩 */
   private cutouts = new CutoutMasks();
   /** 去掉背景音樂的片段：播放分離出的人聲，影片本身靜音 */
@@ -203,13 +207,16 @@ export class Engine {
     if (this.opts.speakers) gain.connect(this.audioCtx.destination);
     const node: MediaNode = { el, gain };
     if (withDenoise) {
-      createDenoiseChain(this.audioCtx)
-        .then((chain) => {
+      // 聲音依序經過：降噪 → 變聲 → 音量
+      Promise.all([createDenoiseChain(this.audioCtx), createVoiceChain(this.audioCtx)])
+        .then(([chain, voice]) => {
           if (this.destroyed) return;
           source.disconnect(gain);
           source.connect(chain.input);
-          chain.output.connect(gain);
+          chain.output.connect(voice.input);
+          voice.output.connect(gain);
           node.denoise = chain;
+          node.voice = voice;
         })
         .catch(() => {});
     }
@@ -280,7 +287,7 @@ export class Engine {
     };
     const images = [...this.images.values()];
     await Promise.all([
-      prepareStickers(this.data.stickers.filter((s) => !s.shape).map((s) => s.stickerId), signal),
+      prepareStickers(this.data.stickers.filter((s) => !s.shape && !s.effect).map((s) => s.stickerId), signal),
       ...nodes.map(mediaWait),
       ...images.map((img) => waitForReady(img, ['load'],
         () => img.complete && img.naturalWidth > 0, () => img.complete && !img.naturalWidth,
@@ -297,10 +304,11 @@ export class Engine {
     this.onError(error);
   }
 
-  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0, deEss = false) {
+  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0, deEss = false, voice?: VoiceEffect) {
     const { el } = node;
     node.gain.gain.value = this.muted ? 0 : volume;
     node.denoise?.setStrength(denoise, deEss);
+    node.voice?.set(voice);
     if (el.playbackRate !== rate) el.playbackRate = rate;
     const drift = Math.abs(el.currentTime - target);
     if (this.playing) {
@@ -334,9 +342,9 @@ export class Engine {
       const fade = active.length === 2 ? (i === 0 ? 1 - p : p) : 1;
       const source = c.in + (t - c.start) * c.speed;
       const stem = this.stems.get(slotKey(c));
-      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade, c.denoise?.strength ?? 0);
+      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade, c.denoise?.strength ?? 0, false, c.voice);
       if (stem) {
-        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade, c.denoise?.strength ?? 0);
+        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade, c.denoise?.strength ?? 0, false, c.voice);
         playingStems.add(stem);
       }
       used.add(slotKey(c));
@@ -374,7 +382,7 @@ export class Engine {
         const fade = Math.min(1, a.fadeIn ? local / a.fadeIn : 1, a.fadeOut ? (len - local) / a.fadeOut : 1);
         const isMusic = audioCategoryOf(this.mediaById.get(a.mediaId)) === 'music';
         const duck = isMusic ? duckGainAt(this.voiceRanges, t, duckAmountOf(this.data)) : 1;
-        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck, a.denoise?.strength ?? 0, a.denoise?.deEss);
+        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck, a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice);
       } else if (!node.el.paused) node.el.pause();
     }
   }
@@ -425,9 +433,20 @@ export class Engine {
     // 疊加軌：依層級由下往上畫在主軌之上
     overlays.forEach((o, i) => this.drawOverlay(ctx, o, overlaySources[i]!, W, H));
 
+    // 畫面特效只作用在影像上，之後畫的貼紙和字幕不受影響
+    for (const fx of this.data.stickers ?? []) {
+      if (!fx.effect || this.time < fx.start || this.time >= fx.end) continue;
+      drawScreenEffect(ctx, fx.effect, this.time - fx.start, W, H, () => {
+        this.fxCanvas ??= document.createElement('canvas');
+        if (this.fxCanvas.width !== W) this.fxCanvas.width = W;
+        if (this.fxCanvas.height !== H) this.fxCanvas.height = H;
+        return this.fxCanvas;
+      });
+    }
+
     // 貼紙在影像之上、字幕之下
     for (const st of this.data.stickers ?? []) {
-      if (this.time < st.start || this.time >= st.end) continue;
+      if (st.effect || this.time < st.start || this.time >= st.end) continue;
       const img = st.shape ? null : stickerImage(st.stickerId, () => !this.destroyed && !this.playing && this.render());
       if (!img && !st.shape) continue;
       const pose = stickerPose(st, this.time, W, H, this.playing || this.offline);

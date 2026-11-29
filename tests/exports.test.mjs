@@ -35,6 +35,8 @@ test('免費版帳號不能繞過前端把 1080p 匯出存進帳戶', async () =
     const blocked1080 = await upload(server, project.id, exportMeta(1080));
     assert.equal(blocked1080.status, 402);
     assert.equal((await blocked1080.json()).code, 'UPGRADE_REQUIRED');
+    // 4K 也一樣擋
+    assert.equal((await upload(server, project.id, exportMeta(2160))).status, 402);
     const list = await (await server.request(`/api/projects/${project.id}/exports`)).json();
     assert.ok(!list.exports.some((e) => e.quality === 1080));
 
@@ -42,6 +44,7 @@ test('免費版帳號不能繞過前端把 1080p 匯出存進帳戶', async () =
     server.db.prepare(`UPDATE users SET plan='pro' WHERE id=?`).run(userId);
     const ok1080 = await upload(server, project.id, exportMeta(1080));
     assert.equal(ok1080.status, 200);
+    assert.equal((await upload(server, project.id, exportMeta(2160))).status, 200);
   } finally {
     await server.stop();
   }

@@ -3,7 +3,7 @@ export type ExportFps = 24 | 30 | 60;
 
 /** 匯出設定：解析度（短邊）、畫質（位元率等級）、每秒格數；capBps 是為了壓進檔案大小上限而額外限制的畫面位元率 */
 export interface ExportSettings {
-  quality: 720 | 1080;
+  quality: 720 | 1080 | 2160;
   bitrate: ExportBitrate;
   fps: ExportFps;
   capBps?: number;
@@ -22,7 +22,7 @@ const TARGET_MARGIN = 0.92;
  * 高畫質多 60%、省空間減半；60 格約多 50%，24 格略少。有 capBps 時不超過它。
  */
 export function videoBitrate({ quality, bitrate, fps, capBps }: ExportSettings) {
-  const base = quality === 1080 ? 8_000_000 : 4_000_000;
+  const base = quality === 2160 ? 32_000_000 : quality === 1080 ? 8_000_000 : 4_000_000;
   const level = { high: 1.6, standard: 1, small: 0.5 }[bitrate];
   const rate = fps === 60 ? 1.5 : fps === 24 ? 0.85 : 1;
   const natural = Math.round((base * level * rate) / 100_000) * 100_000;

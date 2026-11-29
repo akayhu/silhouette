@@ -101,7 +101,7 @@ export function Preview({
     const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
     const hit = [...st.data.stickers].reverse().find((s) => {
-      if (st.time < s.start || st.time >= s.end) return false;
+      if (s.effect || st.time < s.start || st.time >= s.end) return false;
       const pose = stickerPose(s, st.time, canvas.width, canvas.height, false);
       return Math.abs(px - pose.cx) < pose.size / 2 && Math.abs(py - pose.cy) < pose.size / 2;
     });

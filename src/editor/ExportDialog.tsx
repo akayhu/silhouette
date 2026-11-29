@@ -12,12 +12,13 @@ import { DEFAULT_SETTINGS, estimateSize, needsRealtime, planTargetSize, type Exp
 import { aspectSize } from '../lib/timeline';
 import type { ProjectData } from '../lib/types';
 import { Button, Modal, ProBadge, useToast, useUpgrade } from '../components/ui';
+import { OtherFormats } from './OtherFormats';
 import { useEditor } from './store';
 import { checkCaptions, summarizeIssues } from '../lib/captionCheck';
 import { fixCaptionIssues } from './panels/CaptionCheck';
 import { ensureUnlocked } from './locks';
 
-type Quality = 720 | 1080;
+type Quality = 720 | 1080 | 2160;
 
 /** 支援逐格匯出、但因為專案內容只能即時錄製時，說明原因 */
 function needsRealtimeHint(data: ProjectData) {
@@ -427,20 +428,20 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               <p className="mt-1.5 text-[11px] text-ink-mute">這台裝置會保留每個專案最近一次的匯出；存到帳戶的會保留最近 3 支，換裝置也能下載。</p>
             </section>
           )}
-          <div className="mt-5 grid grid-cols-2 gap-2">
-            {([720, 1080] as Quality[]).map((q) => {
-              const locked = q === 1080 && !isPro;
+          <div className="mt-5 grid grid-cols-3 gap-2">
+            {([720, 1080, 2160] as Quality[]).map((q) => {
+              const locked = q >= 1080 && !isPro;
               return (
                 <button
                   key={q}
-                  onClick={() => (locked ? upgrade('1080p 高畫質匯出是專業版功能。') : setQuality(q))}
+                  onClick={() => (locked ? upgrade('1080p 和 4K 匯出是專業版功能。') : setQuality(q))}
                   className={`rounded-2xl border-2 p-4 text-left transition ${quality === q ? 'border-brand bg-brand-soft/50' : 'border-line hover:border-ink-mute/40'}`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-lg font-extrabold">{q}p</span>
+                    <span className="text-lg font-extrabold">{q === 2160 ? '4K' : `${q}p`}</span>
                     {locked && <ProBadge />}
                   </div>
-                  <div className="mt-0.5 text-xs text-ink-mute">{q === 720 ? '檔案較小，適合快速分享' : '畫面更細緻，適合正式發佈'}</div>
+                  <div className="mt-0.5 text-xs text-ink-mute">{q === 720 ? '檔案較小，適合快速分享' : q === 1080 ? '畫面更細緻，適合正式發佈' : '素材是 4K 才有差，較慢、檔案大'}</div>
                 </button>
               );
             })}
@@ -466,6 +467,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               </button>
             </p>
           )}
+          <OtherFormats watermark={!isPro} />
           {mode === 'offline' ? (
             <p className="mt-3 text-xs text-ink-mute">逐格算圖匯出成 MP4，不會掉格；速度依電腦效能而定，通常比影片本身快。匯出時可以切到其他分頁，但請不要關閉這個分頁。</p>
           ) : mode === 'realtime' ? (

@@ -5,7 +5,7 @@ export interface ExportInfo {
   ext: 'mp4' | 'webm';
   width: number;
   height: number;
-  quality: 720 | 1080;
+  quality: 720 | 1080 | 2160;
   fps: ExportFps;
   bitrate: ExportBitrate;
   duration: number;

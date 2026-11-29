@@ -184,6 +184,8 @@ export interface VideoClip {
   reversed?: { mediaId: string; from: number; to: number; vocals?: { mediaId: string; from: number; to: number; off?: boolean } };
   /** 進場、出場、循環動畫 */
   anim?: ElementAnim;
+  /** 變聲效果 */
+  voice?: VoiceEffect;
 }
 
 /** 音訊軌可自由擺放 */
@@ -205,6 +207,8 @@ export interface AudioClip {
   beats?: boolean;
   /** 智能剪輯模板加的配樂／音效（重新套用模板時會先移除） */
   role?: 'template';
+  /** 變聲效果 */
+  voice?: VoiceEffect;
 }
 
 export type CaptionAnimation = 'none' | 'fade' | 'pop' | 'typewriter' | 'slide' | 'karaoke';
@@ -291,6 +295,16 @@ export interface OverlayClip {
   anim?: ElementAnim;
 }
 
+export type VoiceEffect = 'chipmunk' | 'deep' | 'robot' | 'telephone' | 'echo';
+
+export type ScreenEffectKind = 'shake' | 'flash' | 'pulse' | 'vhs' | 'glitch' | 'leak';
+
+export interface ScreenEffect {
+  kind: ScreenEffectKind;
+  /** 0～100 */
+  strength: number;
+}
+
 export interface ElementAnim {
   in?: 'fade' | 'pop' | 'zoom' | 'slideUp' | 'slideDown' | 'slideLeft' | 'slideRight' | 'spin';
   out?: ElementAnim['in'];
@@ -313,6 +327,8 @@ export interface StickerItem {
   stickerId: string;
   /** 有值就是圖形，不是貼紙圖片 */
   shape?: StickerShape;
+  /** 有值就是畫面特效：和貼紙放同一軌，作用在整個畫面 */
+  effect?: ScreenEffect;
   start: number;
   end: number;
   x: number;

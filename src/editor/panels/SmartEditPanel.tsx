@@ -21,17 +21,19 @@ import { StylePreview } from '../../components/StylePreview';
 import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
+import { MyTemplates } from './MyTemplates';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 import { Slider } from '../Inspector';
 import { photoFlashPhotos, planPhotoFlash } from '../../lib/photoFlash';
 
 const MAX_COMPARE = 3;
 
-type Section = 'apply' | 'suggest' | 'photo';
+type Section = 'apply' | 'suggest' | 'photo' | 'mine';
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'apply', label: '套用模板' },
   { id: 'suggest', label: '智慧建議' },
   { id: 'photo', label: '照片' },
+  { id: 'mine', label: '我的' },
 ];
 
 function summaryLines(c: SmartEditResult['counts']) {
@@ -454,6 +456,7 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
       )}
       </>}
 
+      {section === 'mine' && <MyTemplates />}
       {section === 'photo' && <>
       <div className="flex items-center gap-2">
         <h2 className="text-sm font-extrabold">照片快閃</h2>

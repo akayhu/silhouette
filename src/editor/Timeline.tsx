@@ -3,6 +3,7 @@ import { AudioLines, Film, Flag, ImageIcon, Layers, Lock, LockOpen, Redo2, Smile
 import type { TrimSide } from '../lib/timeline';
 import { BeatTicks } from './FadeHandles';
 import { projectBeatTimes } from '../lib/beats';
+import { screenEffectName } from '../lib/screenFx';
 import { shapeName } from '../lib/shapes';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { FadeHandles } from './FadeHandles';
@@ -737,7 +738,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                       onDown={(e, mode) => startSpan(e, 'sticker', st.id, mode)}
                     >
                       {def && <img src={stickerUrl(def)} alt="" className="mr-1 size-5 shrink-0" draggable={false} />}
-                      <span className="truncate text-[11px] font-bold text-[#8a6100]">{st.shape ? shapeName(st.shape.kind) : (def?.name ?? '貼紙')}</span>
+                      <span className="truncate text-[11px] font-bold text-[#8a6100]">{st.effect ? `✦ ${screenEffectName(st.effect.kind)}` : st.shape ? shapeName(st.shape.kind) : (def?.name ?? '貼紙')}</span>
                     </Block>
                   );
                 })}

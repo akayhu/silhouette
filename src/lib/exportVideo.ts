@@ -23,7 +23,7 @@ export type { ExportStep } from './offlineExport';
 
 export interface ExportOptions extends ExportReporter {
   signal: AbortSignal;
-  quality: 720 | 1080;
+  quality: 720 | 1080 | 2160;
   /** 畫質（位元率等級），預設標準 */
   bitrate?: ExportBitrate;
   /** 每秒格數，預設 30 */

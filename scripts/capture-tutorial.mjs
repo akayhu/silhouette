@@ -213,6 +213,8 @@ async function prepare(setup, base) {
       if (setup === 'empty') return { ...d, clips: [], duration: 0 };
       if (setup === 'twoClips') d.clips = [clip('c1', base.demo, 0, 4), clip('c2', base.demo, 5, 9)];
       if (setup === 'greenSelected') d.clips = [clip('c1', base.green, 0, 5)];
+      if (setup === 'overlaySelected') d.overlays = [{ id: 'o1', mediaId: base.demo, start: 0, in: 0, out: 6, speed: 1, volume: 0, lane: 0, opacity: 1 }];
+      if (setup === 'keyframed') d.clips = [{ ...clip('c1', base.demo, 0, 10), keyframes: [{ t: 0, x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 }, { t: 5, x: 0, y: 0, scale: 1.4, rotation: 0, opacity: 1 }] }];
       if (setup === 'captions' || setup === 'captionSelected') {
         d.captions = [['歡迎來到示範 Demo', 0.2, 3], ['這句要剪掉', 3.2, 6], ['記得按讚追蹤', 6.4, 9.5]].map(([text, a, b], i) => ({ ...newCaption(a, b, text), id: 'cap' + i }));
       }
@@ -226,7 +228,7 @@ async function prepare(setup, base) {
   // 素材網址每次重新整理都不一樣：沿用目前這一頁的，舊網址會讓分析類功能讀不到檔案
   await store('(s, data) => { const fresh = new Map(s.data.media.map((m) => [m.id, m.url])); s.commit(() => ({ ...data, media: data.media.map((m) => ({ ...m, url: fresh.get(m.id) ?? m.url })) })); s.select(null); }', data);
   await wait(700);
-  const pick = { selected: ['clip', 'c1'], greenSelected: ['clip', 'c1'], captionSelected: ['caption', 'cap0'], musicSelected: ['audio', 'm1'], voiceSelected: ['audio', 'v1'] }[setup];
+  const pick = { selected: ['clip', 'c1'], greenSelected: ['clip', 'c1'], keyframed: ['clip', 'c1'], overlaySelected: ['overlay', 'o1'], captionSelected: ['caption', 'cap0'], musicSelected: ['audio', 'm1'], voiceSelected: ['audio', 'v1'] }[setup];
   if (pick) await store('(s, type, id) => s.select({ type, id })', ...pick);
   await wait(700);
   // 音訊軌在時間軸最下面，捲到看得到

@@ -4,6 +4,7 @@ import { formatTime } from '../lib/format';
 import { captionLocked, clipAt, layoutMain, overlayEnd, overlayTransform, transformOf } from '../lib/timeline';
 import { CenterLine, GuidesOverlay, usePreviewGuides } from './PreviewGuides';
 import { EraseOverlay } from './EraseOverlay';
+import { MaskOverlay } from './MaskOverlay';
 import { basePose, poseAt, setKeyframe } from '../lib/pose';
 import { captionBox, drawnRect, stickerPose } from '../lib/engine';
 import { useEditor } from './store';
@@ -287,6 +288,7 @@ export function Preview({
             {showVertical && <CenterLine axis="vertical" />}
             {showHorizontal && <CenterLine axis="horizontal" />}
             <EraseOverlay canvasW={canvasRef.current?.width ?? 0} canvasH={canvasRef.current?.height ?? 0} cssW={size.width} />
+            <MaskOverlay canvasW={canvasRef.current?.width ?? 0} canvasH={canvasRef.current?.height ?? 0} cssW={size.width} />
             {empty && !loading && (
               <div className="pointer-events-none absolute inset-0 grid place-items-center p-6 text-center">
                 <div className="rounded-2xl bg-surface/90 px-4 py-3 text-sm font-semibold text-ink-soft shadow-card">

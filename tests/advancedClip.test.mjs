@@ -8,7 +8,8 @@ const format = url(await compile('format.ts'));
 const captions = url((await compile('captions.ts')).replace("from './format'", `from '${format}'`));
 const timeline = url((await compile('timeline.ts')).replace("from './format'", `from '${format}'`).replace("from './captions'", `from '${captions}'`));
 const { layoutMain } = await import(timeline);
-const { applyCurve, removeCurve, canCurve } = await import(url((await compile('speedCurve.ts')).replace("from './format'", `from '${format}'`).replace("from './timeline'", `from '${timeline}'`)));
+const curveMath = url(await compile('curveMath.ts'));
+const { applyCurve, removeCurve, canCurve, curveFactors } = await import(url((await compile('speedCurve.ts')).replace("from './format'", `from '${format}'`).replace("from './timeline'", `from '${timeline}'`).replaceAll("from './curveMath'", `from '${curveMath}'`)));
 const { cropRect, cropToRatio, poseAt, setKeyframe, basePose, NO_CROP } = await import(url(await compile('pose.ts')));
 const { toReversed, fromReversed } = await import(url(await compile('reverseClip.ts')));
 
@@ -87,4 +88,19 @@ test('倒放：還原回原素材同一段，裁短過也對得上', () => {
   // 倒放後只留前 1 秒 = 原素材的最後 1 秒
   const trimmed = fromReversed({ ...rev, in: 0, out: 1 });
   assert.deepEqual([trimmed.in, trimmed.out], [5, 6]);
+});
+
+test('自己畫的曲線：每段倍速照設定，讀回來一樣，超出範圍會夾住', () => {
+  const d = data();
+  const applied = applyCurve(d, 'a', [1, 0.5, 2, 9, 1, 1, 0.01, 1]);
+  const pieces = applied.data.clips.filter((c) => c.curve);
+  assert.equal(pieces.length, 8);
+  assert.equal(pieces[0].curve.preset, 'custom');
+  assert.deepEqual(curveFactors(applied.data.clips, applied.id), [1, 0.5, 2, 4, 1, 1, 0.25, 1]);
+  // 再改一次：還是 8 段，不會越疊越多
+  const again = applyCurve(applied.data, applied.id, [2, 2, 2, 2, 2, 2, 2, 2]);
+  assert.equal(again.data.clips.filter((c) => c.curve).length, 8);
+  assert.deepEqual(curveFactors(again.data.clips, again.id), [2, 2, 2, 2, 2, 2, 2, 2]);
+  // 移除後回到單一片段
+  assert.equal(removeCurve(again.data, again.id).data.clips.filter((c) => c.curve).length, 0);
 });

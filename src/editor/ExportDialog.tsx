@@ -8,6 +8,7 @@ import { supportedExportMimes } from '../lib/exportSupport';
 import { formatTime } from '../lib/format';
 import { analyzeMixLoudness, applyMixGain, type MixLoudnessResult } from '../lib/mixLoudness';
 import { checkExportOutput, type ExportCheck } from '../lib/exportCheck';
+import { exportCheckpoints, type CheckpointInfo } from '../lib/exportCheckpoint';
 import { availableCodecs, DEFAULT_SETTINGS, estimateSize, needsRealtime, planTargetSize, type ExportBitrate, type ExportCodec, type ExportFps } from '../lib/offlineExport';
 import { aspectSize } from '../lib/timeline';
 import type { ProjectData } from '../lib/types';
@@ -249,6 +250,14 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const mimes = supportedExportMimes();
   const data = useEditor((s) => s.data);
   // 這個瀏覽器能編哪些影片格式；變速帶聲音的專案走即時錄製，沒得選
+  // 上次中斷的匯出進度：專案和設定沒改的話可以接續
+  const [resumable, setResumable] = useState<CheckpointInfo | null>(null);
+  useEffect(() => {
+    if (!projectId || state === 'running') return;
+    let stale = false;
+    void exportCheckpoints.peek(projectId).then((info) => !stale && setResumable(info && info.frames > 0 ? info : null));
+    return () => void (stale = true);
+  }, [projectId, state]);
   const [codecs, setCodecs] = useState<ExportCodec[]>([]);
   const realtimeOnly = needsRealtime(data);
   useEffect(() => {
@@ -344,7 +353,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     if (resultRef.current) URL.revokeObjectURL(resultRef.current);
   }, []);
 
-  const start = async (test = false) => {
+  const start = async (test = false, resume = false) => {
     if (runRef.current) return;
     const controller = new AbortController();
     runRef.current = controller;
@@ -366,7 +375,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       canvas.className = 'h-full w-full object-contain';
       previewRef.current?.replaceChildren(canvas);
       const output = await exportVideo(canvas, snapshot, {
-        signal: controller.signal, quality, bitrate, fps, codec: codecUsed, capBps: targetPlan?.capBps, watermark: !isPro, test,
+        signal: controller.signal, quality, bitrate, fps, codec: codecUsed, capBps: targetPlan?.capBps, watermark: !isPro, test, projectId: projectId ?? undefined, resume,
         onStage: setStage, onProgress: setProgress, onStep: (next) => {
           setStep(next);
           if (next === 'record') setRecording(true);
@@ -541,7 +550,14 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           )}
           {/* 視窗矮的時候內容要捲動，按鈕固定在底部，不用捲到最下面才找得到 */}
           <div className="sticky bottom-0 -mx-6 -mb-6 mt-4 border-t border-line bg-surface px-6 pt-3 pb-6">
-            <Button variant="secondary" className="w-full" disabled={!mode || duration <= 0} onClick={() => start(true)}>先測試前 5 秒</Button>
+            {resumable && (
+            <div className="mb-3 rounded-xl border border-brand/30 bg-brand-soft/40 p-3 text-xs">
+              <div className="font-bold">上次匯出做到 {Math.round((resumable.frames / Math.max(1, resumable.total)) * 100)}%，被中斷了</div>
+              <div className="mt-0.5 leading-relaxed text-ink-soft">專案內容和匯出設定都沒改的話可以接著做；改過的話會自動從頭開始。</div>
+              <Button size="sm" className="mt-2 w-full" disabled={!mode || duration <= 0} onClick={() => start(false, true)}>接續匯出</Button>
+            </div>
+          )}
+          <Button variant="secondary" className="w-full" disabled={!mode || duration <= 0} onClick={() => start(true)}>先測試前 5 秒</Button>
             <Button size="lg" className="mt-3 w-full" disabled={!mode || duration <= 0} onClick={() => start()}>
               <Film className="size-4" /> 開始匯出
             </Button>

@@ -1,3 +1,4 @@
+import { normalizeFix } from './cutoutFix.ts';
 import type { ProjectData } from './types';
 
 /**
@@ -68,7 +69,7 @@ export function cleanData(raw: unknown): ProjectData {
   data.duration = Number.isFinite(data.duration) ? data.duration : 0;
   // 片段的調色檔只能是本機調色檔 id；強度收斂到 0～1
   const cleanFilter = (c: Record<string, unknown>) => {
-    const out = cleanStab(c);
+    const out = cleanFix(cleanStab(c));
     const f = out.filter;
     if (!isObject(f) || f.lut === undefined) return out;
     const { lut, lutAmount, ...rest } = f;
@@ -86,6 +87,14 @@ export function cleanData(raw: unknown): ProjectData {
     return out;
   });
   return data as unknown as ProjectData;
+}
+
+/** 去背修飾的筆劃：數字收斂到合理範圍，格式不對就丟掉 */
+function cleanFix(c: Record<string, unknown>): Record<string, unknown> {
+  if (c.cutoutFix === undefined) return c;
+  const fixed = normalizeFix(c.cutoutFix as never);
+  const { cutoutFix: _drop, ...rest } = c;
+  return fixed ? { ...rest, cutoutFix: fixed } : rest;
 }
 
 /** 防手震的補償資料：格式不對或大得離譜就丟掉，不影響片段本身 */

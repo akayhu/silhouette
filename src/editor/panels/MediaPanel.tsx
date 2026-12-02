@@ -176,6 +176,42 @@ export function MediaPanel() {
     void storageUsage().then(setUsage);
   }, [media.length]);
 
+  // 素材庫多選：點一下選取、Ctrl／⌘ 點選加減、Shift 點選一段、Ctrl／⌘+A 全選
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const lastPicked = useRef<string | null>(null);
+  const pickedItems = listed.filter((m) => picked.has(m.id));
+  const pick = (m: MediaItem, e: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => {
+    setPicked((prev) => {
+      const next = new Set(e.metaKey || e.ctrlKey || e.shiftKey ? prev : []);
+      if (e.shiftKey && lastPicked.current) {
+        const a = listed.findIndex((x) => x.id === lastPicked.current);
+        const b = listed.findIndex((x) => x.id === m.id);
+        if (a >= 0 && b >= 0) listed.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((x) => next.add(x.id));
+      } else if (prev.has(m.id) && (e.metaKey || e.ctrlKey || prev.size === 1)) next.delete(m.id);
+      else next.add(m.id);
+      return next;
+    });
+    if (!e.shiftKey) lastPicked.current = m.id;
+  };
+  const clearPicked = () => (setPicked(new Set()), (lastPicked.current = null));
+  const removePicked = () => {
+    const ids = new Set(pickedItems.map((m) => m.id));
+    useEditor.getState().commit((d) => ({
+      ...d,
+      media: d.media.filter((x) => !ids.has(x.id)),
+      clips: d.clips.filter((c) => !ids.has(c.mediaId)),
+      audio: d.audio.filter((a) => !ids.has(a.mediaId)),
+    }));
+    toast(`已移除 ${ids.size} 個素材`, 'success');
+    clearPicked();
+  };
+  const addPicked = (overlay: boolean) => {
+    const items = pickedItems.filter((m) => (overlay ? m.kind !== 'audio' : true));
+    if (!items.length) return toast('選取的素材不能這樣加入', 'info');
+    items.forEach((m) => (overlay ? addToOverlay(m) : addToTimeline(m)));
+    toast(`已加入 ${items.length} 個素材`, 'success');
+    clearPicked();
+  };
   const removeMedia = (m: MediaItem) => {
     useEditor.getState().commit((d) => ({
       ...d,
@@ -303,7 +339,25 @@ export function MediaPanel() {
 
       {section === 'library' && <>
       <h2 className="text-sm font-extrabold">素材庫</h2>
-      <div className="mt-3 space-y-2">
+      {pickedItems.length > 0 && (
+        <div className="sticky top-0 z-10 mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-brand/30 bg-surface p-2 shadow-card" role="toolbar" aria-label="選取的素材">
+          <span className="mr-auto text-xs font-bold">已選 {pickedItems.length} 個</span>
+          <Button size="sm" variant="secondary" onClick={() => addPicked(false)}>加入主軌</Button>
+          <Button size="sm" variant="secondary" onClick={() => addPicked(true)}>疊加</Button>
+          <Button size="sm" variant="danger" onClick={removePicked}>移除</Button>
+          <button className="px-1 text-[11px] font-bold text-ink-mute underline" onClick={clearPicked}>取消</button>
+        </div>
+      )}
+      <div
+        className="mt-3 space-y-2 outline-none"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+            e.preventDefault();
+            setPicked(new Set(listed.map((x) => x.id)));
+          } else if (e.key === 'Escape' && picked.size) clearPicked();
+        }}
+      >
         {uploading.map((u) => (
           <div key={u.name} className="flex items-center gap-3 rounded-xl bg-sunken/70 p-2 text-xs font-semibold text-ink-soft">
             <Loader2 className="size-4 animate-spin" /> 加入中：<span className="truncate">{u.name}</span>
@@ -311,7 +365,12 @@ export function MediaPanel() {
         ))}
         {listed.length === 0 && uploading.length === 0 && <p className="py-6 text-center text-xs text-ink-mute">還沒有素材</p>}
         {listed.map((m) => (
-          <div key={m.id} className="group flex items-center gap-3 rounded-xl border border-line bg-surface p-1.5 transition hover:border-brand/40 hover:shadow-card">
+          <div
+            key={m.id}
+            aria-selected={picked.has(m.id)}
+            onClick={(e) => !(e.target as HTMLElement).closest('button') && pick(m, e)}
+            className={`group flex cursor-pointer items-center gap-3 rounded-xl border bg-surface p-1.5 transition hover:border-brand/40 hover:shadow-card ${picked.has(m.id) ? 'border-brand bg-brand-soft/40' : 'border-line'}`}
+          >
             <div className="relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-sunken">
               {m.thumb ? <img src={m.thumb} alt="" className="h-full w-full object-cover" /> : m.kind === 'audio' ? <Music className="size-5 text-mint" /> : <Film className="size-5 text-ink-mute" />}
               <span className="absolute right-0.5 bottom-0.5 rounded bg-white/90 px-1 text-[9px] font-bold text-[#16171b]">{formatTime(m.duration)}</span>
@@ -350,7 +409,7 @@ export function MediaPanel() {
           </div>
         ))}
       </div>
-      <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">按「＋」影片和圖片會接在主軌最後面，音樂會從播放頭放進音訊軌；按「疊加」會把影片或圖片疊在主軌上方（畫中畫），可以一層一層往上疊。</p>
+      <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">點一下素材可以選取，Ctrl／⌘ 加選、Shift 選一段、Ctrl／⌘+A 全選，一次加入或移除。按「＋」影片和圖片會接在主軌最後面，音樂會從播放頭放進音訊軌；按「疊加」會把影片或圖片疊在主軌上方（畫中畫），可以一層一層往上疊。</p>
       </>}
       </div>
     </PanelShell>

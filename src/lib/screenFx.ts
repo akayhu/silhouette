@@ -8,6 +8,15 @@ export const SCREEN_EFFECTS: { id: ScreenEffectKind; label: string }[] = [
   { id: 'vhs', label: '復古錄影帶' },
   { id: 'glitch', label: '故障' },
   { id: 'leak', label: '漏光' },
+  { id: 'oldfilm', label: '老電影' },
+  { id: 'flare', label: '鏡頭光斑' },
+  { id: 'mirror', label: '鏡像' },
+  { id: 'kaleido', label: '萬花筒' },
+  { id: 'blur', label: '模糊畫面' },
+  { id: 'duotone', label: '雙色調' },
+  { id: 'strobe', label: '頻閃' },
+  { id: 'flicker', label: '閃爍' },
+  { id: 'rgbflash', label: 'RGB 閃光' },
 ];
 
 export const screenEffectName = (kind: ScreenEffectKind) => SCREEN_EFFECTS.find((e) => e.id === kind)?.label ?? '特效';
@@ -75,6 +84,150 @@ export function drawScreenEffect(ctx: CanvasRenderingContext2D, effect: ScreenEf
         const shift = (noise(frame + i * 29) - 0.5) * W * 0.18 * k;
         ctx.drawImage(source, 0, y, W, h, shift, y, W, h);
       }
+      break;
+    }
+    case 'oldfilm': {
+      // 褐色調 + 輕微明暗跳動 + 直線刮痕、灰塵、暗角
+      const source = copy();
+      ctx.filter = `sepia(${0.75 * k}) contrast(${1 + 0.15 * k}) brightness(${1 - 0.08 * k})`;
+      ctx.drawImage(source, 0, 0, W, H);
+      ctx.filter = 'none';
+      ctx.fillStyle = noise(frame * 3) < 0.5 ? '#000' : '#fff';
+      ctx.globalAlpha = 0.05 * k * noise(frame + 5);
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 0.5 * k;
+      ctx.fillStyle = '#fff';
+      for (let i = 0; i < 3; i++) {
+        if (noise(frame + i * 17) < 0.55) continue;
+        ctx.fillRect(noise(frame * 2 + i * 31) * W, 0, Math.max(1, W / 540), H);
+      }
+      ctx.globalAlpha = 0.6 * k;
+      for (let i = 0; i < 14; i++) {
+        const r = Math.max(1, W / 360) * (0.5 + noise(frame + i * 7));
+        ctx.beginPath();
+        ctx.arc(noise(frame + i * 11) * W, noise(frame + i * 19) * H, r, 0, Math.PI * 2);
+        ctx.fillStyle = noise(frame + i) < 0.5 ? '#fff' : '#222';
+        ctx.fill();
+      }
+      const vig = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.25, W / 2, H / 2, Math.max(W, H) * 0.75);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, `rgba(0,0,0,${0.65 * k})`);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, W, H);
+      break;
+    }
+    case 'flare': {
+      // 一顆亮點慢慢飄過畫面，沿著連到畫面中心的線留下幾個小光圈
+      const x = W * (0.2 + 0.6 * ((local * 0.15) % 1));
+      const y = H * (0.18 + 0.1 * Math.sin(local * 0.8));
+      ctx.globalCompositeOperation = 'screen';
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, Math.max(W, H) * 0.35);
+      glow.addColorStop(0, `rgba(255,250,230,${0.95 * k})`);
+      glow.addColorStop(0.25, `rgba(255,200,120,${0.5 * k})`);
+      glow.addColorStop(1, 'rgba(255,160,80,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, W, H);
+      const streak = ctx.createLinearGradient(x - W * 0.5, y, x + W * 0.5, y);
+      streak.addColorStop(0, 'rgba(255,255,255,0)');
+      streak.addColorStop(0.5, `rgba(255,240,200,${0.55 * k})`);
+      streak.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = streak;
+      ctx.fillRect(0, y - H * 0.004, W, H * 0.008);
+      [[0.35, 0.05, '255,120,80'], [0.6, 0.08, '120,200,255'], [0.85, 0.04, '255,230,120'], [1.2, 0.07, '180,120,255']].forEach(([t, r, rgb]) => {
+        const gx = x + (W / 2 - x) * (t as number);
+        const gy = y + (H / 2 - y) * (t as number);
+        const radius = Math.max(W, H) * (r as number);
+        const ring = ctx.createRadialGradient(gx, gy, 0, gx, gy, radius);
+        ring.addColorStop(0, `rgba(${rgb},${0.35 * k})`);
+        ring.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = ring;
+        ctx.fillRect(gx - radius, gy - radius, radius * 2, radius * 2);
+      });
+      break;
+    }
+    case 'mirror': {
+      // 左半邊鏡射到右半邊；強度是鏡像蓋過去的程度
+      const source = copy();
+      ctx.globalAlpha = Math.min(1, k * 1.2);
+      ctx.translate(W, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(source, 0, 0, W / 2, H, 0, 0, W / 2, H);
+      break;
+    }
+    case 'kaleido': {
+      // 六片扇形輪流鏡射，整個圖樣慢慢轉動
+      const source = copy();
+      const n = 6;
+      const wedge = (Math.PI * 2) / n;
+      const radius = Math.hypot(W, H) / 2;
+      ctx.globalAlpha = Math.min(1, k * 1.2);
+      ctx.translate(W / 2, H / 2);
+      for (let i = 0; i < n; i++) {
+        ctx.save();
+        ctx.rotate(i * wedge + local * 0.12);
+        if (i % 2) ctx.scale(1, -1);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(radius, 0);
+        ctx.arc(0, 0, radius, 0, wedge + 0.01);
+        ctx.closePath();
+        ctx.clip();
+        ctx.rotate(wedge / 2);
+        ctx.drawImage(source, -W / 2, -H / 2, W, H);
+        ctx.restore();
+      }
+      break;
+    }
+    case 'blur': {
+      // 整個畫面模糊；放大一點，邊緣才不會露出沒糊到的底
+      const source = copy();
+      ctx.filter = `blur(${Math.max(1, k * Math.min(W, H) * 0.03)}px)`;
+      ctx.drawImage(source, -W * 0.04, -H * 0.04, W * 1.08, H * 1.08);
+      break;
+    }
+    case 'duotone': {
+      // 變成黑白，再把暗部染成深色、亮部染成淺色
+      const source = copy();
+      ctx.filter = 'grayscale(1) contrast(1.1)';
+      ctx.drawImage(source, 0, 0, W, H);
+      ctx.filter = 'none';
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = '#ff9acb';
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = 'screen';
+      ctx.fillStyle = '#2b1a7a';
+      ctx.fillRect(0, 0, W, H);
+      // 強度不到 100%：把原畫面蓋回去一點
+      if (k < 1) {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1 - k;
+        ctx.drawImage(source, 0, 0, W, H);
+      }
+      break;
+    }
+    case 'strobe': {
+      // 每秒 8 次白色頻閃，亮暗各一半
+      ctx.globalAlpha = k * 0.85 * (Math.floor(local * 16) % 2 === 0 ? 1 : 0);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, W, H);
+      break;
+    }
+    case 'flicker': {
+      // 每一格隨機變暗一點，像日光燈不穩
+      ctx.globalAlpha = k * 0.55 * noise(frame * 5 + 3) ** 2;
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, W, H);
+      break;
+    }
+    case 'rgbflash': {
+      // 紅、綠、藍輪流閃一下
+      const phase = (local * 6) % 3;
+      const color = ['#ff2d2d', '#2dff4a', '#2d6bff'][Math.floor(phase)];
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = k * 0.7 * Math.max(0, 1 - (phase % 1) / 0.6);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, W, H);
       break;
     }
     case 'leak': {

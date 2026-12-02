@@ -303,6 +303,7 @@ export const strip = (p: PlacedClip): VideoClip => ({
   reversed: p.reversed,
   mask: p.mask,
   stab: p.stab,
+  cutoutFix: p.cutoutFix,
 });
 
 type Range = [number, number];

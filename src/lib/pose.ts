@@ -64,7 +64,15 @@ export function poseAt(keyframes: Keyframe[] | undefined, t: number): Pose | nul
   const p = easeValue(a.ease, (t - a.t) / Math.max(1e-6, b.t - a.t));
   const mix = (x: number, y: number) => x + (y - x) * p;
   // 彈性曲線會衝過頭，不透明度不能超出 0～1、大小不能變負的
-  return { x: mix(a.x, b.x), y: mix(a.y, b.y), scale: Math.max(0.01, mix(a.scale, b.scale)), rotation: mix(a.rotation, b.rotation), opacity: Math.min(1, Math.max(0, mix(a.opacity, b.opacity))) };
+  return {
+    x: mix(a.x, b.x),
+    y: mix(a.y, b.y),
+    scale: Math.max(0.01, mix(a.scale, b.scale)),
+    rotation: mix(a.rotation, b.rotation),
+    opacity: Math.min(1, Math.max(0, mix(a.opacity, b.opacity))),
+    sx: Math.max(0.05, mix(a.sx ?? 1, b.sx ?? 1)),
+    sy: Math.max(0.05, mix(a.sy ?? 1, b.sy ?? 1)),
+  };
 }
 
 export const keyframeNear = (keyframes: Keyframe[] | undefined, t: number) => keyframes?.find((k) => Math.abs(k.t - t) < SAME);

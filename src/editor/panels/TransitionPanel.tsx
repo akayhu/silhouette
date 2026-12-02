@@ -32,6 +32,9 @@ const TYPES: { id: TransitionType; label: string; anim: string; flash?: 'white' 
   { id: 'bounceUp', label: '彈跳上推', anim: 'tr-bounce-up' },
   { id: 'doubleWipe', label: '上下擦除', anim: 'tr-double-wipe' },
   { id: 'rotate3d', label: '立體翻轉', anim: 'tr-rotate3d' },
+  { id: 'softWipe', label: '柔邊擦除', anim: 'tr-soft-wipe' },
+  { id: 'doors', label: '開門', anim: 'tr-doors' },
+  { id: 'mosaic', label: '馬賽克', anim: 'tr-mosaic' },
 ];
 
 const DEFAULT_DURATION = 0.5;

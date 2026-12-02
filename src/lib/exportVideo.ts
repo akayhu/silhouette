@@ -1,4 +1,5 @@
 import { loadCustomFonts } from './customFonts';
+import { exportCheckpoints, fingerprintOf } from './exportCheckpoint';
 import { Engine } from './engine';
 import { renderCover } from './cover';
 import { supportedExportMimes, waitForReady } from './exportSupport';
@@ -36,6 +37,10 @@ export interface ExportOptions extends ExportReporter {
   capBps?: number;
   watermark: boolean;
   test?: boolean;
+  /** 專案 id：有的話逐格匯出會存進度，中斷後可以接續 */
+  projectId?: string;
+  /** 接續上次中斷的進度（專案和設定都沒改才會真的接續，否則從頭開始） */
+  resume?: boolean;
 }
 
 export function validateExport(data: ProjectData) {
@@ -163,9 +168,16 @@ async function exportOffline(
     // 編碼器自動降級：硬體編碼失敗就換軟體編碼、AAC 失敗就換 Opus，從頭重新編碼，不讓使用者看到錯誤
     let v = 0;
     let a = 0;
+    // 專案內容、素材、匯出設定任何一項改了，指紋就不同，存下的進度不能用
+    const fingerprint = options.projectId && !options.test ? await fingerprintOf(JSON.stringify({ d: data, m: data.media.map((m) => [m.id, m.duration, m.width, m.height, m.local?.size, m.erase]), w: [canvas.width, canvas.height, options.watermark, !!coverCanvas, duration], a: config.audio[0].mux, e: [config.video[0].bitrate, config.video[0].framerate] })) : null;
+    let first = true;
     while (true) {
+      // 只有第一次嘗試會接續；編碼器失敗換設定重來時要從頭開始
+      const resume = first && !!options.resume;
+      first = false;
       try {
-        const blob = await encodeOffline(engine, canvas, mixed, duration, config.video[v], config.audio[a], signal, options, coverCanvas);
+        const blob = await encodeOffline(engine, canvas, mixed, duration, config.video[v], config.audio[a], signal, options, coverCanvas, fingerprint ? { projectId: options.projectId!, fingerprint, resume } : undefined);
+        if (fingerprint) await exportCheckpoints.clear(options.projectId!);
         onStage('檢查輸出影片…');
         try {
           await verifyOutput(blob, canvas.width, canvas.height, duration, signal);

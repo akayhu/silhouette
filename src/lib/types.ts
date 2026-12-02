@@ -112,6 +112,9 @@ export interface Keyframe {
   scale: number;
   rotation: number;
   opacity: number;
+  /** 寬、高另外拉伸（1 = 不變，乘在大小上）；沒設定 = 不拉伸 */
+  sx?: number;
+  sy?: number;
 }
 
 export interface ClipChroma {
@@ -140,6 +143,7 @@ export const TRANSITION_TYPES = [
   'fade', 'flash', 'dip', 'slideLeft', 'slideRight', 'slideUp', 'zoom', 'blur', 'wipe', 'circle',
   'slideDown', 'wipeUp', 'shutter', 'spin',
   'diagonal', 'iris', 'pixelate', 'mirrorSplit', 'flipCard', 'ripple', 'glitch', 'stretch', 'bounceUp', 'doubleWipe', 'rotate3d',
+  'softWipe', 'doors', 'mosaic',
 ] as const;
 
 export type TransitionType = (typeof TRANSITION_TYPES)[number];
@@ -191,6 +195,8 @@ export interface VideoClip {
   chroma?: ClipChroma;
   /** AI 人物去背 */
   cutout?: boolean;
+  /** 去背邊緣修飾的筆劃 */
+  cutoutFix?: import('./cutoutFix').CutoutFix;
   /** 曲線變速：同一組的幾小段，speed 是套用前的倍速 */
   curve?: { id: string; speed: number; preset: string };
   /** 倒放中：原本的素材和範圍 */
@@ -310,13 +316,15 @@ export interface OverlayClip {
   keyframes?: Keyframe[];
   chroma?: ClipChroma;
   cutout?: boolean;
+  /** 去背邊緣修飾的筆劃 */
+  cutoutFix?: import('./cutoutFix').CutoutFix;
   /** 進場、出場、循環動畫 */
   anim?: ElementAnim;
 }
 
 export type VoiceEffect = 'chipmunk' | 'deep' | 'robot' | 'telephone' | 'echo';
 
-export type ScreenEffectKind = 'shake' | 'flash' | 'pulse' | 'vhs' | 'glitch' | 'leak';
+export type ScreenEffectKind = 'shake' | 'flash' | 'pulse' | 'vhs' | 'glitch' | 'leak' | 'oldfilm' | 'flare' | 'mirror' | 'kaleido' | 'blur' | 'duotone' | 'strobe' | 'flicker' | 'rgbflash';
 
 export interface ScreenEffect {
   kind: ScreenEffectKind;

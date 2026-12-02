@@ -4,7 +4,10 @@
  */
 import { uid } from './format';
 import { clipLength, isLocked, layoutMain, strip, trackOf } from './timeline';
+import { clampFactor } from './curveMath';
 import type { ProjectData, VideoClip } from './types';
+
+export { clampFactor, curveFactors, factorToUnit, MAX_FACTOR, MIN_FACTOR, unitToFactor } from './curveMath';
 
 export const SPEED_CURVES = [
   { id: 'accelerate', label: '先慢後快', factors: [0.5, 0.6, 0.75, 0.9, 1.1, 1.4, 1.7, 2] },
@@ -64,11 +67,13 @@ export function removeCurve(d: ProjectData, clipId: string): { data: ProjectData
   return { data: replace(d, from, group.length, [merged]), id: merged.id };
 }
 
-export function applyCurve(d: ProjectData, clipId: string, preset: (typeof SPEED_CURVES)[number]['id']): { data: ProjectData; id: string } {
+/** preset 是預設曲線的名稱；傳一串倍數（每小段一個，8 個）就是自己畫的曲線 */
+export function applyCurve(d: ProjectData, clipId: string, preset: (typeof SPEED_CURVES)[number]['id'] | number[]): { data: ProjectData; id: string } {
   const base = removeCurve(d, clipId);
   const index = base.data.clips.findIndex((c) => c.id === base.id);
   const clip = base.data.clips[index];
-  const curve = SPEED_CURVES.find((c) => c.id === preset)!;
+  const custom = Array.isArray(preset) ? preset : null;
+  const curve = custom ? { factors: Array.from({ length: 8 }, (_, i) => clampFactor(custom[i] ?? 1)) } : SPEED_CURVES.find((c) => c.id === preset)!;
   if (!clip || !canCurve(clip) || isLocked(d, 'main')) return { data: d, id: clipId };
   const group = uid();
   const step = (clip.out - clip.in) / curve.factors.length;
@@ -80,7 +85,7 @@ export function applyCurve(d: ProjectData, clipId: string, preset: (typeof SPEED
     out: i === curve.factors.length - 1 ? clip.out : clip.in + (i + 1) * step,
     speed: clip.speed * factor,
     transition: i === 0 ? clip.transition : undefined,
-    curve: { id: group, speed: clip.speed, preset },
+    curve: { id: group, speed: clip.speed, preset: custom ? 'custom' : (preset as string) },
   }));
   return { data: replace(base.data, index, 1, pieces), id: clip.id };
 }

@@ -196,6 +196,9 @@ input[type='range'] {
 @keyframes tr-stretch { 0%, 15% { transform: scaleX(0.3); opacity: 0 } 70%, 100% { transform: none; opacity: 1 } }
 @keyframes tr-bounce-up { 0%, 15% { transform: translateY(100%) } 60% { transform: translateY(-8%) } 80% { transform: translateY(4%) } 100% { transform: none } }
 @keyframes tr-double-wipe { 0%, 15% { clip-path: inset(50% 0 50% 0) } 70%, 100% { clip-path: inset(0 0 0 0) } }
+@keyframes tr-soft-wipe { 0%, 15% { clip-path: inset(0 100% 0 0); filter: blur(2px) } 70%, 100% { clip-path: inset(0 0 0 0); filter: none } }
+@keyframes tr-doors { 0%, 15% { clip-path: inset(0 50% 0 50%) } 70%, 100% { clip-path: inset(0 0 0 0) } }
+@keyframes tr-mosaic { 0%, 15% { opacity: 0 } 25% { opacity: 0.25 } 40% { opacity: 0.6 } 55% { opacity: 0.4 } 70%, 100% { opacity: 1 } }
 @keyframes tr-rotate3d { 0%, 15% { transform: perspective(600px) rotateY(70deg) scale(0.85); opacity: 0 } 70%, 100% { transform: none; opacity: 1 } }
 
 /* 字幕進場動畫預覽小動畫：滑過或選中時播放，跟轉場預覽同一套模式 */

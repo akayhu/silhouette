@@ -44,3 +44,13 @@ test('圖形：預設填滿規則、星形頂點、顏色檢查', () => {
   assert.equal(safeColor('red; background:url(x)', '#000'), '#000');
   assert.equal(safeColor(undefined, '#123456'), '#123456');
 });
+
+test('關鍵影格的寬高拉伸分開內插，沒設定視為 1', () => {
+  const k = (t, extra = {}) => ({ t, x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, ...extra });
+  const mid = poseAt([k(0, { ease: 'linear', sx: 1 }), k(10, { sx: 2, sy: 0.5 })], 5);
+  assert.equal(mid.sx, 1.5);
+  assert.equal(mid.sy, 0.75);
+  const plain = poseAt([k(0), k(10)], 5);
+  assert.equal(plain.sx, 1);
+  assert.equal(plain.sy, 1);
+});

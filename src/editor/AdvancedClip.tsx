@@ -1,7 +1,11 @@
 import { Diamond, Loader2, Palette, Trash2, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Button, useToast } from '../components/ui';
+import { importMediaFile } from './panels/MediaPanel';
+import { editFix, useBrush } from './BrushOverlay';
+import { BRUSH_MAX, BRUSH_MIN, dropLastStroke, normalizeFix } from '../lib/cutoutFix';
+import { replaceClipMedia } from '../lib/replaceMedia';
 import { canStabilize, stabilizeRange } from '../lib/stabilize';
 import { STAB_LEVELS, type StabLevel } from '../lib/stabilizeCore';
 import { BLEND_MODES, blendOf, type BlendMode } from '../lib/blend';
@@ -12,7 +16,7 @@ import { saveLocalFile } from '../lib/localMedia';
 import { basePose, cropToRatio, easeValue, KEYFRAME_EASES, keyframeNear, MAX_CROP, NO_CROP, poseAt, setKeyframe, type Pose } from '../lib/pose';
 import { MAX_REVERSE_SECONDS, reverseVideo } from '../lib/reverse';
 import { fromReversed, toReversed } from '../lib/reverseClip';
-import { applyCurve, canCurve, removeCurve, SPEED_CURVES } from '../lib/speedCurve';
+import { applyCurve, canCurve, curveFactors, factorToUnit, removeCurve, SPEED_CURVES, unitToFactor } from '../lib/speedCurve';
 import { DEFAULT_OVERLAY_TRANSFORM, DEFAULT_TRANSFORM, layoutMain } from '../lib/timeline';
 import type { ClipStab } from '../lib/stabilizeCore';
 import type { ClipChroma, ClipCrop, KeyframeEase, MediaItem, OverlayClip, ProjectData, VideoClip } from '../lib/types';
@@ -117,6 +121,63 @@ export function MaskSection({ kind, id }: { kind: Kind; id: string }) {
   );
 }
 
+/** 替換素材：換掉片段的畫面來源，位置、濾鏡、遮罩、動畫都保留 */
+export function ReplaceSection({ kind, id }: { kind: Kind; id: string }) {
+  const { item } = useItem(kind, id);
+  const media = useEditor((s) => s.data.media);
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  if (!item) return null;
+  const candidates = media.filter((m) => m.kind !== 'audio' && m.origin !== 'stem' && m.id !== item.mediaId && m.url);
+  const apply = (next: MediaItem) => {
+    if (!ensureUnlocked(kind === 'overlay' ? 'overlay' : 'main')) return;
+    const { data, commit } = useEditor.getState();
+    const result = replaceClipMedia(data, kind, id, next);
+    if (!result) return toast('這個素材不能用來替換', 'error');
+    commit(() => result);
+    setOpen(false);
+    toast(`已換成「${next.name}」，位置和效果都保留`, 'success');
+  };
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      apply(await importMediaFile(file));
+    } catch (error) {
+      toast((error as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Section title="替換素材">
+      <div className="grid grid-cols-2 gap-1.5">
+        <Button variant="secondary" size="sm" disabled={busy || !candidates.length} onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+          從素材庫選
+        </Button>
+        <Button variant="secondary" size="sm" disabled={busy} onClick={() => input.current?.click()}>
+          {busy ? '加入中…' : '上傳新檔案'}
+        </Button>
+      </div>
+      <input ref={input} type="file" accept="video/*,image/*" className="hidden" aria-label="上傳要替換的素材" onChange={(e) => (void upload(e.target.files?.[0]), (e.target.value = ''))} />
+      {open && (
+        <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto">
+          {candidates.map((m) => (
+            <button key={m.id} className="flex w-full items-center gap-2 rounded-xl border border-line p-1.5 text-left hover:border-brand/50" onClick={() => apply(m)}>
+              <span className="grid h-9 w-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-sunken">{m.thumb ? <img src={m.thumb} alt="" className="h-full w-full object-cover" /> : null}</span>
+              <span className="min-w-0 flex-1 truncate text-xs font-bold">{m.name}</span>
+              <span className="shrink-0 text-[10px] text-ink-mute">{m.kind === 'image' ? '圖片' : '影片'}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">位置、大小、濾鏡、遮罩、動畫和轉場都保留，片段長度盡量維持。倒放、曲線變速、去背景音樂、防手震、關鍵影格是依原素材做的，換掉後會清除。</p>
+    </Section>
+  );
+}
+
 /** 防手震：分析這段畫面的抖動，播放和匯出時往回補，並放大一點蓋住邊緣 */
 export function StabilizeSection({ kind, id }: { kind: Kind; id: string }) {
   const { item, media } = useItem(kind, id);
@@ -205,7 +266,42 @@ export function CutoutSection({ kind, id }: { kind: Kind; id: string }) {
         AI 在你的瀏覽器裡逐格處理，不需要綠幕。頭髮邊緣較粗，角落偶爾有殘影（可用「裁切」去掉）；播放時邊緣可能慢一格。
       </p>
       {kind === 'clip' && item.cutout && <BackdropLink />}
+      {item.cutout && <CutoutBrush kind={kind} id={id} />}
     </Section>
+  );
+}
+
+/** 去背邊緣修飾：用畫筆塗「保留」或「擦掉」，固定機位的殘影、被誤切的地方可以手動補 */
+function CutoutBrush({ kind, id }: { kind: Kind; id: string }) {
+  const { item } = useItem(kind, id);
+  const { target, tool, size } = useBrush();
+  const active = target?.id === id;
+  if (!item) return null;
+  const fix = normalizeFix(item.cutoutFix);
+  const count = (fix?.keep.length ?? 0) + (fix?.erase.length ?? 0);
+  const toggle = () => useBrush.setState({ target: active ? null : { kind, id } });
+  const undoStroke = () => editFix(kind, id, dropLastStroke);
+  return (
+    <div className="mt-3 rounded-xl border border-line p-2.5">
+      <Button variant={active ? 'primary' : 'secondary'} size="sm" className="w-full" onClick={toggle}>
+        {active ? '完成修飾' : '修飾邊緣（畫筆）'}
+      </Button>
+      {active && (
+        <div className="mt-2.5 space-y-2.5">
+          <Chips options={[{ id: 'erase', label: '擦掉' }, { id: 'keep', label: '保留' }]} value={tool} onChange={(v) => useBrush.setState({ tool: v })} />
+          <Slider label="筆刷粗細" value={Math.round(size * 100)} min={Math.round(BRUSH_MIN * 100)} max={Math.round(BRUSH_MAX * 100)} format={(v) => `${v}%`} onStart={() => {}} onChange={(v) => useBrush.setState({ size: v / 100 })} />
+          <p className="text-[11px] leading-relaxed text-ink-mute">在預覽畫面上直接塗：「擦掉」把殘影去掉，「保留」把被誤切的地方補回來。</p>
+        </div>
+      )}
+      {count > 0 && (
+        <div className="mt-2 flex items-center gap-3 text-[11px] font-bold">
+          <span className="text-ink-mute">已畫 {count} 筆</span>
+          <button className="text-brand hover:underline" onClick={undoStroke}>收掉一筆</button>
+          <button className="text-ink-mute hover:text-red-600" onClick={() => editFix(kind, id, () => ({ keep: [], erase: [] }))}>全部清除</button>
+        </div>
+      )}
+      <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">筆劃固定在畫面上的位置，不會跟著人移動，適合固定機位；人一直在動的影片只能修不動的地方。</p>
+    </div>
   );
 }
 
@@ -277,6 +373,8 @@ export function KeyframeSection({ kind, id, seek }: { kind: Kind; id: string; se
               <Slider label="水平位置" value={Math.round(now.x * 100)} min={-100} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ x: v / 100 })} />
               <Slider label="垂直位置" value={Math.round(now.y * 100)} min={-100} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ y: v / 100 })} />
               <Slider label="大小" value={Math.round(now.scale * 100)} min={10} max={400} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ scale: v / 100 })} />
+              <Slider label="寬度拉伸" value={Math.round((now.sx ?? 1) * 100)} min={20} max={300} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ sx: v / 100 })} />
+              <Slider label="高度拉伸" value={Math.round((now.sy ?? 1) * 100)} min={20} max={300} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ sy: v / 100 })} />
               <Slider label="角度" value={Math.round(now.rotation)} min={-180} max={180} format={(v) => `${v}°`} onStart={checkpoint} onChange={(v) => set({ rotation: v })} />
               <Slider label="不透明度" value={Math.round(now.opacity * 100)} min={0} max={100} format={() => percent(now.opacity)} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />
             </div>
@@ -334,6 +432,64 @@ function EaseControl({ ease, last, onChange }: { ease: KeyframeEase | undefined;
   );
 }
 
+/** 自己畫速度曲線：8 個小段各一個點，上下拖就是調那一段的快慢；放開才套用 */
+function CurveEditor({ clipId, onChange }: { clipId: string; onChange: (factors: number[]) => void }) {
+  // 選取函式不能每次回傳新陣列（會造成無限重畫），先取片段清單再用 useMemo 算
+  const clips = useEditor((s) => s.data.clips);
+  const factors = useMemo(() => curveFactors(clips, clipId), [clips, clipId]);
+  const [draft, setDraft] = useState<number[] | null>(null);
+  if (!factors) return null;
+  const values = draft ?? factors;
+  const W = 240;
+  const H = 110;
+  const pad = 14;
+  const x = (i: number) => pad + ((W - pad * 2) * (i + 0.5)) / values.length;
+  const y = (f: number) => H - pad - (H - pad * 2) * factorToUnit(f);
+  const drag = (index: number) => (e: React.PointerEvent<SVGCircleElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const box = e.currentTarget.ownerSVGElement!.getBoundingClientRect();
+    let current = [...factors];
+    const move = (ev: PointerEvent) => {
+      const unit = 1 - ((ev.clientY - box.top) / box.height * H - pad) / (H - pad * 2);
+      let f = unitToFactor(unit);
+      if (Math.abs(Math.log(f)) < 0.08) f = 1; // 靠近 1 倍就吸附
+      current = current.map((v, i) => (i === index ? Math.round(f * 100) / 100 : v));
+      setDraft(current);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setDraft(null);
+      onChange(current);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const line = values.map((v, i) => `${x(i)},${y(v)}`).join(' ');
+  return (
+    <div className="mt-3">
+      <div className="mb-1 text-xs font-semibold text-ink-soft">自己調整每一小段的快慢</div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full rounded-xl bg-sunken" role="img" aria-label="速度曲線">
+        {[0.5, 1, 2].map((g) => (
+          <g key={g}>
+            <line x1={pad} x2={W - pad} y1={y(g)} y2={y(g)} stroke="currentColor" strokeOpacity={g === 1 ? 0.35 : 0.12} strokeDasharray={g === 1 ? '' : '3 3'} />
+            <text x={2} y={y(g) - 2} fontSize={8} fill="currentColor" opacity={0.6}>{g}x</text>
+          </g>
+        ))}
+        <polyline points={line} fill="none" stroke="var(--color-brand, #d42c22)" strokeWidth={2} strokeLinejoin="round" />
+        {values.map((v, i) => (
+          <g key={i}>
+            <circle cx={x(i)} cy={y(v)} r={6} fill="#fff" stroke="var(--color-brand, #d42c22)" strokeWidth={2.5} style={{ cursor: 'ns-resize', touchAction: 'none' }} onPointerDown={drag(i)} data-testid={`curve-point-${i}`} />
+            <text x={x(i)} y={y(v) < 24 ? y(v) + 16 : y(v) - 10} fontSize={8} textAnchor="middle" fill="currentColor" opacity={0.8}>{v}x</text>
+          </g>
+        ))}
+      </svg>
+      <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">上下拖圓點：往上變快（最快 4 倍）、往下變慢（最慢 0.25 倍），靠近 1 倍會吸附。曲線是 8 小段的階梯式近似。</p>
+    </div>
+  );
+}
+
 /** 曲線變速：一段裡有快有慢 */
 export function CurveControls({ clip }: { clip: VideoClip }) {
   const toast = useToast();
@@ -360,6 +516,7 @@ export function CurveControls({ clip }: { clip: VideoClip }) {
           </button>
         ))}
       </div>
+      {clip.curve && <CurveEditor clipId={clip.id} onChange={(factors) => select(applyCurve(useEditor.getState().data, clip.id, factors))} />}
       {clip.curve && (
         <button className="mt-2 text-[11px] font-bold text-brand hover:underline" onClick={() => apply('none')}>
           移除曲線變速

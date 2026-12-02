@@ -22,6 +22,8 @@ export type { ExportBitrate, ExportCodec, ExportFps, ExportSettings, TargetPlan 
 /** 匯出進行到哪一步：準備素材 → 混合聲音 → 算圖編碼（或即時錄製）→ 封裝檢查 */
 export type ExportStep = 'prepare' | 'audio' | 'frames' | 'record' | 'finish';
 
+import { exportCheckpoints, fromStored, MAX_CHECKPOINT_BYTES, toStored, type StoredChunk } from './exportCheckpoint';
+
 export interface ExportReporter {
   /** 給人看的一句話（含降級、重試等說明） */
   onStage: (stage: string) => void;
@@ -320,6 +322,8 @@ export async function encodeOffline(
   report: ExportReporter,
   /** 影片開頭顯示的封面（已畫好的畫面）；沒有就從第一格開始正常算圖 */
   cover?: HTMLCanvasElement | null,
+  /** 接續匯出：專案 id 和指紋；resume 為 true 時，有存下的進度就從那裡接著編 */
+  checkpoint?: { projectId: string; fingerprint: string; resume: boolean },
 ): Promise<Blob> {
   const { onStage, onProgress } = report;
   const fps = video.framerate ?? 30;
@@ -381,14 +385,39 @@ export async function encodeOffline(
     check();
 
     // 2. 畫面：一格一格畫好就編碼（佔進度的 10%～98%）
-    videoEncoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: fail('video') });
+    const frames = Math.max(1, Math.ceil(duration * fps - 1e-6));
+    // 接續：把上次存下的影像資料先放進封裝，從存下的那一格繼續編；沒有就從頭開始並建立新的紀錄
+    let startFrame = 0;
+    let savedCount = 0;
+    let storing = !!checkpoint;
+    const fresh: StoredChunk[] = [];
+    if (checkpoint) {
+      const saved = checkpoint.resume ? await exportCheckpoints.load(checkpoint.projectId, checkpoint.fingerprint, video.codec) : null;
+      if (saved && saved.info.frames < frames) {
+        for (const stored of saved.chunks) {
+          const { chunk, meta } = fromStored(stored);
+          muxer.addVideoChunk(chunk, meta);
+        }
+        startFrame = saved.info.frames;
+        savedCount = saved.chunks.length;
+        onStage(`從上次的進度接續（已完成 ${Math.round((startFrame / frames) * 100)}%）…`);
+      } else {
+        await exportCheckpoints.begin(checkpoint.projectId, { fingerprint: checkpoint.fingerprint, total: frames, fps, codec: video.codec });
+      }
+    }
+    videoEncoder = new VideoEncoder({
+      output: (chunk, meta) => {
+        muxer.addVideoChunk(chunk, meta);
+        if (storing) fresh.push(toStored(chunk, meta));
+      },
+      error: fail('video'),
+    });
     const ve = videoEncoder;
     guard('video', () => ve.configure(video));
-    const frames = Math.max(1, Math.ceil(duration * fps - 1e-6));
     // 先排好每個片段要取的所有時間點，解碼器才能一路往前解，不必每格跳轉
     const schedule = new Map<string, { url: string; times: number[] }>();
     // 封面那幾格不用解碼影片，排程從封面之後開始
-    for (let i = coverFrames; i < frames; i++) {
+    for (let i = Math.max(coverFrames, startFrame); i < frames; i++) {
       for (const { key, url, time } of engine.videoTargets(Math.min(i / fps, duration))) {
         let entry = schedule.get(key);
         if (!entry) schedule.set(key, (entry = { url, times: [] }));
@@ -400,22 +429,37 @@ export async function encodeOffline(
     engine.decoder = new FrameDecoder(schedule);
     const frameUs = 1e6 / fps;
     report.onStep?.('frames');
-    report.onFrames?.(0, frames);
-    onStage('算圖與編碼…');
+    report.onFrames?.(startFrame, frames);
+    if (!startFrame) onStage('算圖與編碼…');
     // 每格都更新畫面太頻繁，約每 0.1 秒回報一次
     let reported = 0;
     try {
-      for (let i = 0; i < frames; i++) {
+      // 每約 4 秒存一次進度：等編碼器把這之前的畫面都吐出來再存，下一格重新從關鍵格開始
+      const saveEvery = keyframeEvery * 2;
+      let forceKey = startFrame > 0;
+      let storedBytes = 0;
+      for (let i = startFrame; i < frames; i++) {
         check();
         if (cover && i < coverFrames) canvas.getContext('2d')!.drawImage(cover, 0, 0, canvas.width, canvas.height);
         else await engine.renderAt(i / fps, signal);
         const frame = new VideoFrame(canvas, { timestamp: Math.round(i * frameUs), duration: Math.round(frameUs) });
         try {
-          guard('video', () => ve.encode(frame, { keyFrame: i % keyframeEvery === 0 }));
+          guard('video', () => ve.encode(frame, { keyFrame: i % keyframeEvery === 0 || forceKey }));
+          forceKey = false;
         } finally {
           frame.close();
         }
         await drain(ve, 4, 'video', check);
+        if (storing && checkpoint && (i + 1) % saveEvery === 0 && i + 1 < frames) {
+          await flush(ve, 'video');
+          check();
+          const batch = fresh.splice(0);
+          storedBytes += batch.reduce((n, c) => n + c.data.byteLength, 0);
+          const ok = storedBytes < MAX_CHECKPOINT_BYTES && (await exportCheckpoints.append(checkpoint.projectId, savedCount, batch, i + 1));
+          if (ok) savedCount += batch.length;
+          else storing = false;
+          forceKey = true;
+        }
         const now = performance.now();
         if (now - reported > 100 || i === frames - 1) {
           reported = now;

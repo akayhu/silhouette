@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Crown, X } from 'lucide-react';
+import { toastDuration } from '../lib/toastTiming';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'coral' | 'danger';
 type Size = 'sm' | 'md' | 'lg';
@@ -146,12 +147,40 @@ export const useToast = () => useContext(ToastContext);
 let globalToast: ((text: string, tone?: Toast['tone']) => void) | null = null;
 export const notify = (text: string, tone?: Toast['tone']) => globalToast?.(text, tone);
 
+function ToastItem({ toast, onClose }: { toast: Toast; onClose: (id: number) => void }) {
+  const [paused, setPaused] = useState(false);
+  // 滑鼠移到上面就暫停倒數，移開後重新給一小段時間，不會讀到一半消失
+  useEffect(() => {
+    if (paused) return;
+    const timer = setTimeout(() => onClose(toast.id), toastDuration(toast.text, toast.tone));
+    return () => clearTimeout(timer);
+  }, [paused, toast.id, toast.text, toast.tone, onClose]);
+  return (
+    <div
+      role={toast.tone === 'error' ? 'alert' : 'status'}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      className={`pointer-events-auto flex max-w-[min(32rem,100%)] animate-fade-up items-start gap-3 rounded-2xl px-4 py-2.5 text-sm font-semibold shadow-pop ${
+        toast.tone === 'error' ? 'bg-red-600 text-white' : toast.tone === 'success' ? 'bg-mint text-white' : 'bg-ink text-white'
+      }`}
+    >
+      <span className="min-w-0 flex-1 break-words">{toast.text}</span>
+      {toast.tone === 'error' && (
+        <button onClick={() => onClose(toast.id)} className="-mr-1 shrink-0 rounded-md px-1 text-white/80 hover:bg-white/15 hover:text-white" aria-label="關閉提示">
+          ✕
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const close = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
   const push = useCallback((text: string, tone: Toast['tone'] = 'info') => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, text, tone }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3600);
+    // 同一句話連續出現多次（例如連按）只留一則
+    setToasts((t) => [...t.filter((x) => x.text !== text), { id, text, tone }]);
   }, []);
   useEffect(() => {
     globalToast = push;
@@ -164,14 +193,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="pointer-events-none fixed inset-x-0 bottom-6 z-[60] flex flex-col items-center gap-2 px-4">
         {toasts.map((t) => (
-          <div
-            key={t.id}
-            className={`animate-fade-up rounded-2xl px-4 py-2.5 text-sm font-semibold shadow-pop ${
-              t.tone === 'error' ? 'bg-red-600 text-white' : t.tone === 'success' ? 'bg-mint text-white' : 'bg-ink text-white'
-            }`}
-          >
-            {t.text}
-          </div>
+          <ToastItem key={t.id} toast={t} onClose={close} />
         ))}
       </div>
     </ToastContext.Provider>

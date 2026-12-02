@@ -1,5 +1,6 @@
 import { blendOf } from './blend';
 import { stabAt } from './stabilizeCore';
+import { normalizeFix } from './cutoutFix';
 import { applyLut, lutIdsIn, lutNow, onLutsLoaded, preloadLuts } from './luts';
 import { maskedLayer, normalizeMask } from './clipMask';
 import { drawScreenEffect } from './screenFx';
@@ -562,7 +563,7 @@ export class Engine {
     // 美肌：在 GPU 上處理，尺寸同去浮水印（不超過原始解析度）
     if (isBeautyOn(clip.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.beauty!);
     if (clip.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.chroma);
-    if (clip.cutout) el = this.cutouts.apply(clip.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))));
+    if (clip.cutout) el = this.cutouts.apply(clip.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), normalizeFix(clip.cutoutFix));
     el = this.graded(el, clip.filter, sw, sh, fullW, fullH);
     const from = sourceRect(el, tf.crop);
     // 濾鏡：CSS 濾鏡處理亮度／對比／飽和等，其餘用疊加層
@@ -595,6 +596,7 @@ export class Engine {
     ctx.scale(an.scale, an.scale);
     ctx.globalAlpha *= an.alpha;
     ctx.scale(mo.scale * (tf.flipX ? -1 : 1), mo.scale * (tf.flipY ? -1 : 1));
+    ctx.scale(pose?.sx ?? 1, pose?.sy ?? 1);
     ctx.globalAlpha *= pose?.opacity ?? 1;
     const mask = normalizeMask(clip.mask);
     // 防手震：放大一點蓋住邊緣，再依這一格抖動的方向往回補
@@ -645,7 +647,7 @@ export class Engine {
     }
     if (isBeautyOn(o.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.beauty!);
     if (o.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.chroma);
-    if (o.cutout) el = this.cutouts.apply(o.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))));
+    if (o.cutout) el = this.cutouts.apply(o.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), normalizeFix(o.cutoutFix));
     el = this.graded(el, o.filter, sw, sh, fullW, fullH);
     const fp = resolveFilter(o.filter);
     ctx.save();
@@ -657,6 +659,7 @@ export class Engine {
     ctx.scale(an.scale, an.scale);
     ctx.globalAlpha *= an.alpha;
     ctx.scale(tf.flipX ? -1 : 1, tf.flipY ? -1 : 1);
+    ctx.scale(pose?.sx ?? 1, pose?.sy ?? 1);
     ctx.filter = filterCss(fp) || 'none';
     // 混合模式只影響這個疊加片段怎麼和下面的畫面合成
     ctx.globalCompositeOperation = blendOf(o.blend) ?? 'source-over';
@@ -971,6 +974,53 @@ function composite(ctx: CanvasRenderingContext2D, a: HTMLCanvasElement, b: HTMLC
       ctx.clip();
       ctx.drawImage(b, 0, 0);
       break;
+    case 'doors': {
+      // 前一段從中間裂成左右兩扇，往兩側滑開，露出下一段
+      ctx.drawImage(b, 0, 0);
+      ctx.drawImage(a, 0, 0, W / 2, H, -p * (W / 2), 0, W / 2, H);
+      ctx.drawImage(a, W / 2, 0, W / 2, H, W / 2 + p * (W / 2), 0, W / 2, H);
+      break;
+    }
+    case 'softWipe': {
+      // 邊緣模糊的擦除：下一段先畫到暫存畫布，再用漸層遮罩由左往右露出
+      ctx.drawImage(a, 0, 0);
+      const layer = pixelateScratch();
+      if (layer.width !== W) layer.width = W;
+      if (layer.height !== H) layer.height = H;
+      const g = layer.getContext('2d')!;
+      g.globalCompositeOperation = 'source-over';
+      g.clearRect(0, 0, W, H);
+      g.drawImage(b, 0, 0);
+      const soft = W * 0.35;
+      // 漸層的前緣從畫面左邊外面走到右邊外面，開頭全是前一段、結尾全是下一段
+      const edge = p * (W + soft);
+      const mask = g.createLinearGradient(edge - soft, 0, edge, 0);
+      mask.addColorStop(0, 'rgba(0,0,0,1)');
+      mask.addColorStop(1, 'rgba(0,0,0,0)');
+      g.globalCompositeOperation = 'destination-in';
+      g.fillStyle = mask;
+      g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = 'source-over';
+      ctx.drawImage(layer, 0, 0);
+      break;
+    }
+    case 'mosaic': {
+      // 畫面切成方塊，每一塊依各自的順序換成下一段
+      ctx.drawImage(a, 0, 0);
+      const cols = 8;
+      const size = W / cols;
+      const rows = Math.ceil(H / size);
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          // 每一塊換成下一段的先後順序：固定的假亂數，預覽和匯出一樣
+          const h = Math.sin(c * 12.9898 + r * 78.233) * 43758.5453;
+          const order = h - Math.floor(h);
+          if (p * 1.15 < order) continue;
+          ctx.drawImage(b, c * size, r * size, size + 1, size + 1, c * size, r * size, size + 1, size + 1);
+        }
+      }
+      break;
+    }
     case 'rotate3d': {
       ctx.drawImage(a, 0, 0);
       ctx.globalAlpha = p;

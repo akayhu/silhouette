@@ -4,7 +4,7 @@ import { AlertTriangle, Film, HardDrive, ImageIcon, Layers, Loader2, Music, Plus
 import { formatTime, uid } from '../../lib/format';
 import { kindOf, probe, videoPoster } from '../../lib/media';
 import type { MediaItem, ProjectData } from '../../lib/types';
-import { Button, Modal, useToast } from '../../components/ui';
+import { Button, Modal, ProBadge, useToast, useUpgrade } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { useAutoEdit } from '../AutoEditDialog';
 import { useEditor } from '../store';
@@ -88,21 +88,27 @@ export function MediaPanel() {
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const toast = useToast();
+  const upgrade = useUpgrade();
   const { user } = useAuth();
   const isPro = user?.plan === 'pro';
-  // 選了影片先問要不要自動剪輯（專業版功能，免費版直接加入、不打擾）
+  // 選了影片先問要不要自動剪輯（專業版功能；免費版選自動剪輯會看到升級說明，檔案照常加入）
   const [asking, setAsking] = useState<File[] | null>(null);
 
   const upload = (files: FileList | File[]) => {
     // 先轉成陣列：呼叫端接著會清空 input，FileList 會跟著變空
     const list = Array.from(files);
-    if (isPro && list.some((f) => kindOf(f) === 'video')) setAsking(list);
+    if (list.some((f) => kindOf(f) === 'video')) setAsking(list);
     else void addFiles(list, false);
   };
   const answer = (autoEdit: boolean) => {
     const list = asking;
     setAsking(null);
-    if (list) void addFiles(list, autoEdit);
+    if (!list) return;
+    if (autoEdit && !isPro) {
+      upgrade('上傳後自動剪輯是專業版功能，會自動剪掉空拍並加上字幕。影片已先照原樣加入。');
+      return void addFiles(list, false);
+    }
+    void addFiles(list, autoEdit);
   };
 
   const addFiles = async (files: File[], autoEdit: boolean) => {
@@ -195,6 +201,7 @@ export function MediaPanel() {
           </Button>
           <Button onClick={() => answer(true)}>
             <Sparkles className="size-4" /> 自動剪輯
+            {!isPro && <ProBadge className="ml-1" />}
           </Button>
         </div>
       </Modal>

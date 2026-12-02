@@ -62,3 +62,39 @@ test('splitTransforms：子母畫面版型的 clipRegion 跟版型定義的區�
   assert.ok(Math.abs(overlay.clipRegion.x - 0.58) < 1e-9);
   assert.ok(Math.abs(overlay.clipRegion.w - 0.38) < 1e-9);
 });
+
+const area = (r) => r.w * r.h;
+const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+
+test('三分、四宮格版型：格數正確、格子互不重疊、剛好鋪滿整個畫面', () => {
+  for (const [id, count] of [['three-rows', 3], ['three-cols', 3], ['big-top-two', 3], ['two-big-bottom', 3], ['big-left-two', 3], ['grid-4', 4]]) {
+    const preset = mod.SPLIT_PRESETS.find((p) => p.id === id);
+    assert.ok(preset, id);
+    assert.equal(mod.splitCount(preset), count, id);
+    for (const aspect of ['9:16', '16:9', '1:1']) {
+      const regions = mod.splitRegions(preset, aspect);
+      assert.equal(regions.length, count);
+      let total = 0;
+      regions.forEach((r, i) => {
+        total += area(r);
+        regions.slice(i + 1).forEach((o) => assert.ok(overlap(r, o) < 1e-6, `${id} ${aspect} 有格子重疊`));
+      });
+      const { width, height } = { '9:16': { width: 1080, height: 1920 }, '16:9': { width: 1920, height: 1080 }, '1:1': { width: 1080, height: 1080 } }[aspect];
+      assert.ok(Math.abs(total - width * height) < 1, `${id} ${aspect} 沒有鋪滿`);
+    }
+  }
+});
+
+test('splitAll：每一格都帶 clipRegion，對應各自的素材尺寸；缺的尺寸用畫布代替', () => {
+  const grid = mod.SPLIT_PRESETS.find((p) => p.id === 'grid-4');
+  const tfs = mod.splitAll(grid, '9:16', [{ w: 1920, h: 1080 }, { w: 1080, h: 1920 }, { w: 0, h: 0 }]);
+  assert.equal(tfs.length, 4);
+  tfs.forEach((t) => assert.ok(t.clipRegion && t.clipRegion.w === 0.5 && t.clipRegion.h === 0.5));
+  // 左上、右上、左下、右下
+  assert.deepEqual(tfs.map((t) => [t.clipRegion.x, t.clipRegion.y]), [[0, 0], [0.5, 0], [0, 0.5], [0.5, 0.5]]);
+  // 舊的兩格版型結果跟 splitTransforms 一致
+  const two = mod.SPLIT_PRESETS.find((p) => p.id === 'top-bottom');
+  const a = mod.splitAll(two, '9:16', [{ w: 1920, h: 1080 }, { w: 1920, h: 1080 }]);
+  const b = mod.splitTransforms(two, '9:16', { w: 1920, h: 1080 }, { w: 1920, h: 1080 });
+  assert.deepEqual(a, [b.main, b.overlay]);
+});

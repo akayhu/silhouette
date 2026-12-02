@@ -5,10 +5,10 @@ import { ArrowDown, ArrowUp, AudioLines, Copy, Crop, Film, Layers, Loader2, Mous
 import { stickerDef, stickerUrl } from '../lib/stickers';
 import { uid } from '../lib/format';
 import { suggestReframeX } from '../lib/reframe';
-import { SPLIT_PRESETS, splitTransforms } from '../lib/splitLayout';
+import { SPLIT_PRESETS, splitAll, splitCount, splitRegions } from '../lib/splitLayout';
 import { aspectSize, clearCaptionStyleDefault, clipLength, hasCaptionStyleDefault, saveCaptionStyleDefault, DEFAULT_OVERLAY_TRANSFORM, DEFAULT_TRANSFORM, layoutMain, overlayEnd, overlayLaneCount, placeOverlayLane, removeItems, removeMainClip, transformOf } from '../lib/timeline';
 import { formatTime } from '../lib/format';
-import type { CaptionAnimation, CaptionShadow, CaptionStyle, ClipMotion, ClipTransform, OverlayClip, ProjectData, StickerAnimation, StickerItem } from '../lib/types';
+import type { Aspect, CaptionAnimation, CaptionShadow, CaptionStyle, ClipMotion, ClipTransform, OverlayClip, ProjectData, StickerAnimation, StickerItem } from '../lib/types';
 import { Button, useToast } from '../components/ui';
 import { colorAlpha, ColorPicker, withAlpha } from '../components/ColorPicker';
 import { AudioExtras } from './AudioExtras';
@@ -171,16 +171,23 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
     if (!clip) return null;
     const m = data.media.find((x) => x.id === clip.mediaId);
     const update = (patch: Partial<typeof clip>) => live((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, ...patch } : c)) }));
-    const overlayNow = data.overlays.find((o) => time >= o.start && time < overlayEnd(o));
+    // 目前播放頭位置的疊加片段，層數低的先；第 1 個放第二格，依序往後
+    const overlaysNow = data.overlays.filter((o) => time >= o.start && time < overlayEnd(o)).sort((a, b) => a.lane - b.lane);
     const applySplit = (preset: (typeof SPLIT_PRESETS)[number]) => {
-      if (!overlayNow) return toast('請先把另一個素材疊加到畫面上，才能套用分割畫面版型', 'info');
-      const overlayMedia = data.media.find((x) => x.id === overlayNow.mediaId);
-      const { width: W, height: H } = aspectSize(data.aspect, 1080);
-      const { main, overlay } = splitTransforms(preset, data.aspect, { w: m?.width ?? W, h: m?.height ?? H }, { w: overlayMedia?.width ?? W, h: overlayMedia?.height ?? H });
+      const need = splitCount(preset) - 1;
+      if (!overlaysNow.length) return toast('請先把另一個素材疊加到畫面上，才能套用分割畫面版型', 'info');
+      if (overlaysNow.length < need) return toast(`「${preset.name}」需要 ${need} 個疊加素材，目前播放頭位置只有 ${overlaysNow.length} 個，請再疊加 ${need - overlaysNow.length} 個`, 'info');
+      const used = overlaysNow.slice(0, need);
+      const sizeOf = (mediaId: string) => {
+        const x = data.media.find((k) => k.id === mediaId);
+        return { w: x?.width ?? 0, h: x?.height ?? 0 };
+      };
+      const transforms = splitAll(preset, data.aspect, [sizeOf(clip.mediaId), ...used.map((o) => sizeOf(o.mediaId))]);
+      const byOverlay = new Map(used.map((o, k) => [o.id, transforms[k + 1]]));
       commit((d) => ({
         ...d,
-        clips: d.clips.map((c) => (c.id === clip.id ? { ...c, transform: main } : c)),
-        overlays: d.overlays.map((o) => (o.id === overlayNow.id ? { ...o, transform: overlay } : o)),
+        clips: d.clips.map((c) => (c.id === clip.id ? { ...c, transform: transforms[0] } : c)),
+        overlays: d.overlays.map((o) => (byOverlay.has(o.id) ? { ...o, transform: byOverlay.get(o.id) } : o)),
       }));
       toast(`已套用「${preset.name}」`, 'success');
     };
@@ -212,14 +219,15 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
                   <button
                     key={p.id}
                     onClick={() => applySplit(p)}
-                    className="rounded-xl border-2 border-line py-2 text-xs font-bold text-ink-soft transition hover:border-brand/40 hover:text-brand"
+                    className="flex items-center gap-2 rounded-xl border-2 border-line px-2 py-1.5 text-left text-xs font-bold text-ink-soft transition hover:border-brand/40 hover:text-brand"
                   >
-                    {p.name}
+                    <SplitThumb preset={p} aspect={data.aspect} />
+                    <span>{p.name}</span>
                   </button>
                 ))}
               </div>
               <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">
-                {overlayNow ? '會同時調整這個主軌片段和目前播放頭位置的疊加片段。' : '目前播放頭沒有疊加片段，請先疊加一個素材再套用。'}
+                {overlaysNow.length ? `目前播放頭位置有 ${overlaysNow.length} 個疊加片段。主軌片段放第一格，疊加片段依層數由低到高放後面的格子；三分、四宮格要疊加 2～3 個素材。` : '目前播放頭沒有疊加片段，請先疊加素材再套用（三分、四宮格要疊加 2～3 個）。'}
               </p>
             </Section>
           </>
@@ -944,5 +952,18 @@ function StickerInspector({ id }: { id: string }) {
         </Button>
       </div>
     </div>
+  );
+}
+
+/** 分割版型的小圖：第一格（主軌）用品牌色，其餘用灰色 */
+const SCALE = 100 / 1080;
+function SplitThumb({ preset, aspect }: { preset: (typeof SPLIT_PRESETS)[number]; aspect: Aspect }) {
+  const { width: W, height: H } = aspectSize(aspect, 100);
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="h-9 w-auto shrink-0 rounded-sm bg-sunken" aria-hidden style={{ aspectRatio: `${W} / ${H}` }}>
+      {splitRegions(preset, aspect).map((r, k) => (
+        <rect key={k} x={r.x * SCALE + 1} y={r.y * SCALE + 1} width={r.w * SCALE - 2} height={r.h * SCALE - 2} rx={2} fill={k === 0 ? 'var(--color-brand, #d42c22)' : 'currentColor'} fillOpacity={k === 0 ? 0.85 : 0.3} />
+      ))}
+    </svg>
   );
 }

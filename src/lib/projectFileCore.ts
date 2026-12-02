@@ -22,6 +22,12 @@ export interface PackedFont {
   label: string;
   size: number;
 }
+/** 打包進去的調色檔：size 是 LUT 邊長，位元組數固定是 size³×4 */
+export interface PackedLut {
+  id: string;
+  name: string;
+  size: number;
+}
 export interface Manifest {
   version: 1;
   name: string;
@@ -29,9 +35,13 @@ export interface Manifest {
   data: ProjectData;
   files: PackedFile[];
   fonts: PackedFont[];
+  luts: PackedLut[];
 }
 
-/** blobs 的順序：先素材（對應 files），再字型（對應 fonts） */
+/** 調色檔的位元組數 */
+export const lutBytes = (size: number) => size ** 3 * 4;
+
+/** blobs 的順序：先素材（對應 files），再字型（對應 fonts），最後調色檔（對應 luts） */
 export function pack(manifest: Manifest, blobs: Blob[]): Blob {
   const header = new TextEncoder().encode(JSON.stringify(manifest));
   const length = new Uint8Array(4);
@@ -56,6 +66,17 @@ export function cleanData(raw: unknown): ProjectData {
     data[key] = list;
   }
   data.duration = Number.isFinite(data.duration) ? data.duration : 0;
+  // 片段的調色檔只能是本機調色檔 id；強度收斂到 0～1
+  const cleanFilter = (c: Record<string, unknown>) => {
+    const out = cleanStab(c);
+    const f = out.filter;
+    if (!isObject(f) || f.lut === undefined) return out;
+    const { lut, lutAmount, ...rest } = f;
+    const amount = typeof lutAmount === 'number' && Number.isFinite(lutAmount) ? Math.min(1, Math.max(0, lutAmount)) : 1;
+    return { ...out, filter: safeId(lut) ? { ...rest, lut, lutAmount: amount } : rest };
+  };
+  data.clips = (data.clips as Record<string, unknown>[]).map(cleanFilter);
+  data.overlays = (data.overlays as Record<string, unknown>[]).map(cleanFilter);
   data.media = (data.media as Record<string, unknown>[]).map((m) => {
     if (!safeId(m.id)) throw new Error('專案檔的內容不完整');
     const url = typeof m.url === 'string' && m.url.startsWith('/music/') && !m.url.includes('..') ? m.url : '';
@@ -67,7 +88,17 @@ export function cleanData(raw: unknown): ProjectData {
   return data as unknown as ProjectData;
 }
 
-export async function unpack(file: Blob): Promise<{ manifest: Manifest; files: Blob[]; fonts: Blob[] }> {
+/** 防手震的補償資料：格式不對或大得離譜就丟掉，不影響片段本身 */
+function cleanStab(c: Record<string, unknown>): Record<string, unknown> {
+  const s = c.stab;
+  if (s === undefined) return c;
+  const nums = (v: unknown) => Array.isArray(v) && v.length > 0 && v.length <= 20000 && v.every((x) => typeof x === 'number' && Number.isFinite(x));
+  if (isObject(s) && safeId(s.mediaId) && nums(s.dx) && nums(s.dy) && (s.dx as number[]).length === (s.dy as number[]).length && typeof s.fps === 'number' && s.fps > 0 && typeof s.from === 'number') return c;
+  const { stab: _drop, ...rest } = c;
+  return rest;
+}
+
+export async function unpack(file: Blob): Promise<{ manifest: Manifest; files: Blob[]; fonts: Blob[]; luts: Blob[] }> {
   const start = MAGIC.length + 4;
   const head = new Uint8Array(await file.slice(0, start).arrayBuffer());
   if (head.length < start || new TextDecoder().decode(head.subarray(0, MAGIC.length)) !== MAGIC) throw new Error('這不是片刻剪趣的專案檔');
@@ -82,9 +113,12 @@ export async function unpack(file: Blob): Promise<{ manifest: Manifest; files: B
   if (!isObject(raw) || raw.version !== 1 || !Array.isArray(raw.files) || !Array.isArray(raw.fonts)) throw new Error('這個專案檔的版本不支援');
   const files = raw.files as PackedFile[];
   const fonts = raw.fonts as PackedFont[];
+  // 舊版專案檔沒有調色檔欄位
+  const luts = (Array.isArray(raw.luts) ? raw.luts : []) as PackedLut[];
   const sizeOk = (n: unknown) => Number.isInteger(n) && (n as number) >= 0;
   if (!files.every((f) => isObject(f) && safeId(f.id) && sizeOk(f.size) && typeof f.name === 'string' && typeof f.type === 'string')) throw new Error('專案檔損壞或不完整');
   if (!fonts.every((f) => isObject(f) && sizeOk(f.size) && typeof f.label === 'string' && typeof f.family === 'string')) throw new Error('專案檔損壞或不完整');
+  if (!luts.every((l) => isObject(l) && safeId(l.id) && typeof l.name === 'string' && Number.isInteger(l.size) && l.size >= 2 && l.size <= 65)) throw new Error('專案檔損壞或不完整');
   let offset = start + size;
   const take = (n: number, type = '') => {
     const part = file.slice(offset, offset + n, type);
@@ -93,6 +127,7 @@ export async function unpack(file: Blob): Promise<{ manifest: Manifest; files: B
   };
   const fileBlobs = files.map((f) => take(f.size, f.type));
   const fontBlobs = fonts.map((f) => take(f.size));
+  const lutBlobs = luts.map((l) => take(lutBytes(l.size)));
   if (offset !== file.size) throw new Error('專案檔損壞或不完整（大小不符，可能沒有下載完整）');
   const manifest: Manifest = {
     version: 1,
@@ -101,8 +136,9 @@ export async function unpack(file: Blob): Promise<{ manifest: Manifest; files: B
     data: cleanData(raw.data),
     files,
     fonts,
+    luts,
   };
-  return { manifest, files: fileBlobs, fonts: fontBlobs };
+  return { manifest, files: fileBlobs, fonts: fontBlobs, luts: lutBlobs };
 }
 
 /** 專案名稱 → 檔名（去掉檔案系統不允許的字元） */

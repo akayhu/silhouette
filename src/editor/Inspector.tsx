@@ -15,7 +15,7 @@ import { AudioExtras } from './AudioExtras';
 import { VocalsSection } from './VocalsSection';
 import { DetachAudio, FlipButtons } from './ClipTools';
 import { cropRect } from '../lib/pose';
-import { MaskSection, BlendSection, ChromaSection, CropSection, CutoutSection, CurveControls, KeyframeSection, ReverseButton } from './AdvancedClip';
+import { StabilizeSection, MaskSection, BlendSection, ChromaSection, CropSection, CutoutSection, CurveControls, KeyframeSection, ReverseButton } from './AdvancedClip';
 import { screenEffectName } from '../lib/screenFx';
 import { shapeName } from '../lib/shapes';
 import { ShapeFields } from './ShapeControls';
@@ -195,6 +195,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
             <FrameSection clipId={clip.id} />
             <CropSection kind="clip" id={clip.id} />
             <MaskSection kind="clip" id={clip.id} />
+            <StabilizeSection kind="clip" id={clip.id} />
             {m?.kind === 'image' && (
               <Section title="顯示時間">
                 <Slider label="長度" value={clip.out} min={0.5} max={30} step={0.1} format={(v) => `${v.toFixed(1)} 秒`} onStart={checkpoint} onChange={(v) => update({ out: v })} />
@@ -871,6 +872,7 @@ function StickerInspector({ id }: { id: string }) {
               <FrameSection clipId={o.id} kind="overlay" />
               <CropSection kind="overlay" id={o.id} />
               <MaskSection kind="overlay" id={o.id} />
+              <StabilizeSection kind="overlay" id={o.id} />
           <Section title="外觀">
             <Slider label="透明度" value={Math.round(o.opacity * 100)} min={5} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />
           </Section>

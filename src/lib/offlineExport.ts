@@ -3,7 +3,7 @@ import { COVER_IN_VIDEO_SECONDS } from './cover';
 import { createDenoiseChain } from './denoise';
 import type { Engine } from './engine';
 import { decodeAudio } from './media';
-import { AUDIO_BITRATE, videoBitrate, type ExportSettings } from './exportBitrate';
+import { AUDIO_BITRATE, videoBitrate, type ExportCodec, type ExportSettings } from './exportBitrate';
 import { vocalsMedia } from './vocals';
 import type { VoiceEffect } from './types';
 import { createVoiceChain } from './voiceFx';
@@ -17,7 +17,7 @@ import type { ProjectData } from './types';
  */
 
 export { AUDIO_BITRATE, DEFAULT_SETTINGS, estimateSize, MIN_VIDEO_BPS, planTargetSize, videoBitrate } from './exportBitrate';
-export type { ExportBitrate, ExportFps, ExportSettings, TargetPlan } from './exportBitrate';
+export type { ExportBitrate, ExportCodec, ExportFps, ExportSettings, TargetPlan } from './exportBitrate';
 
 /** 匯出進行到哪一步：準備素材 → 混合聲音 → 算圖編碼（或即時錄製）→ 封裝檢查 */
 export type ExportStep = 'prepare' | 'audio' | 'frames' | 'record' | 'finish';
@@ -58,6 +58,24 @@ const VIDEO_CODECS = ['avc1.640028', 'avc1.640032', 'avc1.4d0028', 'avc1.42e028'
 const VIDEO_CODECS_4K = ['avc1.640033', 'avc1.640034', 'avc1.4d0033', 'avc1.42e033'];
 const VIDEO_CODECS_HIGH_RATE = ['avc1.640032', 'avc1.64002a', 'avc1.4d0032', 'avc1.640028'];
 
+/** H.265（Main，Level 4.0／4.1／5.0／5.1）與 AV1（Main，Level 4.0／4.1／5.0／5.1）；愈後面支援的解析度愈高 */
+const HEVC_CODECS = ['hvc1.1.6.L120.90', 'hvc1.1.6.L123.90', 'hvc1.1.6.L150.90', 'hvc1.1.6.L153.90'];
+const AV1_CODECS = ['av01.0.08M.08', 'av01.0.09M.08', 'av01.0.12M.08', 'av01.0.13M.08'];
+
+/** 這個解析度、格數適合先試哪幾個 Level（由小到大，小的相容性比較好） */
+function levelsFor(codec: ExportCodec, width: number, height: number, fps: number): string[] {
+  if (codec === 'avc') return width * height > 1920 * 1088 ? VIDEO_CODECS_4K : fps > 30 && width * height > 1280 * 720 ? VIDEO_CODECS_HIGH_RATE : VIDEO_CODECS;
+  const list = codec === 'hevc' ? HEVC_CODECS : AV1_CODECS;
+  const pixels = width * height * (fps > 30 ? 2 : 1);
+  return pixels > 1920 * 1088 * 1.1 ? list.slice(2) : pixels > 1920 * 1088 ? list.slice(1) : list;
+}
+
+/** 編碼器設定裡 H.265 要指定封裝格式，H.264 也一樣；AV1 沒有 */
+const codecOptions = (codec: ExportCodec): Partial<VideoEncoderConfig> => (codec === 'avc' ? { avc: { format: 'avc' } } : codec === 'hevc' ? ({ hevc: { format: 'hevc' } } as Partial<VideoEncoderConfig>) : {});
+
+/** 編碼器設定字串對應的封裝種類 */
+export const codecOf = (codec: string): ExportCodec => (codec.startsWith('hvc1') || codec.startsWith('hev1') ? 'hevc' : codec.startsWith('av01') ? 'av1' : 'avc');
+
 async function supported<T extends VideoEncoderConfig | AudioEncoderConfig>(config: T, check: (c: T) => Promise<{ supported?: boolean }>) {
   try {
     return !!(await check(config)).supported;
@@ -73,21 +91,26 @@ async function supported<T extends VideoEncoderConfig | AudioEncoderConfig>(conf
 export async function offlineConfig(width: number, height: number, settings: ExportSettings): Promise<OfflineConfig | null> {
   if (typeof VideoEncoder === 'undefined' || typeof AudioEncoder === 'undefined' || typeof VideoFrame === 'undefined' || typeof AudioData === 'undefined') return null;
   const video: VideoEncoderConfig[] = [];
-  for (const hardwareAcceleration of ['prefer-hardware', 'prefer-software', 'no-preference'] as const) {
-    for (const codec of width * height > 1920 * 1088 ? VIDEO_CODECS_4K : settings.fps > 30 && width * height > 1280 * 720 ? VIDEO_CODECS_HIGH_RATE : VIDEO_CODECS) {
-      const config: VideoEncoderConfig = {
-        codec,
-        width,
-        height,
-        bitrate: videoBitrate(settings),
-        framerate: settings.fps,
-        hardwareAcceleration,
-        latencyMode: 'quality',
-        avc: { format: 'avc' },
-      };
-      if (await supported(config, (c) => VideoEncoder.isConfigSupported(c))) {
-        video.push(config);
-        break;
+  // 選了 H.265／AV1 就先試它；這個瀏覽器編不出來、或編出來播不了時，後面還有 H.264 可以接手
+  const wanted = settings.codec && settings.codec !== 'avc' ? [settings.codec, 'avc' as const] : (['avc'] as const);
+  for (const codecKind of wanted) {
+    const rate = videoBitrate({ ...settings, codec: codecKind });
+    for (const hardwareAcceleration of ['prefer-hardware', 'prefer-software', 'no-preference'] as const) {
+      for (const codec of levelsFor(codecKind, width, height, settings.fps)) {
+        const config: VideoEncoderConfig = {
+          codec,
+          width,
+          height,
+          bitrate: rate,
+          framerate: settings.fps,
+          hardwareAcceleration,
+          latencyMode: 'quality',
+          ...codecOptions(codecKind),
+        };
+        if (await supported(config, (c) => VideoEncoder.isConfigSupported(c))) {
+          video.push(config);
+          break;
+        }
       }
     }
   }
@@ -322,7 +345,7 @@ export async function encodeOffline(
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
     target,
-    video: { codec: 'avc', width: canvas.width, height: canvas.height, frameRate: fps },
+    video: { codec: codecOf(video.codec), width: canvas.width, height: canvas.height, frameRate: fps },
     audio: { codec: audio.mux, numberOfChannels: 2, sampleRate: SAMPLE_RATE },
     fastStart: 'in-memory',
     firstTimestampBehavior: 'offset',
@@ -415,4 +438,24 @@ export async function encodeOffline(
       if (encoder && encoder.state !== 'closed') encoder.close();
     }
   }
+}
+
+/** 這個瀏覽器能編哪幾種影片格式（給匯出視窗決定要不要顯示選項） */
+export async function availableCodecs(width: number, height: number, settings: ExportSettings): Promise<ExportCodec[]> {
+  if (typeof VideoEncoder === 'undefined') return [];
+  const found: ExportCodec[] = [];
+  for (const codec of ['avc', 'hevc', 'av1'] as const) {
+    for (const hardwareAcceleration of ['prefer-hardware', 'no-preference'] as const) {
+      const ok = await Promise.all(
+        levelsFor(codec, width, height, settings.fps).map((level) =>
+          supported({ codec: level, width, height, bitrate: videoBitrate({ ...settings, codec }), framerate: settings.fps, hardwareAcceleration, ...codecOptions(codec) } as VideoEncoderConfig, (c) => VideoEncoder.isConfigSupported(c)),
+        ),
+      );
+      if (ok.some(Boolean)) {
+        found.push(codec);
+        break;
+      }
+    }
+  }
+  return found;
 }

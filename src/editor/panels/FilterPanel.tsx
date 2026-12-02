@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Trash2, Upload } from 'lucide-react';
+import { addLut, listLuts, removeLut, type LutInfo } from '../../lib/luts';
 import { DEFAULT_CLIP_FILTER, FILTER_PRESETS, filterThumbnail, type ClipFilter, type FilterId } from '../../lib/filters';
 import { recommendFilters, type FilterRecommendation } from '../../lib/filterRecommend';
 import { clipAt, layoutMain } from '../../lib/timeline';
@@ -11,10 +13,11 @@ import { LockedBanner } from '../locks';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 import { BackdropSection } from './BackdropSection';
 
-type Section = 'preset' | 'adjust' | 'backdrop';
+type Section = 'preset' | 'adjust' | 'lut' | 'backdrop';
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'preset', label: '濾鏡' },
   { id: 'adjust', label: '調整' },
+  { id: 'lut', label: '調色預設' },
   { id: 'backdrop', label: '背景' },
 ];
 
@@ -26,6 +29,71 @@ const ADJUSTMENTS: { key: keyof ClipFilter; label: string; min: number; max: num
   { key: 'vignette', label: '暗角', min: 0, max: 100 },
   { key: 'grain', label: '顆粒', min: 0, max: 100 },
 ];
+
+/** 匯入的調色檔（.cube）：匯入、挑選、調強度。filter 是目前片段的濾鏡設定（沒選片段是 null） */
+function LutSection({ filter, onPick, onAmount, checkpoint }: { filter: ClipFilter | null; onPick: (id: string | undefined) => void; onAmount: (v: number) => void; checkpoint: () => void }) {
+  const toast = useToast();
+  const [luts, setLuts] = useState<LutInfo[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const refresh = () => listLuts().then(setLuts);
+  useEffect(() => void refresh(), []);
+  const add = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setBusy(true);
+    let added = 0;
+    for (const file of Array.from(files)) {
+      try {
+        await addLut(file);
+        added++;
+      } catch (error) {
+        toast(`${file.name}：${(error as Error).message}`, 'error');
+      }
+    }
+    setBusy(false);
+    if (added) toast(`已匯入 ${added} 個調色檔`, 'success');
+    await refresh();
+  };
+  const remove = async (lut: LutInfo) => {
+    await removeLut(lut.id);
+    if (filter?.lut === lut.id) onPick(undefined);
+    await refresh();
+  };
+  const missing = filter?.lut && luts && !luts.some((l) => l.id === filter.lut);
+  return (
+    <div>
+      <h2 className="text-sm font-extrabold">調色預設（LUT）</h2>
+      <p className="mt-1 text-xs leading-relaxed text-ink-mute">匯入 .cube 格式的調色檔（剪輯軟體或調色包常見的格式），一鍵套上專業的色彩風格。檔案只存在這台電腦。請使用有授權的調色檔。</p>
+      <Button variant="secondary" size="sm" className="mt-3 w-full" disabled={busy} onClick={() => input.current?.click()}>
+        <Upload className="size-3.5" /> {busy ? '匯入中…' : '匯入 .cube 調色檔'}
+      </Button>
+      <input ref={input} type="file" accept=".cube" multiple className="hidden" aria-label="匯入調色檔" onChange={(e) => (void add(e.target.files), (e.target.value = ''))} />
+      {missing && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">這個片段用的調色檔不在這台電腦上，目前沒有套用。重新匯入同一個 .cube 檔後再選一次。</p>}
+      <div className="mt-3 space-y-1.5">
+        {luts?.length === 0 && <p className="py-4 text-center text-xs text-ink-mute">還沒有調色檔</p>}
+        {luts?.map((lut) => {
+          const active = filter?.lut === lut.id;
+          return (
+            <div key={lut.id} className={`flex items-center gap-2 rounded-xl border-2 p-2 ${active ? 'border-brand bg-brand-soft/40' : 'border-line'}`}>
+              <button className="min-w-0 flex-1 text-left" disabled={!filter} onClick={() => onPick(active ? undefined : lut.id)} aria-pressed={active}>
+                <div className="truncate text-xs font-bold">{lut.name}</div>
+                <div className="text-[10px] text-ink-mute">{active ? '使用中，再按一次取消' : filter ? '套用到目前的片段' : '先選一個片段'}</div>
+              </button>
+              <button className="rounded-lg p-1.5 text-ink-mute hover:bg-red-50 hover:text-red-600" aria-label={`刪除調色檔 ${lut.name}`} onClick={() => void remove(lut)}>
+                <Trash2 className="size-3.5" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {filter?.lut && !missing && (
+        <div className="mt-4">
+          <Slider label="調色強度" value={Math.round((filter.lutAmount ?? 1) * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => onAmount(v / 100)} />
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function FilterPanel() {
   // 從「去背」按「挑背景顏色」過來時直接開背景頁
@@ -79,6 +147,17 @@ export function FilterPanel() {
     );
   }
 
+  if (section === 'lut' && (!clip || !media || media.kind === 'audio')) {
+    return (
+      <PanelShell>
+        <PanelNav sections={SECTIONS} value={section} onChange={setSection} />
+        <div className={panelContentClass}>
+          <LutSection filter={null} onPick={() => {}} onAmount={() => {}} checkpoint={checkpoint} />
+        </div>
+      </PanelShell>
+    );
+  }
+
   if (!clip || !media || media.kind === 'audio') {
     return (
       <PanelShell>
@@ -123,8 +202,12 @@ export function FilterPanel() {
     <PanelShell>
       <PanelNav sections={SECTIONS} value={section} onChange={setSection} />
       <div className={panelContentClass}>
-      <h2 className="text-sm font-extrabold">{section === 'preset' ? '濾鏡' : '調整'}</h2>
-      <p className="mt-1 text-xs text-ink-mute">{section === 'preset' ? '原創色彩風格，無版權問題。主軌和疊加片段都能套用，也可以一鍵套用到全部。' : '手動微調亮度、對比、飽和度等細節，跟上面的濾鏡疊加使用。'}</p>
+      {section !== 'lut' && (
+        <>
+          <h2 className="text-sm font-extrabold">{section === 'preset' ? '濾鏡' : '調整'}</h2>
+          <p className="mt-1 text-xs text-ink-mute">{section === 'preset' ? '原創色彩風格，無版權問題。主軌和疊加片段都能套用，也可以一鍵套用到全部。' : '手動微調亮度、對比、飽和度等細節，跟上面的濾鏡疊加使用。'}</p>
+        </>
+      )}
 
       <LockedBanner track={track} />
 
@@ -136,6 +219,12 @@ export function FilterPanel() {
           <div className="text-ink-mute">目前：{FILTER_PRESETS.find((p) => p.id === filter.preset)?.name}</div>
         </div>
       </div>
+
+      {section === 'lut' && (
+        <div className="mt-3">
+          <LutSection filter={filter} onPick={(lut) => set({ lut, lutAmount: lut ? (filter.lutAmount ?? 1) : undefined })} onAmount={(lutAmount) => set({ lutAmount }, false)} checkpoint={checkpoint} />
+        </div>
+      )}
 
       {section === 'preset' && <>
       {recommended.length > 0 && (

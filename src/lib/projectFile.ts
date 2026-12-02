@@ -2,7 +2,8 @@ import { api } from './api';
 import { addCustomFont, readFontFiles } from './customFonts';
 import { deleteLocalFiles, readLocalFile, saveLocalFile } from './localMedia';
 import { projectDrafts } from './projectDrafts';
-import { pack, projectFileName, unpack, type PackedFile } from './projectFileCore';
+import { lutIdsIn, readLutFile, restoreLut } from './luts';
+import { pack, projectFileName, unpack, type PackedFile, type PackedLut } from './projectFileCore';
 
 /** 打包一個專案。missing 是這台裝置上找不到、沒能放進去的素材名稱 */
 export async function exportProjectFile(userId: string, projectId: string): Promise<{ blob: Blob; fileName: string; missing: string[] }> {
@@ -42,16 +43,22 @@ export async function exportProjectFile(userId: string, projectId: string): Prom
   }
   const data = { ...source, media };
   const fonts = await readFontFiles(JSON.stringify(data));
+  // 用到的調色檔（這台電腦上找得到的）一起帶走
+  const lutFiles: { info: PackedLut; blob: Blob }[] = [];
+  for (const id of new Set(lutIdsIn(data))) {
+    const found = await readLutFile(id);
+    if (found) lutFiles.push({ info: { id, name: found.name, size: found.lut.size }, blob: new Blob([found.lut.data as BlobPart]) });
+  }
   const blob = pack(
-    { version: 1, name, thumbnail: project.thumbnail ?? null, data, files, fonts: fonts.map((f) => ({ family: f.family, label: f.label, size: f.blob.size })) },
-    [...blobs, ...fonts.map((f) => f.blob)],
+    { version: 1, name, thumbnail: project.thumbnail ?? null, data, files, fonts: fonts.map((f) => ({ family: f.family, label: f.label, size: f.blob.size })), luts: lutFiles.map((l) => l.info) },
+    [...blobs, ...fonts.map((f) => f.blob), ...lutFiles.map((l) => l.blob)],
   );
   return { blob, fileName: projectFileName(name), missing };
 }
 
 /** 讀專案檔，建立一個新專案。素材存到這台裝置；已經有的素材不會被覆蓋 */
 export async function importProjectFile(file: Blob): Promise<{ id: string; fontProblems: number }> {
-  const { manifest, files, fonts } = await unpack(file);
+  const { manifest, files, fonts, luts } = await unpack(file);
   const added: string[] = [];
   try {
     for (const [i, f] of manifest.files.entries()) {
@@ -61,6 +68,7 @@ export async function importProjectFile(file: Blob): Promise<{ id: string; fontP
     }
     const { project } = await api.createProject({ name: manifest.name, aspect: manifest.data.aspect });
     await api.updateProject(project.id, { data: manifest.data, thumbnail: manifest.thumbnail ?? undefined, expectedUpdatedAt: project.updatedAt });
+    for (const [i, l] of manifest.luts.entries()) await restoreLut(l.id, l.name, { size: l.size, data: new Uint8Array(await luts[i].arrayBuffer()) }).catch(() => {});
     let fontProblems = 0;
     for (const [i, f] of manifest.fonts.entries()) {
       try {

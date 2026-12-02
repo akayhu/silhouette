@@ -1,5 +1,9 @@
 export type ExportBitrate = 'high' | 'standard' | 'small';
 export type ExportFps = 24 | 30 | 60;
+/** 影片編碼：H.264 最相容；H.265、AV1 同樣畫質檔案較小，但部分裝置或平台不能播放 */
+export type ExportCodec = 'avc' | 'hevc' | 'av1';
+/** 同樣畫質需要的位元率（H.264 為 1）：H.265 約省 35%、AV1 約省 45% */
+export const CODEC_RATE: Record<ExportCodec, number> = { avc: 1, hevc: 0.65, av1: 0.55 };
 
 /** 匯出設定：解析度（短邊）、畫質（位元率等級）、每秒格數；capBps 是為了壓進檔案大小上限而額外限制的畫面位元率 */
 export interface ExportSettings {
@@ -7,6 +11,8 @@ export interface ExportSettings {
   bitrate: ExportBitrate;
   fps: ExportFps;
   capBps?: number;
+  /** 沒設定 = H.264 */
+  codec?: ExportCodec;
 }
 
 export const DEFAULT_SETTINGS: Omit<ExportSettings, 'quality'> = { bitrate: 'standard', fps: 30 };
@@ -21,11 +27,11 @@ const TARGET_MARGIN = 0.92;
  * 畫面位元率：標準是 1080p 8 Mbps／720p 4 Mbps（30 格），
  * 高畫質多 60%、省空間減半；60 格約多 50%，24 格略少。有 capBps 時不超過它。
  */
-export function videoBitrate({ quality, bitrate, fps, capBps }: ExportSettings) {
+export function videoBitrate({ quality, bitrate, fps, capBps, codec }: ExportSettings) {
   const base = quality === 2160 ? 32_000_000 : quality === 1080 ? 8_000_000 : 4_000_000;
   const level = { high: 1.6, standard: 1, small: 0.5 }[bitrate];
   const rate = fps === 60 ? 1.5 : fps === 24 ? 0.85 : 1;
-  const natural = Math.round((base * level * rate) / 100_000) * 100_000;
+  const natural = Math.round((base * level * rate * CODEC_RATE[codec ?? 'avc']) / 100_000) * 100_000;
   return capBps ? Math.min(natural, capBps) : natural;
 }
 

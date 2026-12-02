@@ -34,6 +34,9 @@ export interface ClipFilter {
   temperature: number; // -50～50
   vignette: number; // 0～100
   grain: number; // 0～100
+  /** 匯入的調色檔（.cube）id 與套用強度 0～1；沒有 = 不套用 */
+  lut?: string;
+  lutAmount?: number;
 }
 
 export const DEFAULT_CLIP_FILTER: ClipFilter = {

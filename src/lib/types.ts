@@ -100,8 +100,13 @@ export interface ClipCrop {
 }
 
 /** 某個素材時間（秒）的畫面位置、大小、角度、不透明度 */
+/** 關鍵影格到下一個關鍵影格之間的變化方式 */
+export type KeyframeEase = 'inOut' | 'linear' | 'in' | 'out' | 'back' | 'hold';
+
 export interface Keyframe {
   t: number;
+  /** 從這個關鍵影格到下一個之間怎麼變化；沒設定 = 平順（慢入慢出） */
+  ease?: KeyframeEase;
   x: number;
   y: number;
   scale: number;
@@ -163,6 +168,8 @@ export interface ClipDenoise {
 export type ClipMotion = 'none' | 'zoomIn' | 'zoomOut' | 'punch' | 'shake';
 
 export interface VideoClip {
+  /** 防手震的補償結果 */
+  stab?: import('./stabilizeCore').ClipStab;
   /** 遮罩：只露出畫面的一塊 */
   mask?: import('./clipMask').ClipMask;
   id: string;
@@ -281,6 +288,8 @@ export type StickerAnimation = 'none' | 'pop' | 'bounce' | 'wobble' | 'pulse' | 
 /** 疊加在主軌上方的影片／圖片（畫中畫）。lane 越大越上層 */
 export interface OverlayClip {
   id: string;
+  /** 防手震的補償結果 */
+  stab?: import('./stabilizeCore').ClipStab;
   /** 混合模式；沒有 = 正常 */
   blend?: import('./blend').BlendMode;
   /** 遮罩：只露出畫面的一塊 */
@@ -321,7 +330,7 @@ export interface ElementAnim {
   loop?: 'breathe' | 'float' | 'swing' | 'shake' | 'blink';
 }
 
-export type ShapeKind = 'arrow' | 'circle' | 'rect' | 'block' | 'underline';
+export type ShapeKind = 'arrow' | 'circle' | 'rect' | 'block' | 'underline' | 'star' | 'heart' | 'triangle';
 
 export interface StickerShape {
   kind: ShapeKind;
@@ -330,6 +339,14 @@ export interface StickerShape {
   thickness: number;
   /** 高／寬 */
   ratio: number;
+  /** 填滿；沒設定時圓圈、方框是只有外框，星形、愛心、三角形是填滿 */
+  filled?: boolean;
+  /** 第二個顏色：有的話顏色從 color 漸變到 color2 */
+  color2?: string;
+  /** 漸層方向（度，90 = 由上到下） */
+  angle?: number;
+  /** 陰影 */
+  shadow?: boolean;
 }
 
 export interface StickerItem {

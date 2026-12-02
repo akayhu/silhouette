@@ -3,6 +3,7 @@ import { Engine } from './engine';
 import { renderCover } from './cover';
 import { supportedExportMimes, waitForReady } from './exportSupport';
 import {
+  codecOf,
   DEFAULT_SETTINGS,
   EncoderError,
   encodeOffline,
@@ -11,6 +12,7 @@ import {
   offlineConfig,
   videoBitrate,
   type ExportBitrate,
+  type ExportCodec,
   type ExportFps,
   type ExportReporter,
   type ExportSettings,
@@ -28,6 +30,8 @@ export interface ExportOptions extends ExportReporter {
   bitrate?: ExportBitrate;
   /** 每秒格數，預設 30 */
   fps?: ExportFps;
+  /** 影片編碼，預設 H.264；選 H.265／AV1 時這個瀏覽器編不出來會自動改回 H.264 */
+  codec?: ExportCodec;
   /** 為了壓進檔案大小上限額外限制的畫面位元率（見 planTargetSize） */
   capBps?: number;
   watermark: boolean;
@@ -70,8 +74,8 @@ export interface ExportResult {
 }
 
 /** 這個專案在這個瀏覽器會用哪種方式匯出（給匯出視窗顯示說明） */
-function settingsOf(options: Pick<ExportOptions, 'quality' | 'bitrate' | 'fps' | 'capBps'>): ExportSettings {
-  return { quality: options.quality, bitrate: options.bitrate ?? DEFAULT_SETTINGS.bitrate, fps: options.fps ?? DEFAULT_SETTINGS.fps, capBps: options.capBps };
+function settingsOf(options: Pick<ExportOptions, 'quality' | 'bitrate' | 'fps' | 'capBps' | 'codec'>): ExportSettings {
+  return { quality: options.quality, bitrate: options.bitrate ?? DEFAULT_SETTINGS.bitrate, fps: options.fps ?? DEFAULT_SETTINGS.fps, capBps: options.capBps, codec: options.codec };
 }
 
 export async function exportModeFor(data: ProjectData, settings: ExportSettings): Promise<ExportMode | null> {
@@ -182,7 +186,9 @@ async function exportOffline(
         onStage(
           error.part === 'audio'
             ? '聲音編碼失敗，改用其他格式重新編碼…'
-            : config.video[v].hardwareAcceleration === 'prefer-software'
+            : codecOf(config.video[v].codec) !== codecOf(config.video[v - 1].codec)
+              ? `這個瀏覽器編不出或播不了 ${codecOf(config.video[v - 1].codec) === 'hevc' ? 'H.265' : 'AV1'}，改用 H.264 重新匯出…`
+              : config.video[v].hardwareAcceleration === 'prefer-software'
               ? '硬體編碼失敗，改用軟體編碼重新匯出…'
               : '編碼失敗，改用其他編碼設定重新匯出…',
         );

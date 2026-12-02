@@ -1,17 +1,21 @@
 import { Diamond, Loader2, Palette, Trash2, X } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Button, useToast } from '../components/ui';
+import { canStabilize, stabilizeRange } from '../lib/stabilize';
+import { STAB_LEVELS, type StabLevel } from '../lib/stabilizeCore';
 import { BLEND_MODES, blendOf, type BlendMode } from '../lib/blend';
 import { DEFAULT_CHROMA } from '../lib/chroma';
 import { DEFAULT_MASK, MASK_SHAPES, normalizeMask, withShape, type ClipMask } from '../lib/clipMask';
 import { formatTime, uid } from '../lib/format';
 import { saveLocalFile } from '../lib/localMedia';
-import { basePose, cropToRatio, keyframeNear, MAX_CROP, NO_CROP, poseAt, setKeyframe, type Pose } from '../lib/pose';
+import { basePose, cropToRatio, easeValue, KEYFRAME_EASES, keyframeNear, MAX_CROP, NO_CROP, poseAt, setKeyframe, type Pose } from '../lib/pose';
 import { MAX_REVERSE_SECONDS, reverseVideo } from '../lib/reverse';
 import { fromReversed, toReversed } from '../lib/reverseClip';
 import { applyCurve, canCurve, removeCurve, SPEED_CURVES } from '../lib/speedCurve';
 import { DEFAULT_OVERLAY_TRANSFORM, DEFAULT_TRANSFORM, layoutMain } from '../lib/timeline';
-import type { ClipChroma, ClipCrop, MediaItem, OverlayClip, ProjectData, VideoClip } from '../lib/types';
+import type { ClipStab } from '../lib/stabilizeCore';
+import type { ClipChroma, ClipCrop, KeyframeEase, MediaItem, OverlayClip, ProjectData, VideoClip } from '../lib/types';
 import { Chips, Section, Slider } from './Inspector';
 import { ensureUnlocked } from './locks';
 import { useEditor } from './store';
@@ -108,6 +112,55 @@ export function MaskSection({ kind, id }: { kind: Kind; id: string }) {
         </div>
       ) : (
         <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">只露出畫面的一塊，其他地方變透明。{kind === 'overlay' ? '露出下面的主軌畫面。' : '露出背景。'}</p>
+      )}
+    </Section>
+  );
+}
+
+/** 防手震：分析這段畫面的抖動，播放和匯出時往回補，並放大一點蓋住邊緣 */
+export function StabilizeSection({ kind, id }: { kind: Kind; id: string }) {
+  const { item, media } = useItem(kind, id);
+  const toast = useToast();
+  const [progress, setProgress] = useState<number | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  if (!item || media?.kind !== 'video') return null;
+  const seconds = item.out - item.in;
+  const stab = item.stab && item.stab.mediaId === item.mediaId ? item.stab : undefined;
+  const set = (next: ClipStab | undefined) => useEditor.getState().commit(patchItem(kind, id, (c) => ({ ...c, stab: next })));
+  const run = async (level: StabLevel) => {
+    abort.current?.abort();
+    const controller = (abort.current = new AbortController());
+    setProgress(0);
+    try {
+      set(await stabilizeRange(media, item.in, item.out, level, setProgress, controller.signal));
+    } catch (error) {
+      if (!controller.signal.aborted) toast(`穩定失敗：${(error as Error).message}`, 'error');
+    } finally {
+      if (abort.current === controller) (abort.current = null), setProgress(null);
+    }
+  };
+  const busy = progress !== null;
+  const allowed = canStabilize(media, seconds);
+  const hint = STAB_LEVELS.find((l) => l.id === stab?.level)?.hint;
+  return (
+    <Section title="防手震">
+      {!allowed ? (
+        <p className="text-[11px] leading-relaxed text-ink-mute">{seconds > 300 ? '片段太長（超過 5 分鐘），請先分割成較短的段落再穩定。' : '這支影片目前無法分析（素材不在這台電腦，或瀏覽器不支援）。'}</p>
+      ) : (
+        <>
+          <Chips options={[{ id: 0, label: '關' }, ...STAB_LEVELS.map((l) => ({ id: l.id as number, label: l.label }))]} value={stab?.level ?? 0} onChange={(v) => (v === 0 ? (abort.current?.abort(), set(undefined)) : void run(v as StabLevel))} />
+          {busy ? (
+            <div className="mt-3 flex items-center gap-2 text-xs font-semibold text-ink-soft">
+              <Loader2 className="size-3.5 animate-spin" /> 分析畫面抖動 {Math.round((progress ?? 0) * 100)}%
+              <button className="ml-auto text-ink-mute underline" onClick={() => abort.current?.abort()}>取消</button>
+            </div>
+          ) : stab ? (
+            <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">{hint}畫面放大了約 {Math.round((stab.zoom - 1) * 100)}% 來蓋住邊緣。</p>
+          ) : (
+            <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">手持拍攝、走路時的畫面抖動可以壓平。只修上下左右的晃動，不處理旋轉；分析在你的電腦裡進行，不會上傳。</p>
+          )}
+          {stab && !busy && <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">剪掉或延長片段範圍之後，超出原本分析範圍的地方不會補償；要的話重選一次強度。</p>}
+        </>
       )}
     </Section>
   );
@@ -218,6 +271,7 @@ export function KeyframeSection({ kind, id, seek }: { kind: Kind; id: string; se
           <Button variant="secondary" size="sm" className="w-full" onClick={() => (here ? save(keys.filter((k) => k !== here)) : set({}, true))}>
             <Diamond className="size-3.5" /> {here ? '刪除這裡的關鍵影格' : '在這裡加關鍵影格'}
           </Button>
+          {here && <EaseControl ease={here.ease} last={keys.indexOf(here) === keys.length - 1} onChange={(ease) => set({ ease }, true)} />}
           {keys.length > 0 && (
             <div className="mt-3 space-y-2">
               <Slider label="水平位置" value={Math.round(now.x * 100)} min={-100} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ x: v / 100 })} />
@@ -249,6 +303,34 @@ export function KeyframeSection({ kind, id, seek }: { kind: Kind; id: string; se
         {keys.length ? '移到別的時間點調整滑桿，就會多一個關鍵影格。有關鍵影格時，「畫面」分頁的位置、大小、角度不作用。' : '例如開頭放小、結尾放大：兩個時間點各加一個，中間會平順地變化。'}
       </p>
     </Section>
+  );
+}
+
+/** 這個關鍵影格到下一個之間的變化方式，附一條小曲線預覽 */
+function EaseControl({ ease, last, onChange }: { ease: KeyframeEase | undefined; last: boolean; onChange: (e: KeyframeEase) => void }) {
+  const current = ease ?? 'inOut';
+  const hint = KEYFRAME_EASES.find((e) => e.id === current)?.hint;
+  // 曲線預覽：橫軸時間、縱軸進度；彈性會衝出 0～1，所以上下留白
+  const points = Array.from({ length: 41 }, (_, i) => `${(i / 40) * 100},${64 - (easeValue(current, i / 40) * 48 + 8)}`).join(' ');
+  return (
+    <div className="mt-3">
+      <div className="mb-1.5 text-xs font-semibold text-ink-soft">到下一個關鍵影格的變化</div>
+      <div className="flex gap-3">
+        <svg viewBox="0 0 100 64" className="h-16 w-24 shrink-0 rounded-lg bg-sunken" role="img" aria-label="變化曲線">
+          <line x1="0" y1="56" x2="100" y2="56" stroke="currentColor" strokeOpacity="0.15" />
+          <line x1="0" y1="8" x2="100" y2="8" stroke="currentColor" strokeOpacity="0.15" />
+          <polyline points={points} fill="none" stroke="var(--color-brand, #ff6a55)" strokeWidth="2.5" strokeLinejoin="round" />
+        </svg>
+        <div className="flex flex-wrap content-start gap-1">
+          {KEYFRAME_EASES.map((e) => (
+            <button key={e.id} aria-pressed={current === e.id} disabled={last} className={`rounded-lg px-2 py-1 text-[11px] font-bold transition disabled:opacity-40 ${current === e.id ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-ink'}`} onClick={() => onChange(e.id)}>
+              {e.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="mt-1.5 text-[11px] leading-relaxed text-ink-mute">{last ? '這是最後一個關鍵影格，後面沒有變化可以調。' : hint}</p>
+    </div>
   );
 }
 

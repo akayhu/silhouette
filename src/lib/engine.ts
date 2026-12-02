@@ -1,4 +1,6 @@
 import { blendOf } from './blend';
+import { stabAt } from './stabilizeCore';
+import { applyLut, lutIdsIn, lutNow, onLutsLoaded, preloadLuts } from './luts';
 import { maskedLayer, normalizeMask } from './clipMask';
 import { drawScreenEffect } from './screenFx';
 import { animPose, STILL } from './elementAnim';
@@ -12,7 +14,7 @@ import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, Overla
 import { stickerImage, prepareStickers } from './stickers';
 import { waitForReady } from './exportSupport';
 import type { DecodedFrame, FrameDecoder } from './frameDecoder';
-import { drawFilterOverlays, filterCss, resolveFilter } from './filters';
+import { drawFilterOverlays, filterCss, resolveFilter, type ClipFilter } from './filters';
 import { applyErase } from './erase';
 import { applyBeauty, isBeautyOn } from './beauty';
 import { createDenoiseChain, type DenoiseChain } from './denoise';
@@ -85,6 +87,7 @@ export class Engine {
   /** Export receives playback failures instead of silently recording missing frames/audio. */
   onError?: (error: Error) => void;
   private destroyed = false;
+  private offLuts?: () => void;
   private stalled = new WeakMap<HTMLMediaElement, number>();
 
   constructor(readonly canvas: HTMLCanvasElement, private opts: EngineOptions) {
@@ -92,6 +95,7 @@ export class Engine {
     if (!ctx) throw new Error('Canvas 2D not supported');
     this.ctx = ctx;
     this.recordDest = this.audioCtx.createMediaStreamDestination();
+    this.offLuts = onLutsLoaded(() => !this.destroyed && !this.playing && this.render());
     // canvas 用到的字型不會自動下載，先載入再重畫
     Promise.all(
       [
@@ -297,6 +301,7 @@ export class Engine {
     const images = [...this.images.values()];
     await Promise.all([
       prepareStickers(this.data.stickers.filter((s) => !s.shape && !s.effect).map((s) => s.stickerId), signal),
+      preloadLuts(lutIdsIn(this.data)),
       ...nodes.map(mediaWait),
       ...images.map((img) => waitForReady(img, ['load'],
         () => img.complete && img.naturalWidth > 0, () => img.complete && !img.naturalWidth,
@@ -558,6 +563,7 @@ export class Engine {
     if (isBeautyOn(clip.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.beauty!);
     if (clip.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.chroma);
     if (clip.cutout) el = this.cutouts.apply(clip.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))));
+    el = this.graded(el, clip.filter, sw, sh, fullW, fullH);
     const from = sourceRect(el, tf.crop);
     // 濾鏡：CSS 濾鏡處理亮度／對比／飽和等，其餘用疊加層
     const fp = resolveFilter(clip.filter);
@@ -591,11 +597,27 @@ export class Engine {
     ctx.scale(mo.scale * (tf.flipX ? -1 : 1), mo.scale * (tf.flipY ? -1 : 1));
     ctx.globalAlpha *= pose?.opacity ?? 1;
     const mask = normalizeMask(clip.mask);
+    // 防手震：放大一點蓋住邊緣，再依這一格抖動的方向往回補
+    const st = stabAt(clip.stab, clip.mediaId, clip.in + (this.time - clip.start) * clip.speed);
+    ctx.save();
+    if (st) {
+      ctx.scale(st.zoom, st.zoom);
+      ctx.translate(st.dx * dw, st.dy * dh);
+    }
     if (mask) ctx.drawImage(maskedLayer(el, from, dw, dh, mask), -dw / 2, -dh / 2, dw, dh);
     else ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
     ctx.filter = 'none';
     drawFilterOverlays(ctx, -dw / 2, -dh / 2, dw, dh, fp, this.time);
     ctx.restore();
+  }
+
+  /** 套上匯入的調色檔（.cube）；調色檔還在載入就先用原畫面，載入完成會自動重畫 */
+  private graded(el: CanvasImageSource, filter: ClipFilter | undefined, sw: number, sh: number, fullW: number, fullH: number): CanvasImageSource {
+    if (!filter?.lut) return el;
+    const lut = lutNow(filter.lut);
+    if (!lut) return el;
+    return applyLut(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), lut, filter.lutAmount ?? 1);
   }
 
   private overlaySource(o: OverlayClip): { el: CanvasImageSource; size: [number, number] } | null {
@@ -624,6 +646,7 @@ export class Engine {
     if (isBeautyOn(o.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.beauty!);
     if (o.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.chroma);
     if (o.cutout) el = this.cutouts.apply(o.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))));
+    el = this.graded(el, o.filter, sw, sh, fullW, fullH);
     const fp = resolveFilter(o.filter);
     ctx.save();
     applyClipRegion(ctx, tf.clipRegion, W, H);
@@ -639,8 +662,15 @@ export class Engine {
     ctx.globalCompositeOperation = blendOf(o.blend) ?? 'source-over';
     const from = sourceRect(el, tf.crop);
     const mask = normalizeMask(o.mask);
+    const st = stabAt(o.stab, o.mediaId, o.in + (this.time - o.start) * o.speed);
+    ctx.save();
+    if (st) {
+      ctx.scale(st.zoom, st.zoom);
+      ctx.translate(st.dx * dw, st.dy * dh);
+    }
     if (mask) ctx.drawImage(maskedLayer(el, from, dw, dh, mask), -dw / 2, -dh / 2, dw, dh);
     else ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
     ctx.filter = 'none';
     drawFilterOverlays(ctx, -dw / 2, -dh / 2, dw, dh, fp, this.time);
     ctx.restore();
@@ -658,6 +688,7 @@ export class Engine {
 
   destroy() {
     this.destroyed = true;
+    this.offLuts?.();
     this.onError = undefined;
     this.pause();
     for (const n of [...this.videos.values(), ...this.audios.values(), ...this.overlayNodes.values(), ...this.stems.values()]) {

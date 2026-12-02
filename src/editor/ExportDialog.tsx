@@ -8,7 +8,7 @@ import { supportedExportMimes } from '../lib/exportSupport';
 import { formatTime } from '../lib/format';
 import { analyzeMixLoudness, applyMixGain, type MixLoudnessResult } from '../lib/mixLoudness';
 import { checkExportOutput, type ExportCheck } from '../lib/exportCheck';
-import { DEFAULT_SETTINGS, estimateSize, needsRealtime, planTargetSize, type ExportBitrate, type ExportFps } from '../lib/offlineExport';
+import { availableCodecs, DEFAULT_SETTINGS, estimateSize, needsRealtime, planTargetSize, type ExportBitrate, type ExportCodec, type ExportFps } from '../lib/offlineExport';
 import { aspectSize } from '../lib/timeline';
 import type { ProjectData } from '../lib/types';
 import { Button, Modal, ProBadge, useToast, useUpgrade } from '../components/ui';
@@ -35,6 +35,11 @@ const FPS_OPTIONS: [ExportFps, string][] = [
   [30, '一般'],
   [60, '動作流暢'],
 ];
+const CODECS: [ExportCodec, string, string][] = [
+  ['avc', 'H.264', '最相容'],
+  ['hevc', 'H.265', '檔案約小三成'],
+  ['av1', 'AV1', '最小、較慢'],
+];
 const SETTINGS_KEY = 'export-settings';
 
 /** 記住這台裝置上次選的畫質與格數（讀不到就用預設） */
@@ -46,16 +51,17 @@ const TARGET_MB_OPTIONS: [number, string][] = [
   [100, '100 MB'],
 ];
 
-function loadSettings(): { bitrate: ExportBitrate; fps: ExportFps; targetMb: number } {
+function loadSettings(): { bitrate: ExportBitrate; fps: ExportFps; targetMb: number; codec: ExportCodec } {
   try {
-    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as { bitrate?: unknown; fps?: unknown; targetMb?: unknown } | null;
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as { bitrate?: unknown; fps?: unknown; targetMb?: unknown; codec?: unknown } | null;
     return {
+      codec: CODECS.some(([id]) => id === saved?.codec) ? (saved!.codec as ExportCodec) : 'avc',
       targetMb: TARGET_MB_OPTIONS.some(([id]) => id === saved?.targetMb) ? (saved!.targetMb as number) : 0,
       bitrate: BITRATES.some(([id]) => id === saved?.bitrate) ? (saved!.bitrate as ExportBitrate) : DEFAULT_SETTINGS.bitrate,
       fps: FPS_OPTIONS.some(([id]) => id === saved?.fps) ? (saved!.fps as ExportFps) : DEFAULT_SETTINGS.fps,
     };
   } catch {
-    return { ...DEFAULT_SETTINGS, targetMb: 0 };
+    return { ...DEFAULT_SETTINGS, targetMb: 0, codec: 'avc' };
   }
 }
 
@@ -208,8 +214,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const duration = useEditor((s) => s.data.duration);
   const aspect = useEditor((s) => s.data.aspect);
   const [quality, setQuality] = useState<Quality>(isPro ? 1080 : 720);
-  const [{ bitrate, fps, targetMb }, setSettings] = useState(loadSettings);
-  const updateSettings = (next: Partial<{ bitrate: ExportBitrate; fps: ExportFps; targetMb: number }>) =>
+  const [{ bitrate, fps, targetMb, codec }, setSettings] = useState(loadSettings);
+  const updateSettings = (next: Partial<{ bitrate: ExportBitrate; fps: ExportFps; targetMb: number; codec: ExportCodec }>) =>
     setSettings((prev) => {
       const merged = { ...prev, ...next };
       try {
@@ -242,6 +248,17 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [recording, setRecording] = useState(false);
   const mimes = supportedExportMimes();
   const data = useEditor((s) => s.data);
+  // 這個瀏覽器能編哪些影片格式；變速帶聲音的專案走即時錄製，沒得選
+  const [codecs, setCodecs] = useState<ExportCodec[]>([]);
+  const realtimeOnly = needsRealtime(data);
+  useEffect(() => {
+    let stale = false;
+    const { width, height } = aspectSize(aspect, quality);
+    void availableCodecs(width, height, { quality, bitrate: 'standard', fps }).then((found) => !stale && setCodecs(found));
+    return () => void (stale = true);
+  }, [aspect, quality, fps]);
+  /** 實際使用的格式：選的格式這個瀏覽器編不了，或走即時錄製時就是 H.264 */
+  const codecUsed: ExportCodec = !realtimeOnly && codecs.includes(codec) ? codec : 'avc';
   // 匯出前的字幕檢查：匯出後才發現字幕讀不完或疊在一起就要重來
   const captionIssues = useMemo(() => checkCaptions(data.captions, data.aspect), [data.captions, data.aspect]);
   // 匯出前的整體混音音量檢查：口白、配樂、音效個別調好音量，疊在一起之後可能還是太小聲或太吵
@@ -262,7 +279,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   // undefined＝還在檢查；null＝這個瀏覽器兩種方式都不支援
   const [mode, setMode] = useState<ExportMode | null | undefined>(undefined);
   // 檔案大小上限：換算成畫面位元率上限；壓不進去就明講，不偷偷降畫質
-  const targetPlan = useMemo(() => (targetMb > 0 && duration > 0 ? planTargetSize({ quality, bitrate, fps }, duration, targetMb * 1024 * 1024) : null), [targetMb, duration, quality, bitrate, fps]);
+  const targetPlan = useMemo(() => (targetMb > 0 && duration > 0 ? planTargetSize({ quality, bitrate, fps, codec: codecUsed }, duration, targetMb * 1024 * 1024) : null), [targetMb, duration, quality, bitrate, fps, codecUsed]);
   const previewRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -349,7 +366,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       canvas.className = 'h-full w-full object-contain';
       previewRef.current?.replaceChildren(canvas);
       const output = await exportVideo(canvas, snapshot, {
-        signal: controller.signal, quality, bitrate, fps, capBps: targetPlan?.capBps, watermark: !isPro, test,
+        signal: controller.signal, quality, bitrate, fps, codec: codecUsed, capBps: targetPlan?.capBps, watermark: !isPro, test,
         onStage: setStage, onProgress: setProgress, onStep: (next) => {
           setStep(next);
           if (next === 'record') setRecording(true);
@@ -447,6 +464,16 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             })}
           </div>
           <Segmented label="畫質" value={bitrate} options={BITRATES} onChange={(v) => updateSettings({ bitrate: v })} />
+          {codecs.length > 1 && !realtimeOnly && (
+            <>
+              <Segmented label="影片格式" value={codec} options={CODECS.filter(([id]) => codecs.includes(id))} onChange={(v) => updateSettings({ codec: v })} />
+              {codec !== 'avc' && (
+                <p className="mt-2 text-xs leading-relaxed text-ink-mute">
+                  {codec === 'hevc' ? 'H.265' : 'AV1'} 同樣畫質檔案比較小，但部分舊手機、Windows 電腦或社群平台可能不能播放；不確定就用 H.264。這個瀏覽器編不出來時會自動改回 H.264。
+                </p>
+              )}
+            </>
+          )}
           <Segmented label="每秒格數" value={fps} options={FPS_OPTIONS.map(([id, hint]) => [id, `${id} 格`, hint])} onChange={(v) => updateSettings({ fps: v })} />
           <Segmented label="檔案大小上限" value={targetMb} options={TARGET_MB_OPTIONS.map(([id, label]) => [id, label])} onChange={(v) => updateSettings({ targetMb: v })} />
           {targetPlan && !targetPlan.feasible ? (
@@ -455,7 +482,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             </p>
           ) : (
             <p className="mt-2 text-xs text-ink-mute tabular-nums">
-              檔案最大約 {formatSize(targetPlan ? targetPlan.estimate : estimateSize({ quality, bitrate, fps }, duration))}
+              檔案最大約 {formatSize(targetPlan ? targetPlan.estimate : estimateSize({ quality, bitrate, fps, codec: codecUsed }, duration))}
               {targetPlan?.capBps ? `（已為了壓進 ${targetMb} MB 調低畫質）` : ''}，畫面變化少的影片會小很多。
             </p>
           )}

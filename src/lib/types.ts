@@ -205,6 +205,10 @@ export interface VideoClip {
   anim?: ElementAnim;
   /** 變聲效果 */
   voice?: VoiceEffect;
+  /** 音量關鍵影格（時間是素材秒數） */
+  volEnv?: import('./volumeEnv').VolPoint[];
+  /** 套用縮時前的音量，還原時用 */
+  timelapse?: { volume: number };
 }
 
 /** 音訊軌可自由擺放 */
@@ -228,6 +232,8 @@ export interface AudioClip {
   role?: 'template';
   /** 變聲效果 */
   voice?: VoiceEffect;
+  /** 音量關鍵影格（時間是素材秒數） */
+  volEnv?: import('./volumeEnv').VolPoint[];
 }
 
 export type CaptionAnimation = 'none' | 'fade' | 'pop' | 'typewriter' | 'slide' | 'karaoke';
@@ -386,6 +392,8 @@ export interface Marker {
   id: string;
   time: number;
   label?: string;
+  /** 當作章節（匯出章節時間戳用） */
+  chapter?: boolean;
 }
 
 /** 影片封面：從影片挑一格畫面（或用一張圖片），再加上封面標題 */

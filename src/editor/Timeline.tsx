@@ -11,6 +11,9 @@ import { fadeFromDrag } from '../lib/fade';
 import { AudioWave, VideoWave } from './AudioWave';
 import { audioCategoryOf, captionLanes, captionTrackKey, clipLength, compactLanes, layoutMain, MIN_CLIP, moveMainClip, overlayEnd, overlayLaneCount, placeOverlayLane, trackLabel, trackOf } from '../lib/timeline';
 import { formatTime } from '../lib/format';
+import { copyStyle, pasteStyle, type CopiedStyle } from '../lib/clipStyle';
+import { useToast } from '../components/ui';
+import { ensureUnlocked } from './locks';
 import type { AudioClip, Caption, Marker, TrackKey } from '../lib/types';
 import { stickerDef, stickerUrl } from '../lib/stickers';
 import { useEditor, type SelItem } from './store';
@@ -68,6 +71,9 @@ function TrimIcon({ side }: { side: TrimSide }) {
     </svg>
   );
 }
+
+/** 複製屬性的暫存（換專案也不用清，只在這一頁有效） */
+let copiedStyle: CopiedStyle | null = null;
 
 export function Timeline({ height, seek, split, trim, remove, togglePlay, onCover, addMarker, duplicate, freeze, snapshot, copy, paste }: { height: number; seek: (t: number) => void; split: () => void; trim: (side: TrimSide) => void; remove: () => void; togglePlay: () => void; onCover: () => void; addMarker: () => void; duplicate: () => void; freeze: () => void; snapshot: () => void; copy: () => void; paste: (() => void) | null }) {
   const coverThumb = useEditor((s) => s.data.cover?.thumb);
@@ -471,6 +477,22 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     if (item && !useEditor.getState().selected.some((s) => s.id === item.id)) select(item);
     setMenu({ x: e.clientX, y: e.clientY, item });
   };
+  const toast = useToast();
+  const copyLook = (item: SelItem) => {
+    const style = copyStyle(useEditor.getState().data, item);
+    if (!style) return;
+    copiedStyle = style;
+    toast('已複製屬性：選其他片段按右鍵「貼上屬性」', 'success');
+  };
+  const pasteLook = () => {
+    if (!copiedStyle) return;
+    const { data, selected, commit } = useEditor.getState();
+    const targets = selected.filter((s) => (s.type === 'clip' || s.type === 'overlay') && ensureUnlocked(trackOf(s, data)));
+    if (!targets.length) return toast('請先選取要貼上的片段', 'info');
+    const result = pasteStyle(data, copiedStyle, targets);
+    if (result.count) commit(() => result.data);
+    toast(`已把屬性貼到 ${result.count} 個片段`, 'success');
+  };
   const menuItems = (item: SelItem | null): MenuItem[] => {
     const pasteItem = { label: '貼上', hint: '⌘V', disabled: !paste, run: () => paste?.() };
     if (!item) return [pasteItem, { label: '在播放頭加標記', hint: 'M', run: addMarker }];
@@ -480,6 +502,12 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
       pasteItem,
       { label: '重複', hint: '⌘D', run: duplicate },
       ...(item.type === 'clip' ? [{ label: '定格目前畫面', run: freeze }] : []),
+      ...(item.type === 'clip' || item.type === 'overlay'
+        ? [
+            { label: '複製屬性（濾鏡、位置、去背…）', run: () => copyLook(item) },
+            { label: '貼上屬性到選取的片段', disabled: !copiedStyle, run: pasteLook },
+          ]
+        : []),
       { label: '刪除', hint: 'Delete', run: remove },
     ];
   };
@@ -1046,11 +1074,11 @@ function Ruler({
             <button
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => onMarkerClick(m, e)}
-              title={formatTime(m.time)}
-              aria-label={`標記 ${formatTime(m.time)}`}
+              title={`${m.chapter ? '章節：' : ''}${m.label ? m.label + ' ' : ''}${formatTime(m.time)}`}
+              aria-label={`${m.chapter ? '章節' : '標記'} ${m.label ?? ''} ${formatTime(m.time)}`}
               className="block cursor-pointer"
             >
-              <svg viewBox="0 0 12 14" className={`h-3.5 w-3 drop-shadow-sm transition ${active ? 'text-brand' : 'text-sun group-hover/marker:text-brand'}`} fill="currentColor" aria-hidden>
+              <svg viewBox="0 0 12 14" className={`h-3.5 w-3 drop-shadow-sm transition ${active ? 'text-brand' : m.chapter ? 'text-ink' : 'text-sun group-hover/marker:text-brand'}`} fill="currentColor" aria-hidden>
                 <path d="M1 0h9.3a1 1 0 0 1 .8 1.6L8 6l3.1 4.4a1 1 0 0 1-.8 1.6H1z" />
               </svg>
             </button>

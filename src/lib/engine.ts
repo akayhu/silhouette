@@ -11,6 +11,7 @@ import { applyChroma } from './chroma';
 import { cropRect, poseAt } from './pose';
 import { vocalsMedia } from './vocals';
 import { drawBackdrop } from './backdrop';
+import { volumeAt } from './volumeEnv';
 import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
 import { stickerImage, prepareStickers } from './stickers';
 import { waitForReady } from './exportSupport';
@@ -357,9 +358,10 @@ export class Engine {
       const fade = active.length === 2 ? (i === 0 ? 1 - p : p) : 1;
       const source = c.in + (t - c.start) * c.speed;
       const stem = this.stems.get(slotKey(c));
-      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade, c.denoise?.strength ?? 0, false, c.voice);
+      const env = volumeAt(c.volEnv, source);
+      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice);
       if (stem) {
-        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade, c.denoise?.strength ?? 0, false, c.voice);
+        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice);
         playingStems.add(stem);
       }
       used.add(slotKey(c));
@@ -397,7 +399,7 @@ export class Engine {
         const fade = Math.min(1, a.fadeIn ? local / a.fadeIn : 1, a.fadeOut ? (len - local) / a.fadeOut : 1);
         const isMusic = audioCategoryOf(this.mediaById.get(a.mediaId)) === 'music';
         const duck = isMusic ? duckGainAt(this.voiceRanges, t, duckAmountOf(this.data)) : 1;
-        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck, a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice);
+        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice);
       } else if (!node.el.paused) node.el.pause();
     }
   }

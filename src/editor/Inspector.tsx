@@ -22,6 +22,10 @@ import { ShapeFields } from './ShapeControls';
 import { FontSelect } from './FontSelect';
 import { AnimationSection } from './AnimationSection';
 import { VoiceEffectPicker } from './VoiceEffectPicker';
+import { VolumeEnvelope } from './VolumeEnvelope';
+import { MarkerInspector } from './MarkerInspector';
+import { ensureUnlocked } from './locks';
+import { applyTimelapse, clearTimelapse, lapseBlocked, LAPSES } from '../lib/timelapse';
 import { useClipTabs } from './ClipTabs';
 import { useEditor } from './store';
 import { TranslationField } from './TranslationField';
@@ -230,6 +234,33 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
           <>
             <Section title="變速">
               <Chips options={SPEEDS.map((s) => ({ id: s, label: `${s}x` }))} value={clip.speed} onChange={(speed) => commit((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, speed } : c)) }))} />
+              <div className="mt-3">
+                <div className="mb-1 text-xs font-semibold text-ink-soft">縮時（快轉並靜音）</div>
+                <div className="flex gap-1.5">
+                  {LAPSES.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      aria-pressed={clip.timelapse !== undefined && clip.speed === n}
+                      onClick={() => {
+                        const why = lapseBlocked(clip, n);
+                        if (why) return toast(why, 'info');
+                        if (!ensureUnlocked('main')) return;
+                        commit((d) => applyTimelapse(d, clip.id, n));
+                      }}
+                      className={`flex-1 rounded-xl border-2 py-1.5 text-xs font-bold transition ${clip.timelapse !== undefined && clip.speed === n ? 'border-brand bg-brand/10 text-brand' : 'border-line text-ink-soft hover:border-brand/40'}`}
+                    >
+                      {n} 倍
+                    </button>
+                  ))}
+                  {clip.timelapse && (
+                    <button type="button" onClick={() => ensureUnlocked('main') && commit((d) => clearTimelapse(d, clip.id))} className="rounded-xl border-2 border-line px-3 py-1.5 text-xs font-bold text-ink-soft hover:border-brand/40">
+                      還原
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">縮時會讓片段變短並靜音，還原會回到原速和原音量。畫面不做補幀混合，快動作會比較跳。</p>
+              </div>
               <CurveControls clip={clip} />
               <ReverseButton key={clip.id} clip={clip} media={m} />
             </Section>
@@ -242,6 +273,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
               <VoiceEffectPicker value={clip.voice} onChange={(voice) => commit((d) => ({ ...d, clips: d.clips.map((c) => (c.id === clip.id ? { ...c, voice } : c)) }))} />
               <DetachAudio key={clip.id} clip={clip} media={m} />
             </Section>
+            <VolumeEnvelope kind="clip" id={clip.id} />
             <VocalsSection key={clip.id} clip={clip} media={m} />
           </>
         )}
@@ -294,6 +326,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
           <Slider label="音量" value={Math.round(a.volume * 100)} min={0} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => live((d) => ({ ...d, audio: d.audio.map((x) => (x.id === a.id ? { ...x, volume: v / 100 } : x)) }))} />
           <VoiceEffectPicker value={a.voice} onChange={(voice) => commit((d) => ({ ...d, audio: d.audio.map((x) => (x.id === a.id ? { ...x, voice } : x)) }))} />
         </Section>
+        <VolumeEnvelope kind="audio" id={a.id} />
         <AudioExtras key={a.id} clip={a} media={m} />
         <Section title="淡入淡出">
           <div className="space-y-3">
@@ -309,6 +342,8 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
       </div>
     );
   }
+
+  if (selection.type === 'marker') return <MarkerInspector id={selection.id} />;
 
   const c = data.captions.find((x) => x.id === selection.id);
   if (!c) return null;

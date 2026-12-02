@@ -1,4 +1,5 @@
 import { normalizeFix } from './cutoutFix.ts';
+import { normalizeEnv } from './volumeEnv.ts';
 import type { ProjectData } from './types';
 
 /**
@@ -69,7 +70,7 @@ export function cleanData(raw: unknown): ProjectData {
   data.duration = Number.isFinite(data.duration) ? data.duration : 0;
   // 片段的調色檔只能是本機調色檔 id；強度收斂到 0～1
   const cleanFilter = (c: Record<string, unknown>) => {
-    const out = cleanFix(cleanStab(c));
+    const out = cleanEnv(cleanFix(cleanStab(c)));
     const f = out.filter;
     if (!isObject(f) || f.lut === undefined) return out;
     const { lut, lutAmount, ...rest } = f;
@@ -78,6 +79,7 @@ export function cleanData(raw: unknown): ProjectData {
   };
   data.clips = (data.clips as Record<string, unknown>[]).map(cleanFilter);
   data.overlays = (data.overlays as Record<string, unknown>[]).map(cleanFilter);
+  data.audio = (data.audio as Record<string, unknown>[]).map(cleanEnv);
   data.media = (data.media as Record<string, unknown>[]).map((m) => {
     if (!safeId(m.id)) throw new Error('專案檔的內容不完整');
     const url = typeof m.url === 'string' && m.url.startsWith('/music/') && !m.url.includes('..') ? m.url : '';
@@ -90,6 +92,13 @@ export function cleanData(raw: unknown): ProjectData {
 }
 
 /** 去背修飾的筆劃：數字收斂到合理範圍，格式不對就丟掉 */
+function cleanEnv(c: Record<string, unknown>): Record<string, unknown> {
+  if (c.volEnv === undefined) return c;
+  const env = normalizeEnv(c.volEnv);
+  const { volEnv: _drop, ...rest } = c;
+  return env ? { ...rest, volEnv: env } : rest;
+}
+
 function cleanFix(c: Record<string, unknown>): Record<string, unknown> {
   if (c.cutoutFix === undefined) return c;
   const fixed = normalizeFix(c.cutoutFix as never);

@@ -22,6 +22,7 @@ export type { ExportBitrate, ExportCodec, ExportFps, ExportSettings, TargetPlan 
 /** 匯出進行到哪一步：準備素材 → 混合聲音 → 算圖編碼（或即時錄製）→ 封裝檢查 */
 export type ExportStep = 'prepare' | 'audio' | 'frames' | 'record' | 'finish';
 
+import { rampSamples, volumeAt } from './volumeEnv';
 import { exportCheckpoints, fromStored, MAX_CHECKPOINT_BYTES, toStored, type StoredChunk } from './exportCheckpoint';
 
 export interface ExportReporter {
@@ -207,6 +208,15 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
       (c.end - c.start) * c.speed,
       c.speed,
       (g) => {
+        if (c.volEnv) {
+          const len = c.end - c.start;
+          rampSamples(g, c.start, len, (local) => {
+            const fi = fadeIn > 0 ? Math.min(1, local / fadeIn) : 1;
+            const fo = fadeOut > 0 ? Math.min(1, (len - local) / fadeOut) : 1;
+            return c.volume * Math.max(0, Math.min(fi, fo)) * volumeAt(c.volEnv, (stem ? Math.max(0, c.in - c.vocals!.from) : c.in) + local * c.speed);
+          });
+          return;
+        }
         g.setValueAtTime(fadeIn > 0 ? 0 : c.volume, c.start);
         if (fadeIn > 0) g.linearRampToValueAtTime(c.volume, c.start + fadeIn);
         if (fadeOut > 0) {
@@ -244,12 +254,15 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
         const STEP = 0.15;
         for (let local = 0; local <= len; local += STEP) {
           const tAbs = a.start + local;
-          const v = a.volume * Math.max(0, fadeAt(local)) * duckGainAt(voiceRanges, tAbs, duckAmount);
+          const v = a.volume * Math.max(0, fadeAt(local)) * duckGainAt(voiceRanges, tAbs, duckAmount) * volumeAt(a.volEnv, a.in + local * (a.speed ?? 1));
           if (local === 0) g.setValueAtTime(v, tAbs);
           else g.linearRampToValueAtTime(v, tAbs);
         }
-        const v = a.volume * Math.max(0, fadeAt(len)) * duckGainAt(voiceRanges, a.start + len, duckAmount);
+        const v = a.volume * Math.max(0, fadeAt(len)) * duckGainAt(voiceRanges, a.start + len, duckAmount) * volumeAt(a.volEnv, a.in + len * (a.speed ?? 1));
         g.linearRampToValueAtTime(v, a.start + len);
+      } else if (a.volEnv) {
+        const fadeAt = (local: number) => Math.min(1, a.fadeIn ? local / Math.min(a.fadeIn, len) : 1, a.fadeOut ? (len - local) / a.fadeOut : 1);
+        rampSamples(g, a.start, len, (local) => a.volume * Math.max(0, fadeAt(local)) * volumeAt(a.volEnv, a.in + local * (a.speed ?? 1)));
       } else {
         g.setValueAtTime(a.fadeIn ? 0 : a.volume, a.start);
         if (a.fadeIn) g.linearRampToValueAtTime(a.volume, a.start + Math.min(a.fadeIn, len));

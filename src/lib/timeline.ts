@@ -304,6 +304,8 @@ export const strip = (p: PlacedClip): VideoClip => ({
   mask: p.mask,
   stab: p.stab,
   cutoutFix: p.cutoutFix,
+  volEnv: p.volEnv,
+  timelapse: p.timelapse,
 });
 
 type Range = [number, number];

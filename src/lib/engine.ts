@@ -1,3 +1,5 @@
+import { blendOf } from './blend';
+import { maskedLayer, normalizeMask } from './clipMask';
 import { drawScreenEffect } from './screenFx';
 import { animPose, STILL } from './elementAnim';
 import { drawShape } from './shapes';
@@ -30,6 +32,8 @@ export interface EngineOptions {
   /** true：聲音送到喇叭（預覽）；false：只送到錄製串流（匯出） */
   speakers: boolean;
   watermark: boolean;
+  /** 預覽用：有代理檔的影片改播代理檔（匯出一律用原檔） */
+  proxy?: boolean;
 }
 
 const DRIFT_PLAYING = 0.3;
@@ -114,9 +118,14 @@ export class Engine {
     if (!this.playing) this.render();
   }
 
+  /** 播放器實際要載入的網址：預覽時有代理檔就用代理檔 */
+  private playUrl(m: MediaItem) {
+    return this.opts.proxy && m.kind === 'video' && m.proxy ? m.proxy : m.url;
+  }
+
   setData(data: ProjectData) {
     // 素材網址換了（例如重新提供本機素材）：拿掉舊的播放器，下面會用新網址重建
-    const changed = new Set(data.media.filter((m) => this.mediaById.has(m.id) && this.mediaById.get(m.id)!.url !== m.url).map((m) => m.id));
+    const changed = new Set(data.media.filter((m) => this.mediaById.has(m.id) && this.playUrl(this.mediaById.get(m.id)!) !== this.playUrl(m)).map((m) => m.id));
     if (changed.size) {
       const drop = (map: Map<string, MediaNode>, test: (key: string) => boolean) => {
         for (const [key, node] of map) {
@@ -141,7 +150,7 @@ export class Engine {
     for (const c of this.placed) {
       const m = byId.get(c.mediaId);
       const key = slotKey(c);
-      if (m?.kind === 'video' && m.url && !this.videos.has(key)) this.videos.set(key, this.mediaNode('video', m.url, true));
+      if (m?.kind === 'video' && m.url && !this.videos.has(key)) this.videos.set(key, this.mediaNode('video', this.playUrl(m), true));
       const stem = vocalsMedia(c, data.media);
       const current = this.stems.get(key);
       if (current && current.el.src !== stem?.url) {
@@ -174,7 +183,7 @@ export class Engine {
     }
     for (const o of data.overlays ?? []) {
       const m = byId.get(o.mediaId);
-      if (m?.kind === 'video' && m.url && !this.overlayNodes.has(o.id)) this.overlayNodes.set(o.id, this.mediaNode('video', m.url));
+      if (m?.kind === 'video' && m.url && !this.overlayNodes.has(o.id)) this.overlayNodes.set(o.id, this.mediaNode('video', this.playUrl(m)));
     }
     for (const [id, node] of this.overlayNodes) {
       if (!(data.overlays ?? []).some((o) => o.id === id)) {
@@ -280,7 +289,7 @@ export class Engine {
   async ready(signal?: AbortSignal) {
     const nodes = [...this.videos.values(), ...this.overlayNodes.values(), ...this.audios.values(), ...this.stems.values()];
     const mediaWait = ({ el }: MediaNode) => {
-      const item = this.data.media.find((m) => new URL(m.url, document.baseURI).href === el.src);
+      const item = this.data.media.find((m) => [m.url, m.proxy].some((u) => u && new URL(u, document.baseURI).href === el.src));
       return waitForReady(el, ['canplay', 'seeked', 'loadeddata'],
         () => el.readyState >= 3 && !el.seeking, () => !!el.error,
         `素材「${item?.name ?? '影音'}」`, signal);
@@ -581,7 +590,9 @@ export class Engine {
     ctx.globalAlpha *= an.alpha;
     ctx.scale(mo.scale * (tf.flipX ? -1 : 1), mo.scale * (tf.flipY ? -1 : 1));
     ctx.globalAlpha *= pose?.opacity ?? 1;
-    ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
+    const mask = normalizeMask(clip.mask);
+    if (mask) ctx.drawImage(maskedLayer(el, from, dw, dh, mask), -dw / 2, -dh / 2, dw, dh);
+    else ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
     ctx.filter = 'none';
     drawFilterOverlays(ctx, -dw / 2, -dh / 2, dw, dh, fp, this.time);
     ctx.restore();
@@ -624,7 +635,12 @@ export class Engine {
     ctx.globalAlpha *= an.alpha;
     ctx.scale(tf.flipX ? -1 : 1, tf.flipY ? -1 : 1);
     ctx.filter = filterCss(fp) || 'none';
-    ctx.drawImage(el, ...sourceRect(el, tf.crop), -dw / 2, -dh / 2, dw, dh);
+    // 混合模式只影響這個疊加片段怎麼和下面的畫面合成
+    ctx.globalCompositeOperation = blendOf(o.blend) ?? 'source-over';
+    const from = sourceRect(el, tf.crop);
+    const mask = normalizeMask(o.mask);
+    if (mask) ctx.drawImage(maskedLayer(el, from, dw, dh, mask), -dw / 2, -dh / 2, dw, dh);
+    else ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
     ctx.filter = 'none';
     drawFilterOverlays(ctx, -dw / 2, -dh / 2, dw, dh, fp, this.time);
     ctx.restore();

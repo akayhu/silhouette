@@ -61,6 +61,7 @@ export function cleanData(raw: unknown): ProjectData {
     const url = typeof m.url === 'string' && m.url.startsWith('/music/') && !m.url.includes('..') ? m.url : '';
     const out: Record<string, unknown> = { ...m, url: m.local ? `local:${m.id}` : url };
     if (!dataImage(out.thumb)) delete out.thumb;
+    delete out.proxy;
     return out;
   });
   return data as unknown as ProjectData;

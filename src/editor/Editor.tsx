@@ -11,12 +11,13 @@ import type { Aspect, MediaItem } from '../lib/types';
 import { Button, Logo, notify, useToast } from '../components/ui';
 import { useEditor } from './store';
 import { Preview } from './Preview';
+import { cancelProxies, ensureProxies } from '../lib/proxy';
 import { SmallScreenNotice } from './SmallScreenNotice';
 import { useToolNav } from './toolNav';
 import { ToolTabs } from './ToolTabs';
 import { Timeline } from './Timeline';
 import { Inspector } from './Inspector';
-import { MediaPanel } from './panels/MediaPanel';
+import { MediaPanel, patchMedia } from './panels/MediaPanel';
 import { MusicPanel } from './panels/MusicPanel';
 import { TextPanel } from './panels/TextPanel';
 import { TranscriptPanel } from './panels/TranscriptPanel';
@@ -97,6 +98,13 @@ export default function Editor() {
   useEffect(() => {
     if (backdropRequest) setTab('filter');
   }, [backdropRequest]);
+  // 高解析度影片在背景轉成預覽用的小檔（匯出仍用原檔）
+  const mediaList = useEditor((s) => s.data.media);
+  useEffect(() => {
+    if (!loaded) return;
+    ensureProxies(mediaList, (mediaId, proxy) => patchMedia(new Map([[mediaId, { proxy }]])));
+  }, [loaded, mediaList]);
+  useEffect(() => () => cancelProxies(), []);
   const canUndo = useEditor((s) => s.past.length > 0);
   const canRedo = useEditor((s) => s.future.length > 0);
   const undo = useEditor((s) => s.undo);
@@ -105,7 +113,7 @@ export default function Editor() {
   // 建立播放引擎（換比例時重建畫布尺寸即可）
   useEffect(() => {
     if (!loaded || !canvasRef.current) return;
-    const engine = new Engine(canvasRef.current, { speakers: true, watermark: user?.plan !== 'pro' });
+    const engine = new Engine(canvasRef.current, { speakers: true, watermark: user?.plan !== 'pro', proxy: true });
     engine.onTime = (t) => useEditor.getState().setTime(t);
     engine.onEnded = () => useEditor.getState().setPlaying(false);
     engine.setData(useEditor.getState().data);

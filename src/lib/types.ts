@@ -72,6 +72,8 @@ export interface MediaItem {
   beat?: { bpm: number; offset: number };
   /** 本機素材：檔案只存在使用者的裝置，帳戶裡只記檔名與大小（換裝置時用來配對重新提供的檔案） */
   local?: { fileName: string; size: number; type: string };
+  /** 預覽用的小尺寸代理檔（只在這次開啟有效的本機網址，不存進專案；匯出一律用原檔） */
+  proxy?: string;
 }
 
 export type EraseMode = 'fill' | 'blur' | 'mosaic';
@@ -161,6 +163,8 @@ export interface ClipDenoise {
 export type ClipMotion = 'none' | 'zoomIn' | 'zoomOut' | 'punch' | 'shake';
 
 export interface VideoClip {
+  /** 遮罩：只露出畫面的一塊 */
+  mask?: import('./clipMask').ClipMask;
   id: string;
   mediaId: string;
   in: number;
@@ -277,6 +281,10 @@ export type StickerAnimation = 'none' | 'pop' | 'bounce' | 'wobble' | 'pulse' | 
 /** 疊加在主軌上方的影片／圖片（畫中畫）。lane 越大越上層 */
 export interface OverlayClip {
   id: string;
+  /** 混合模式；沒有 = 正常 */
+  blend?: import('./blend').BlendMode;
+  /** 遮罩：只露出畫面的一塊 */
+  mask?: import('./clipMask').ClipMask;
   mediaId: string;
   start: number;
   in: number;

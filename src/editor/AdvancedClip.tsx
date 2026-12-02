@@ -1,7 +1,9 @@
 import { Diamond, Loader2, Palette, Trash2, X } from 'lucide-react';
 import { create } from 'zustand';
 import { Button, useToast } from '../components/ui';
+import { BLEND_MODES, blendOf, type BlendMode } from '../lib/blend';
 import { DEFAULT_CHROMA } from '../lib/chroma';
+import { DEFAULT_MASK, MASK_SHAPES, normalizeMask, withShape, type ClipMask } from '../lib/clipMask';
 import { formatTime, uid } from '../lib/format';
 import { saveLocalFile } from '../lib/localMedia';
 import { basePose, cropToRatio, keyframeNear, MAX_CROP, NO_CROP, poseAt, setKeyframe, type Pose } from '../lib/pose';
@@ -65,6 +67,63 @@ export function CropSection({ kind, id }: { kind: Kind; id: string }) {
           <Slider key={key} label={`${label}邊裁掉`} value={Math.round(crop[key] * 100)} min={0} max={MAX_CROP * 100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ ...crop, [key]: v / 100 })} />
         ))}
       </div>
+    </Section>
+  );
+}
+
+/** 遮罩：只露出畫面的一塊（圓形、矩形、漸層），可羽化、反向 */
+export function MaskSection({ kind, id }: { kind: Kind; id: string }) {
+  const { item } = useItem(kind, id);
+  const { commit, live, checkpoint } = useEditor.getState();
+  if (!item) return null;
+  const mask = normalizeMask(item.mask);
+  const set = (next: ClipMask | undefined, record = false) => (record ? commit : live)(patchItem(kind, id, (c) => ({ ...c, mask: next })));
+  const shapeHint = MASK_SHAPES.find((s) => s.id === mask?.shape)?.hint;
+  const change = (patch: Partial<ClipMask>) => set({ ...mask!, ...patch });
+  return (
+    <Section title="遮罩">
+      <Chips
+        options={[{ id: 'none', label: '無' }, ...MASK_SHAPES.map((s) => ({ id: s.id, label: s.label }))]}
+        value={mask?.shape ?? 'none'}
+        onChange={(id) => set(id === 'none' ? undefined : withShape(mask, id as ClipMask['shape']), true)}
+      />
+      {mask ? (
+        <div className="mt-3 space-y-2">
+          <p className="text-[11px] leading-relaxed text-ink-mute">{shapeHint}</p>
+          <Slider label="水平位置" value={Math.round(mask.x * 100)} min={-50} max={50} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => change({ x: v / 100 })} />
+          <Slider label="垂直位置" value={Math.round(mask.y * 100)} min={-50} max={50} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => change({ y: v / 100 })} />
+          {mask.shape !== 'linear' && (
+            <>
+              <Slider label="寬度" value={Math.round(mask.w * 100)} min={5} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => change({ w: v / 100 })} />
+              <Slider label="高度" value={Math.round(mask.h * 100)} min={5} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => change({ h: v / 100 })} />
+            </>
+          )}
+          <Slider label="角度" value={Math.round(mask.rotation)} min={-180} max={180} format={(v) => `${v}°`} onStart={checkpoint} onChange={(v) => change({ rotation: v })} />
+          <Slider label="邊緣柔化" value={Math.round(mask.feather)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => change({ feather: v })} />
+          {mask.shape === 'rect' && <Slider label="圓角" value={Math.round(mask.round)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => change({ round: v })} />}
+          <label className="flex items-center gap-2 pt-1 text-xs font-bold">
+            <input type="checkbox" className="accent-brand" checked={mask.invert} onChange={(e) => set({ ...mask, invert: e.target.checked }, true)} />
+            反向（露出遮罩以外的部分）
+          </label>
+        </div>
+      ) : (
+        <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">只露出畫面的一塊，其他地方變透明。{kind === 'overlay' ? '露出下面的主軌畫面。' : '露出背景。'}</p>
+      )}
+    </Section>
+  );
+}
+
+/** 疊加片段的混合模式：光暈、紋理、粒子素材疊上去的合成方式 */
+export function BlendSection({ id }: { id: string }) {
+  const { item } = useItem('overlay', id);
+  const { commit } = useEditor.getState();
+  if (!item) return null;
+  const blend = blendOf((item as OverlayClip).blend);
+  const set = (next: BlendMode | undefined) => commit(patchItem('overlay', id, (c) => ({ ...c, blend: next }) as OverlayClip));
+  return (
+    <Section title="混合模式">
+      <Chips options={[{ id: 'normal', label: '正常' }, ...BLEND_MODES.map((b) => ({ id: b.id, label: b.label }))]} value={blend ?? 'normal'} onChange={(v) => set(v === 'normal' ? undefined : (v as BlendMode))} />
+      <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">{blend ? BLEND_MODES.find((b) => b.id === blend)?.hint : '直接蓋在下面的畫面上。換成「濾色」之類的模式，素材的黑色或白色會融進畫面。'}</p>
     </Section>
   );
 }

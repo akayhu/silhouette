@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useProxyJobs } from '../../lib/proxy';
 import { isMissing, isOnServer, moveToDevice, relinkFiles, saveLocalFile, storageUsage } from '../../lib/localMedia';
 import { AlertTriangle, Film, HardDrive, ImageIcon, Layers, Loader2, Music, Plus, Sparkles, Trash2, UploadCloud } from 'lucide-react';
 import { formatTime, uid } from '../../lib/format';
@@ -322,6 +323,7 @@ export function MediaPanel() {
                 {m.origin === 'tts' ? '朗讀配音' : m.origin === 'library' ? '音樂庫' : m.kind === 'video' ? '影片' : m.kind === 'image' ? '圖片' : '音訊'}
                 {used.has(m.id) && <span className="ml-1 rounded bg-mint-soft px-1 font-bold text-mint">使用中</span>}
                 {isMissing(m) && <span className="ml-1 rounded bg-brand-soft px-1 font-bold text-brand">需重新提供</span>}
+                <ProxyTag media={m} />
               </div>
             </div>
             <button onClick={() => removeMedia(m)} className="rounded-lg p-1.5 text-ink-mute opacity-0 transition group-hover:opacity-100 hover:bg-red-50 hover:text-red-600" aria-label="移除素材">
@@ -355,6 +357,24 @@ export function MediaPanel() {
   );
 }
 
+/** 高解析度影片的預覽代理檔狀態：背景轉檔中、或已經加速 */
+function ProxyTag({ media }: { media: MediaItem }) {
+  const job = useProxyJobs((s) => s.jobs[media.id]);
+  if (job) {
+    return (
+      <span className="ml-1 rounded bg-sunken px-1 font-bold text-ink-soft" title="高解析度影片正在背景轉成預覽用的小檔，讓拖曳和跳轉更順；匯出仍然用原檔，畫質不變。">
+        {job.state === 'queued' ? '等待預覽加速' : `預覽加速中 ${Math.round(job.progress * 100)}%`}
+      </span>
+    );
+  }
+  if (!media.proxy) return null;
+  return (
+    <span className="ml-1 rounded bg-sunken px-1 font-bold text-ink-soft" title="預覽播放的是轉好的小檔，拖曳和跳轉更順；匯出仍然用原檔，畫質不變。">
+      預覽已加速
+    </span>
+  );
+}
+
 function formatBytes(n: number) {
   if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
   if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`;
@@ -362,10 +382,10 @@ function formatBytes(n: number) {
 }
 
 /**
- * 換掉素材的網址（重新提供素材、移到這台裝置）：不算一個編輯動作，
+ * 換掉素材的網址（重新提供素材、移到這台裝置、接上預覽代理檔）：不算一個編輯動作，
  * 復原紀錄裡的舊版本也一起換，按復原不會又變回找不到或指回伺服器。
  */
-function patchMedia(changes: Map<string, { url: string; local?: MediaItem['local'] }>) {
+export function patchMedia(changes: Map<string, Pick<Partial<MediaItem>, 'url' | 'local' | 'proxy'>>) {
   if (!changes.size) return;
   const patch = (d: ProjectData) =>
     d.media.some((m) => changes.has(m.id)) ? { ...d, media: d.media.map((m) => (changes.has(m.id) ? { ...m, ...changes.get(m.id) } : m)) } : d;

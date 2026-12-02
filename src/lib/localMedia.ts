@@ -106,10 +106,35 @@ export async function readLocalFile(id: string): Promise<StoredFile | null> {
   }
 }
 
-/** 存到帳戶前：本機素材的網址換成 local:id（本機網址只在這次開啟有效，也不該存到伺服器） */
+/** 預覽代理檔存在同一個素材庫，用 proxy:素材id 當名稱 */
+const PROXY_PREFIX = 'proxy:';
+
+/** 存到帳戶前：本機素材的網址換成 local:id（本機網址只在這次開啟有效，也不該存到伺服器）；預覽代理檔網址同樣只在這次有效 */
 export function persistableData(d: ProjectData): ProjectData {
-  if (!d.media.some((m) => m.local)) return d;
-  return { ...d, media: d.media.map((m) => (m.local ? { ...m, url: LOCAL_PREFIX + m.id } : m)) };
+  if (!d.media.some((m) => m.local || m.proxy)) return d;
+  return {
+    ...d,
+    media: d.media.map((m) => {
+      const { proxy: _proxy, ...rest } = m;
+      return m.local ? { ...rest, url: LOCAL_PREFIX + m.id } : rest;
+    }),
+  };
+}
+
+/** 存下預覽代理檔，回傳可以播放的網址 */
+export async function saveProxy(id: string, blob: Blob): Promise<string> {
+  const key = PROXY_PREFIX + id;
+  await run<void>('readwrite', (store) => store.put({ id: key, blob, name: key, size: blob.size, type: blob.type, savedAt: Date.now() } satisfies StoredFile));
+  return register(key, blob);
+}
+
+/** 這個素材已經有預覽代理檔的話，回傳它的網址 */
+export async function loadProxy(id: string): Promise<string | undefined> {
+  const key = PROXY_PREFIX + id;
+  const cached = urls.get(key);
+  if (cached) return cached;
+  const file = await readLocalFile(key);
+  return file ? register(key, file.blob) : undefined;
 }
 
 /** 打開專案時：把 local:id 換成這台裝置上的檔案；找不到的網址留空，等使用者重新提供 */
@@ -119,9 +144,12 @@ export async function hydrateLocalMedia(d: ProjectData): Promise<ProjectData> {
     d.media.map(async (m) => {
       if (!m.local && !m.url.startsWith(LOCAL_PREFIX)) return m;
       const cached = urls.get(m.id);
-      if (cached) return { ...m, url: cached };
-      const file = await readLocalFile(m.id);
-      return { ...m, url: file ? register(m.id, file.blob) : '' };
+      const file = cached ? null : await readLocalFile(m.id);
+      const url = cached ?? (file ? register(m.id, file.blob) : '');
+      // 影片之前建立過預覽代理檔就直接接上
+      const proxy = url && m.kind === 'video' ? await loadProxy(m.id) : undefined;
+      const { proxy: _old, ...rest } = m;
+      return { ...rest, url, ...(proxy ? { proxy } : {}) };
     }),
   );
   return { ...d, media };
@@ -184,16 +212,16 @@ export async function moveToDevice(media: MediaItem[], onProgress?: (done: numbe
 export async function deleteLocalFiles(ids: string[]) {
   if (!ids.length) return;
   try {
-    await run<void>('readwrite', (store) => ids.forEach((id) => store.delete(id)));
+    await run<void>('readwrite', (store) => ids.forEach((id) => (store.delete(id), store.delete(PROXY_PREFIX + id))));
   } catch {
     /* 刪不掉也不影響使用 */
   }
-  for (const id of ids) {
-    const url = urls.get(id);
+  for (const key of ids.flatMap((id) => [id, PROXY_PREFIX + id])) {
+    const url = urls.get(key);
     if (url) {
       URL.revokeObjectURL(url);
       blobs.delete(url);
-      urls.delete(id);
+      urls.delete(key);
     }
   }
 }

@@ -1,4 +1,6 @@
 import { useState, useMemo } from 'react';
+import { checkedSpans, mergedSeconds, seamPreview, type CutItem } from '../../lib/cutItems';
+import { formatTime, uid } from '../../lib/format';
 import { Captions, Clapperboard, FileText, Film, Languages, Loader2, Scissors, Sparkles } from 'lucide-react';
 import { TRANSLATE_TARGETS, translateTexts, type TranslateTarget } from '../../lib/translate';
 import { useAuth } from '../../lib/auth';
@@ -30,7 +32,7 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: 'broll', label: '空鏡' },
 ];
 
-export function AIPanel({ onOpenTranscript }: { onOpenTranscript: () => void }) {
+export function AIPanel({ onOpenTranscript, seek, playRanges }: { onOpenTranscript: () => void; seek: (t: number) => void; playRanges: (ranges: Range[]) => void }) {
   const [section, setSection] = useState<Section>('effects');
   const { user } = useAuth();
   const upgrade = useUpgrade();
@@ -52,7 +54,7 @@ export function AIPanel({ onOpenTranscript }: { onOpenTranscript: () => void }) 
       {section === 'bilingual' && <Bilingual isPro={isPro} />}
       {section === 'cut' && (
         <>
-          <SmartCut isPro={isPro} />
+          <SmartCut isPro={isPro} seek={seek} playRanges={playRanges} />
           <RetakeHint onOpen={onOpenTranscript} />
         </>
       )}
@@ -505,7 +507,7 @@ function ScriptSync({ isPro }: { isPro: boolean }) {
   );
 }
 
-function SmartCut({ isPro }: { isPro: boolean }) {
+function SmartCut({ isPro, seek, playRanges }: { isPro: boolean; seek: (t: number) => void; playRanges: (ranges: Range[]) => void }) {
   const upgrade = useUpgrade();
   const toast = useToast();
   const hasCaptions = useEditor((s) => s.data.captions.length > 0);
@@ -514,7 +516,8 @@ function SmartCut({ isPro }: { isPro: boolean }) {
   const [padding, setPadding] = useState(0.12);
   const [fillers, setFillers] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [found, setFound] = useState<{ ranges: Range[]; silences: number; fillers: number; seconds: number } | null>(null);
+  const [found, setFound] = useState<{ items: CutItem[]; silences: number; fillers: number } | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
 
   const analyze = async () => {
     if (!isPro) return upgrade('智能口播是專業版功能，可以自動剪掉影片中的停頓和口誤。');
@@ -524,7 +527,7 @@ function SmartCut({ isPro }: { isPro: boolean }) {
     try {
       const { data } = useEditor.getState();
       const media = new Map(data.media.map((m) => [m.id, m]));
-      const ranges: Range[] = [];
+      const items: CutItem[] = [];
       let silences = 0;
       for (const clip of layoutMain(data.clips)) {
         const m = media.get(clip.mediaId);
@@ -533,12 +536,13 @@ function SmartCut({ isPro }: { isPro: boolean }) {
         if (!buffer) continue;
         const gaps = await detectSilence(buffer, clip.in, clip.out, { thresholdDb: threshold, minSilence, padding });
         silences += gaps.length;
-        gaps.forEach(([a, b]) => ranges.push([clip.start + (a - clip.in) / clip.speed, clip.start + (b - clip.in) / clip.speed]));
+        gaps.forEach(([a, b]) => items.push({ id: uid(), kind: 'silence', start: clip.start + (a - clip.in) / clip.speed, end: clip.start + (b - clip.in) / clip.speed }));
       }
       const fillerCaps = fillers ? data.captions.filter((c) => isFiller(c.text)) : [];
-      fillerCaps.forEach((c) => ranges.push([c.start, c.end]));
-      const seconds = merged(ranges).reduce((s, [a, b]) => s + b - a, 0);
-      setFound({ ranges, silences, fillers: fillerCaps.length, seconds });
+      fillerCaps.forEach((c) => items.push({ id: uid(), kind: 'filler', start: c.start, end: c.end }));
+      items.sort((x, y) => x.start - y.start);
+      setFound({ items, silences, fillers: fillerCaps.length });
+      setChecked(new Set(items.map((i) => i.id)));
     } catch (e) {
       toast((e as Error).message, 'error');
     } finally {
@@ -548,8 +552,11 @@ function SmartCut({ isPro }: { isPro: boolean }) {
 
   const apply = () => {
     if (!found) return;
-    useEditor.getState().commit((d) => rippleRemove(d, found.ranges));
-    toast(`已剪掉 ${found.seconds.toFixed(1)} 秒`, 'success');
+    const spans = checkedSpans(found.items, checked);
+    if (!spans.length) return;
+    const seconds = mergedSeconds(spans.map(([start, end]) => ({ start, end })));
+    useEditor.getState().commit((d) => rippleRemove(d, spans));
+    toast(`已剪掉 ${spans.length} 段，共 ${seconds.toFixed(1)} 秒`, 'success');
     setFound(null);
   };
 
@@ -577,13 +584,47 @@ function SmartCut({ isPro }: { isPro: boolean }) {
       {found ? (
         <div className="mt-4 rounded-2xl bg-mint-soft/70 p-3">
           <div className="text-sm font-extrabold text-[#0d6b52]">找到 {found.silences} 段停頓{found.fillers ? `、${found.fillers} 段口誤` : ''}</div>
-          <div className="text-xs text-ink-soft">共可剪掉 {found.seconds.toFixed(1)} 秒</div>
+          <div className="text-xs text-ink-soft" data-testid="cut-summary">
+            已勾選 {checked.size} 段，共可剪掉 {mergedSeconds(found.items.filter((i) => checked.has(i.id))).toFixed(1)} 秒
+          </div>
+          {found.items.length > 0 && (
+            <>
+              <div className="mt-2 flex gap-3 text-[11px] font-bold">
+                <button type="button" className="text-brand hover:underline" onClick={() => setChecked(new Set(found.items.map((i) => i.id)))}>全選</button>
+                <button type="button" className="text-brand hover:underline" onClick={() => setChecked(new Set())}>全不選</button>
+              </div>
+              <ul className="mt-2 max-h-64 space-y-1.5 overflow-y-auto pr-1" aria-label="可剪掉的段落">
+                {found.items.map((item) => {
+                  const on = checked.has(item.id);
+                  return (
+                    <li key={item.id} data-testid="cut-item" className={`flex items-center gap-2 rounded-xl border bg-surface px-2 py-1.5 text-xs ${on ? 'border-brand/40' : 'border-line opacity-70'}`}>
+                      <input
+                        type="checkbox"
+                        className="accent-brand"
+                        aria-label={`剪掉 ${formatTime(item.start, true)} 這段`}
+                        checked={on}
+                        onChange={(e) => setChecked((prev) => { const next = new Set(prev); e.target.checked ? next.add(item.id) : next.delete(item.id); return next; })}
+                      />
+                      <button type="button" className="min-w-0 flex-1 text-left" onClick={() => seek(item.start)} title="移到這裡">
+                        <span className="font-mono">{formatTime(item.start, true)}</span>
+                        <span className="ml-1.5 text-ink-mute">{(item.end - item.start).toFixed(1)} 秒</span>
+                        <span className={`ml-1.5 rounded px-1 text-[10px] font-bold ${item.kind === 'filler' ? 'bg-brand-soft text-brand' : 'bg-sunken text-ink-soft'}`}>{item.kind === 'filler' ? '口誤' : '停頓'}</span>
+                      </button>
+                      <button type="button" className="shrink-0 font-bold text-brand hover:underline" title="播放剪掉之前的一小段，接著跳到剪掉之後，聽聽接縫自不自然" onClick={() => playRanges(seamPreview(item, useEditor.getState().data.duration))}>
+                        試聽剪後
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
           <div className="mt-3 grid grid-cols-2 gap-2">
             <Button variant="secondary" size="sm" onClick={() => setFound(null)}>
               取消
             </Button>
-            <Button size="sm" onClick={apply} disabled={!found.ranges.length}>
-              套用剪輯
+            <Button size="sm" onClick={apply} disabled={!checked.size}>
+              剪掉勾選的 {checked.size} 段
             </Button>
           </div>
         </div>

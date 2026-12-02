@@ -450,7 +450,7 @@ export default function Editor() {
       {tab === 'beauty' && <BeautyPanel />}
       {tab === 'denoise' && <DenoisePanel />}
       {tab === 'transition' && <TransitionPanel />}
-      {tab === 'ai' && <AIPanel onOpenTranscript={() => changeTab('transcript')} />}
+      {tab === 'ai' && <AIPanel onOpenTranscript={() => changeTab('transcript')} seek={seek} playRanges={playRanges} />}
       {tab === 'erase' && <ErasePanel onCompare={(on) => engineRef.current?.setBypassErase(on)} />}
     </div>
   );

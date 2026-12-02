@@ -512,10 +512,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               </button>
             </div>
           )}
-          <Button variant="secondary" className="mt-4 w-full" disabled={!mode || duration <= 0} onClick={() => start(true)}>先測試前 5 秒</Button>
-          <Button size="lg" className="mt-3 w-full" disabled={!mode || duration <= 0} onClick={() => start()}>
-            <Film className="size-4" /> 開始匯出
-          </Button>
+          {/* 視窗矮的時候內容要捲動，按鈕固定在底部，不用捲到最下面才找得到 */}
+          <div className="sticky bottom-0 -mx-6 -mb-6 mt-4 border-t border-line bg-surface px-6 pt-3 pb-6">
+            <Button variant="secondary" className="w-full" disabled={!mode || duration <= 0} onClick={() => start(true)}>先測試前 5 秒</Button>
+            <Button size="lg" className="mt-3 w-full" disabled={!mode || duration <= 0} onClick={() => start()}>
+              <Film className="size-4" /> 開始匯出
+            </Button>
+          </div>
         </>
       )}
 

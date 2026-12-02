@@ -15,7 +15,8 @@ const KEY = 'pianke:editor-layout';
 export const LAYOUT_DEFAULT = (): EditorLayout => ({
   tools: 360,
   preview: Math.round(Math.min(520, Math.max(320, window.innerWidth * 0.32))),
-  timeline: 300,
+  // 矮視窗（筆電、縮小的視窗）時間軸不要佔太多，不然上面的工具面板只剩一條縫
+  timeline: Math.min(300, Math.max(210, Math.round(window.innerHeight * 0.36))),
   mode: 'side',
   theme: 'dark',
 });

@@ -12,9 +12,10 @@ export function ToolTabs<T extends string>({ tabs, value, onChange }: { tabs: re
           role="tab"
           aria-selected={value === t.id}
           onClick={() => onChange(t.id)}
-          className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] font-bold whitespace-nowrap transition ${value === t.id ? 'bg-brand-soft text-brand' : 'text-ink-soft hover:bg-sunken hover:text-ink'}`}
+          className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 [@media(max-height:680px)]:py-1 text-[11px] font-bold whitespace-nowrap transition ${value === t.id ? 'bg-brand-soft text-brand' : 'text-ink-soft hover:bg-sunken hover:text-ink'}`}
         >
-          <t.icon className="size-[18px]" />
+          {/* 視窗很矮時只留文字，工具面板才有地方放 */}
+          <t.icon className="size-[18px] [@media(max-height:680px)]:hidden" />
           {t.label}
         </button>
       ))}

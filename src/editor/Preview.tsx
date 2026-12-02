@@ -233,7 +233,7 @@ export function Preview({
 
   return (
     <section className="flex shrink-0 flex-col border-l border-line" style={{ width }}>
-      <div className="flex items-center justify-between gap-1 px-4 pt-3">
+      <div className="flex items-center justify-between gap-1 px-3 pt-3">
         <div className="flex items-center gap-0.5" role="group" aria-label="預覽縮放">
           <IconBtn label="縮小預覽" onClick={() => setZoom((z) => clampZoom(z / 1.2))}>
             <ZoomOut className="size-4" />
@@ -261,10 +261,11 @@ export function Preview({
               type="button"
               onClick={() => set(!on)}
               aria-pressed={on}
+              aria-label={label}
               title={title}
-              className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-bold transition ${on ? 'bg-ink text-white' : 'text-ink-soft hover:bg-surface hover:text-ink'}`}
+              className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-bold whitespace-nowrap transition ${on ? 'bg-ink text-white' : 'text-ink-soft hover:bg-surface hover:text-ink'}`}
             >
-              <Icon className="size-3.5" /> {label}
+              <Icon className="size-3.5" /> {width >= 440 && label}
             </button>
           ))}
         </div>

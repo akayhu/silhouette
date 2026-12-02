@@ -10,6 +10,7 @@ import { basePose, poseAt, setKeyframe } from '../lib/pose';
 import { captionBox, drawnRect, stickerPose } from '../lib/engine';
 import { useEditor } from './store';
 import { IconBtn } from './Editor';
+import { nextSide, PREVIEW_SIDES, usePreviewQuality } from './previewQuality';
 
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 3;
@@ -37,6 +38,8 @@ export function Preview({
   const [box, setBox] = useState({ w: 0, h: 0 });
   // 預覽縮放：只放大／縮小畫面方便檢視，不影響實際匯出
   const [zoom, setZoom] = useState(1);
+  const quality = usePreviewQuality((q) => q.side);
+  const setQuality = usePreviewQuality((q) => q.set);
   const onStageWheel = (e: React.WheelEvent) => {
     if (!(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
@@ -251,6 +254,16 @@ export function Preview({
           <IconBtn label="放大預覽" onClick={() => setZoom((z) => clampZoom(z * 1.2))}>
             <ZoomIn className="size-4" />
           </IconBtn>
+          <button
+            type="button"
+            onClick={() => setQuality(nextSide(quality))}
+            title={`預覽畫質：${PREVIEW_SIDES.find((q) => q.side === quality)?.hint}。電腦比較慢時調低會更順，匯出不受影響。`}
+            aria-label={`預覽畫質 ${PREVIEW_SIDES.find((q) => q.side === quality)?.label}`}
+            data-testid="preview-quality"
+            className="h-8 shrink-0 rounded-lg px-2 text-[11px] font-bold whitespace-nowrap text-ink-soft hover:bg-sunken hover:text-ink"
+          >
+            畫質 {PREVIEW_SIDES.find((q) => q.side === quality)?.label}
+          </button>
         </div>
         <div className="flex items-center gap-1" role="group" aria-label="預覽輔助線">
           {[

@@ -74,6 +74,8 @@ export interface MediaItem {
   local?: { fileName: string; size: number; type: string };
   /** 預覽用的小尺寸代理檔（只在這次開啟有效的本機網址，不存進專案；匯出一律用原檔） */
   proxy?: string;
+  /** 自己下的標籤，素材庫搜尋和篩選用 */
+  tags?: string[];
 }
 
 export type EraseMode = 'fill' | 'blur' | 'mosaic';
@@ -209,6 +211,8 @@ export interface VideoClip {
   volEnv?: import('./volumeEnv').VolPoint[];
   /** 套用縮時前的音量，還原時用 */
   timelapse?: { volume: number };
+  /** 等化器（低音、中音、高音） */
+  eq?: import('./eq').Eq;
   /** 複合片段：相鄰、group 相同的主軌片段視為一組 */
   group?: string;
 }
@@ -236,6 +240,8 @@ export interface AudioClip {
   voice?: VoiceEffect;
   /** 音量關鍵影格（時間是素材秒數） */
   volEnv?: import('./volumeEnv').VolPoint[];
+  /** 等化器（低音、中音、高音） */
+  eq?: import('./eq').Eq;
 }
 
 export type CaptionAnimation = 'none' | 'fade' | 'pop' | 'typewriter' | 'slide' | 'karaoke';
@@ -417,9 +423,13 @@ export interface VideoCover {
 
 /** 畫面背景（影片沒佔滿畫布時露出的部分） */
 export interface Backdrop {
-  style: 'solid' | 'gradient' | 'dots';
+  style: 'solid' | 'gradient' | 'dots' | 'image' | 'video';
   color: string;
   color2?: string;
+  /** image／video：用素材庫的哪一個素材當背景（影片會循環播放、沒有聲音） */
+  mediaId?: string;
+  /** image／video：壓暗多少（0～0.8），避免背景搶走前景 */
+  dim?: number;
 }
 
 export interface ProjectData {

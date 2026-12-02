@@ -41,6 +41,8 @@ export interface ClipFilter {
   curves?: import('./colorCurves').ColorCurves;
   /** 選色調整（只動某個顏色的色相、飽和度、明度） */
   hsl?: import('./colorBands').HslBands;
+  /** 三向色輪（陰影、中間調、亮部各推一個顏色和明暗） */
+  wheels?: import('./colorWheels').ColorWheels;
   /** 銳化 0～100；沒有 = 不銳化 */
   sharpen?: number;
   /** 濾鏡強度隨時間變化（時間是素材秒數，倍數 0～1，乘在強度上） */

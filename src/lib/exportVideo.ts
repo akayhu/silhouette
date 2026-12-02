@@ -146,6 +146,8 @@ async function exportOffline(
   const used = new Set([...source.clips, ...source.audio, ...source.overlays].map((c) => c.mediaId));
   // 封面用的圖片不在時間軸上，也要保留
   if (source.cover?.mediaId) used.add(source.cover.mediaId);
+  // 圖片、影片背景用的素材也不在時間軸上
+  if (source.backdrop?.mediaId) used.add(source.backdrop.mediaId);
   const data = { ...source, media: source.media.filter((m) => used.has(m.id)) };
   const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
   window.addEventListener('beforeunload', beforeUnload);
@@ -229,6 +231,8 @@ async function exportRealtime(canvas: HTMLCanvasElement, source: ProjectData, op
   const used = new Set([...source.clips, ...source.audio, ...source.overlays].map((c) => c.mediaId));
   // 封面用的圖片不在時間軸上，也要保留
   if (source.cover?.mediaId) used.add(source.cover.mediaId);
+  // 圖片、影片背景用的素材也不在時間軸上
+  if (source.backdrop?.mediaId) used.add(source.backdrop.mediaId);
   const data = { ...source, media: source.media.filter((m) => used.has(m.id)) };
   const scope = new AbortController();
   let engine: Engine | undefined;

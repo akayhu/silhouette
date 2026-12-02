@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { ProjectData, TrackKey } from '../lib/types';
 import { mainDuration, totalDuration, trackOf } from '../lib/timeline';
+import type { TimeRange } from '../lib/range';
 
 export type SelItem = { type: 'clip' | 'audio' | 'caption' | 'sticker' | 'overlay' | 'marker'; id: string };
 export type Selection = SelItem | null;
@@ -42,6 +43,11 @@ interface EditorState {
   toggleLock: (track: TrackKey) => void;
   toggleSelect: (item: SelItem) => void;
   setTime: (t: number) => void;
+  /** 入點／出點範圍（只存在這次編輯）與是否循環播放 */
+  range: TimeRange | null;
+  loop: boolean;
+  setRange: (r: TimeRange | null) => void;
+  setLoop: (on: boolean) => void;
   setPlaying: (p: boolean) => void;
   setZoom: (z: number) => void;
   setName: (n: string) => void;
@@ -61,6 +67,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   selection: null,
   selected: [],
   time: 0,
+  range: null,
+  loop: false,
   baseDuration: 0,
   playing: false,
   zoom: 60,
@@ -81,6 +89,8 @@ export const useEditor = create<EditorState>((set, get) => ({
       selection: null,
       selected: [],
       time: 0,
+      range: null,
+      loop: false,
       baseDuration: mainDuration(data.clips),
       playing: false,
       eraseEdit: null,
@@ -125,6 +135,8 @@ export const useEditor = create<EditorState>((set, get) => ({
     set({ selected, selection: selected.length === 1 ? selected[0] : null });
   },
   setTime: (time) => set({ time }),
+  setRange: (range) => set({ range, loop: range ? get().loop : false }),
+  setLoop: (loop) => set({ loop }),
   setPlaying: (playing) => set({ playing }),
   setZoom: (zoom) => set({ zoom: Math.min(400, Math.max(8, zoom)) }),
   setName: (name) => set({ name, save: 'dirty' }),

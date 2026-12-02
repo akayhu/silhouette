@@ -10,13 +10,15 @@ import { CutoutMasks } from './cutout';
 import { applyChroma } from './chroma';
 import { cropRect, poseAt } from './pose';
 import { vocalsMedia } from './vocals';
-import { drawBackdrop } from './backdrop';
+import { drawBackdrop, type BackdropMedia } from './backdrop';
 import { volumeAt } from './volumeEnv';
 import { gradeLut } from './colorCurves';
 import { filterAt } from './filterEnv';
 import { decodeAudio } from './media';
+import { createEqChain, type EqChain } from './eq';
 import { drawVisualizer, levelsAt, normalizeViz, type Pcm, type VizSource } from './visualizer';
 import { IDENTITY_LUT } from './lutCore';
+import type { Eq } from './eq';
 import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
 import { stickerImage, prepareStickers } from './stickers';
 import { waitForReady } from './exportSupport';
@@ -35,6 +37,7 @@ interface MediaNode {
   gain: GainNode;
   denoise?: DenoiseChain;
   voice?: VoiceChain;
+  eq?: EqChain;
 }
 
 export interface EngineOptions {
@@ -72,6 +75,8 @@ export class Engine {
   /** 疊加軌每個片段各自一個播放器（同一支影片可以在不同時間同時出現） */
   private overlayNodes = new Map<string, MediaNode>();
   private images = new Map<string, HTMLImageElement>();
+  /** 影片背景用的播放器（沒有聲音、循環播放） */
+  private bgNodes = new Map<string, MediaNode>();
   private mediaById = new Map<string, MediaItem>();
   /** 按住「比較原圖」時暫時不套用去浮水印 */
   bypassErase = false;
@@ -196,6 +201,16 @@ export class Engine {
       const m = byId.get(o.mediaId);
       if (m?.kind === 'video' && m.url && !this.overlayNodes.has(o.id)) this.overlayNodes.set(o.id, this.mediaNode('video', this.playUrl(m)));
     }
+    const bgId = data.backdrop?.style === 'video' ? data.backdrop.mediaId : undefined;
+    const bgMedia = bgId ? byId.get(bgId) : undefined;
+    if (bgId && bgMedia?.kind === 'video' && bgMedia.url && !this.bgNodes.has(bgId)) this.bgNodes.set(bgId, this.mediaNode('video', this.playUrl(bgMedia)));
+    for (const [id, node] of this.bgNodes) {
+      if (id !== bgId || bgMedia?.kind !== 'video') {
+        node.el.pause();
+        node.el.removeAttribute('src');
+        this.bgNodes.delete(id);
+      }
+    }
     for (const [id, node] of this.overlayNodes) {
       if (!(data.overlays ?? []).some((o) => o.id === id)) {
         node.el.pause();
@@ -231,12 +246,16 @@ export class Engine {
       Promise.all([createDenoiseChain(this.audioCtx), createVoiceChain(this.audioCtx)])
         .then(([chain, voice]) => {
           if (this.destroyed) return;
+          // 聲音依序經過：降噪 → 變聲 → 等化器 → 音量
+          const eq = createEqChain(this.audioCtx);
           source.disconnect(gain);
           source.connect(chain.input);
           chain.output.connect(voice.input);
-          voice.output.connect(gain);
+          voice.output.connect(eq.input);
+          eq.output.connect(gain);
           node.denoise = chain;
           node.voice = voice;
+          node.eq = eq;
         })
         .catch(() => {});
     }
@@ -298,7 +317,7 @@ export class Engine {
 
   /** Validate all used video, audio, images and stickers, including the initial seek. */
   async ready(signal?: AbortSignal) {
-    const nodes = [...this.videos.values(), ...this.overlayNodes.values(), ...this.audios.values(), ...this.stems.values()];
+    const nodes = [...this.videos.values(), ...this.overlayNodes.values(), ...this.audios.values(), ...this.stems.values(), ...this.bgNodes.values()];
     const mediaWait = ({ el }: MediaNode) => {
       const item = this.data.media.find((m) => [m.url, m.proxy].some((u) => u && new URL(u, document.baseURI).href === el.src));
       return waitForReady(el, ['canplay', 'seeked', 'loadeddata'],
@@ -318,6 +337,28 @@ export class Engine {
     this.seek(this.time);
     await Promise.all(nodes.map(mediaWait));
     this.render();
+  }
+
+  /** 圖片或影片背景這一刻要畫的畫面（影片會從頭循環） */
+  private backdropSource(): BackdropMedia | null {
+    const b = this.data?.backdrop;
+    if (!b?.mediaId) return null;
+    if (b.style === 'image') {
+      const img = this.images.get(b.mediaId);
+      return img?.complete && img.naturalWidth ? { el: img, size: [img.naturalWidth, img.naturalHeight] } : null;
+    }
+    if (b.style !== 'video') return null;
+    const decoded = this.offline && this.decoded.get('b:bg');
+    if (decoded) return decoded;
+    const v = this.bgNodes.get(b.mediaId)?.el as HTMLVideoElement | undefined;
+    return v && v.readyState >= 2 && v.videoWidth ? { el: v, size: [v.videoWidth, v.videoHeight] } : null;
+  }
+
+  /** 影片背景在時間 t 該播到素材的第幾秒（長度不夠就循環） */
+  private backdropTime(t: number): number {
+    const m = this.data.backdrop?.mediaId ? this.mediaById.get(this.data.backdrop.mediaId) : undefined;
+    const length = m?.duration ?? 0;
+    return length > 0.1 ? t % length : 0;
   }
 
   // ---------- 音樂波形用的聲音資料 ----------
@@ -380,11 +421,12 @@ export class Engine {
     this.onError(error);
   }
 
-  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0, deEss = false, voice?: VoiceEffect) {
+  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0, deEss = false, voice?: VoiceEffect, eq?: Eq) {
     const { el } = node;
     node.gain.gain.value = this.muted ? 0 : volume;
     node.denoise?.setStrength(denoise, deEss);
     node.voice?.set(voice);
+    node.eq?.set(eq);
     if (el.playbackRate !== rate) el.playbackRate = rate;
     const drift = Math.abs(el.currentTime - target);
     if (this.playing) {
@@ -419,9 +461,9 @@ export class Engine {
       const source = c.in + (t - c.start) * c.speed;
       const stem = this.stems.get(slotKey(c));
       const env = volumeAt(c.volEnv, source);
-      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice);
+      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq);
       if (stem) {
-        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice);
+        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq);
         playingStems.add(stem);
       }
       used.add(slotKey(c));
@@ -448,6 +490,7 @@ export class Engine {
         if (o.start > t && o.start - t < 1.2 && !node.el.seeking && Math.abs(node.el.currentTime - o.in) > 0.05) node.el.currentTime = o.in;
       }
     }
+    for (const node of this.bgNodes.values()) this.syncNode(node, this.backdropTime(t), 1, 0);
     // 配樂自動閃避：有人聲的時間範圍配樂音量自動降低，沒人聲時回升，不用使用者自己調
     for (const a of this.data.audio) {
       const node = this.audios.get(a.id);
@@ -459,7 +502,7 @@ export class Engine {
         const fade = Math.min(1, a.fadeIn ? local / a.fadeIn : 1, a.fadeOut ? (len - local) / a.fadeOut : 1);
         const isMusic = audioCategoryOf(this.mediaById.get(a.mediaId)) === 'music';
         const duck = isMusic ? duckGainAt(this.voiceRanges, t, duckAmountOf(this.data)) : 1;
-        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice);
+        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq);
       } else if (!node.el.paused) node.el.pause();
     }
   }
@@ -486,7 +529,7 @@ export class Engine {
     }
 
     ctx.save();
-    if (this.data.backdrop) drawBackdrop(ctx, this.data.backdrop, W, H);
+    if (this.data.backdrop) drawBackdrop(ctx, this.data.backdrop, W, H, this.backdropSource());
     else {
       ctx.fillStyle = '#ece9e2';
       ctx.fillRect(0, 0, W, H);
@@ -567,6 +610,10 @@ export class Engine {
       const url = this.mediaById.get(o.mediaId)?.url;
       if (node && url && t >= o.start && t < overlayEnd(o)) targets.push({ key: 'o:' + o.id, url, el: node.el, time: o.in + (t - o.start) * o.speed });
     }
+    const bd = this.data.backdrop;
+    const bgNode = bd?.style === 'video' && bd.mediaId ? this.bgNodes.get(bd.mediaId) : undefined;
+    const bgUrl = bd?.mediaId ? this.mediaById.get(bd.mediaId)?.url : undefined;
+    if (bgNode && bgUrl) targets.push({ key: 'b:bg', url: bgUrl, el: bgNode.el, time: this.backdropTime(t) });
     return targets;
   }
 
@@ -637,7 +684,7 @@ export class Engine {
     ctx.save();
     applyClipRegion(ctx, tf.clipRegion, W, H);
     // 背景：使用者選了純色／漸層／圓點就畫它；沒選就把同一畫面放大模糊，避免黑邊
-    if (this.data?.backdrop) drawBackdrop(ctx, this.data.backdrop, W, H);
+    if (this.data?.backdrop) drawBackdrop(ctx, this.data.backdrop, W, H, this.backdropSource());
     else if (clip.chroma || clip.cutout) {
       // 摳掉的地方不能再墊同一個畫面（綠色又會出現）
       ctx.fillStyle = '#111';
@@ -682,10 +729,10 @@ export class Engine {
   /** 套上匯入的調色檔（.cube）；調色檔還在載入就先用原畫面，載入完成會自動重畫 */
   private graded(el: CanvasImageSource, filter: ClipFilter | undefined, sw: number, sh: number, fullW: number, fullH: number): CanvasImageSource {
     const sharpen = Math.min(1, Math.max(0, (filter?.sharpen ?? 0) / 100));
-    if (!filter?.lut && !filter?.curves && !filter?.hsl && !sharpen) return el;
+    if (!filter?.lut && !filter?.curves && !filter?.hsl && !filter?.wheels && !sharpen) return el;
     const cube = filter?.lut ? lutNow(filter.lut) : undefined;
     if (filter?.lut && !cube) return el;
-    const grade = gradeLut(filter?.curves, cube, filter?.lutAmount ?? 1, filter?.hsl);
+    const grade = gradeLut(filter?.curves, cube, filter?.lutAmount ?? 1, filter?.hsl, filter?.wheels);
     if (!grade && !sharpen) return el;
     // 只銳化時用一張沒有效果的小查表墊著
     return applyLut(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), grade?.lut ?? IDENTITY_LUT, grade?.amount ?? 0, sharpen);

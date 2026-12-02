@@ -14,14 +14,16 @@ import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 import { BackdropSection } from './BackdropSection';
 import { ColorCurvesSection } from './ColorCurvesSection';
 import { ColorBandsSection } from './ColorBandsSection';
+import { ColorWheelsSection } from './ColorWheelsSection';
 import { EnvelopeEditor } from '../EnvelopeEditor';
 
-type Section = 'preset' | 'adjust' | 'curves' | 'bands' | 'lut' | 'backdrop';
+type Section = 'preset' | 'adjust' | 'curves' | 'bands' | 'wheels' | 'lut' | 'backdrop';
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'preset', label: '濾鏡' },
   { id: 'adjust', label: '調整' },
   { id: 'curves', label: '曲線' },
   { id: 'bands', label: '選色' },
+  { id: 'wheels', label: '色輪' },
   { id: 'lut', label: '調色預設' },
   { id: 'backdrop', label: '背景' },
 ];
@@ -210,8 +212,8 @@ export function FilterPanel() {
       <div className={panelContentClass}>
       {section !== 'lut' && (
         <>
-          <h2 className="text-sm font-extrabold">{section === 'preset' ? '濾鏡' : section === 'curves' ? '色彩曲線' : section === 'bands' ? '選色調整' : '調整'}</h2>
-          <p className="mt-1 text-xs text-ink-mute">{section === 'preset' ? '原創色彩風格，無版權問題。主軌和疊加片段都能套用，也可以一鍵套用到全部。' : section === 'curves' ? '用曲線精準調整明暗和偏色，跟濾鏡、調色預設疊加使用；預覽和匯出一樣。' : section === 'bands' ? '只調某一個顏色的色相、飽和度、明度，跟曲線、濾鏡疊加使用。' : '手動微調亮度、對比、飽和度等細節，跟上面的濾鏡疊加使用。'}</p>
+          <h2 className="text-sm font-extrabold">{section === 'preset' ? '濾鏡' : section === 'curves' ? '色彩曲線' : section === 'bands' ? '選色調整' : section === 'wheels' ? '三向色輪' : '調整'}</h2>
+          <p className="mt-1 text-xs text-ink-mute">{section === 'preset' ? '原創色彩風格，無版權問題。主軌和疊加片段都能套用，也可以一鍵套用到全部。' : section === 'curves' ? '用曲線精準調整明暗和偏色，跟濾鏡、調色預設疊加使用；預覽和匯出一樣。' : section === 'bands' ? '只調某一個顏色的色相、飽和度、明度，跟曲線、濾鏡疊加使用。' : section === 'wheels' ? '分別在陰影、中間調、亮部推一個顏色，調電影感色調用，跟曲線、濾鏡疊加使用。' : '手動微調亮度、對比、飽和度等細節，跟上面的濾鏡疊加使用。'}</p>
         </>
       )}
 
@@ -282,6 +284,7 @@ export function FilterPanel() {
 
       {section === 'curves' && <ColorCurvesSection filter={filter} set={set} checkpoint={checkpoint} />}
       {section === 'bands' && <ColorBandsSection filter={filter} set={set} checkpoint={checkpoint} />}
+      {section === 'wheels' && <ColorWheelsSection filter={filter} set={set} checkpoint={checkpoint} />}
 
       {section === 'adjust' && (
         <div className="mt-4 space-y-3">

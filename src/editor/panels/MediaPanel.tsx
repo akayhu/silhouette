@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useProxyJobs } from '../../lib/proxy';
 import { isMissing, isOnServer, moveToDevice, relinkFiles, saveLocalFile, storageUsage } from '../../lib/localMedia';
-import { AlertTriangle, Film, HardDrive, ImageIcon, Layers, Loader2, Music, Plus, Sparkles, Trash2, UploadCloud } from 'lucide-react';
+import { AlertTriangle, Film, HardDrive, ImageIcon, Layers, Loader2, Music, Plus, Search, Sparkles, Tag, Trash2, UploadCloud } from 'lucide-react';
+import { allTags, filterMedia, isFiltering, NO_FILTER, withTag, withoutTag, type KindFilter, type MediaFilter } from '../../lib/mediaFilter';
 import { formatTime, uid } from '../../lib/format';
 import { kindOf, probe, videoPoster } from '../../lib/media';
 import type { MediaItem, ProjectData } from '../../lib/types';
@@ -189,14 +190,20 @@ export function MediaPanel() {
   // 素材庫多選：點一下選取、Ctrl／⌘ 點選加減、Shift 點選一段、Ctrl／⌘+A 全選
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const lastPicked = useRef<string | null>(null);
+  // 搜尋、類型篩選和標籤
+  const [filter, setFilter] = useState<MediaFilter>(NO_FILTER);
+  const visible = useMemo(() => filterMedia(listed, filter, used), [listed, filter, used]);
+  const tags = useMemo(() => allTags(listed), [listed]);
+  const [tagging, setTagging] = useState<string | null>(null);
+  const setTags = (id: string, fn: (m: MediaItem) => MediaItem) => useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === id ? fn(x) : x)) }));
   const pickedItems = listed.filter((m) => picked.has(m.id));
   const pick = (m: MediaItem, e: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => {
     setPicked((prev) => {
       const next = new Set(e.metaKey || e.ctrlKey || e.shiftKey ? prev : []);
       if (e.shiftKey && lastPicked.current) {
-        const a = listed.findIndex((x) => x.id === lastPicked.current);
-        const b = listed.findIndex((x) => x.id === m.id);
-        if (a >= 0 && b >= 0) listed.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((x) => next.add(x.id));
+        const a = visible.findIndex((x) => x.id === lastPicked.current);
+        const b = visible.findIndex((x) => x.id === m.id);
+        if (a >= 0 && b >= 0) visible.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((x) => next.add(x.id));
       } else if (prev.has(m.id) && (e.metaKey || e.ctrlKey || prev.size === 1)) next.delete(m.id);
       else next.add(m.id);
       return next;
@@ -349,6 +356,46 @@ export function MediaPanel() {
 
       {section === 'library' && <>
       <h2 className="text-sm font-extrabold">素材庫</h2>
+      {listed.length > 0 && (
+        <div className="mt-3 space-y-2">
+          <label className="flex h-9 items-center gap-2 rounded-xl border border-line bg-surface px-3 focus-within:border-brand">
+            <Search className="size-3.5 shrink-0 text-ink-mute" />
+            <input
+              aria-label="搜尋素材"
+              className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+              placeholder="搜尋名稱或標籤"
+              value={filter.query}
+              onChange={(e) => setFilter((f) => ({ ...f, query: e.target.value }))}
+            />
+            {filter.query && <button type="button" className="text-ink-mute hover:text-ink" aria-label="清除搜尋" onClick={() => setFilter((f) => ({ ...f, query: '' }))}>✕</button>}
+          </label>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="素材類型">
+            {([['all', '全部'], ['video', '影片'], ['image', '圖片'], ['audio', '音訊']] as [KindFilter, string][]).map(([id, label]) => (
+              <button key={id} type="button" aria-pressed={filter.kind === id} onClick={() => setFilter((f) => ({ ...f, kind: id }))} className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${filter.kind === id ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-ink'}`}>
+                {label}
+              </button>
+            ))}
+            <button type="button" aria-pressed={filter.unusedOnly} onClick={() => setFilter((f) => ({ ...f, unusedOnly: !f.unusedOnly }))} className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${filter.unusedOnly ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-ink'}`} title="只看還沒用在時間軸上的素材">
+              沒用到的
+            </button>
+          </div>
+          {tags.length > 0 && (
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="標籤">
+              {tags.map(({ tag, count }) => (
+                <button key={tag} type="button" aria-pressed={filter.tag === tag} onClick={() => setFilter((f) => ({ ...f, tag: f.tag === tag ? null : tag }))} className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold transition ${filter.tag === tag ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-soft hover:border-brand/40'}`}>
+                  #{tag} <span className="text-ink-mute">{count}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {isFiltering(filter) && (
+            <div className="flex items-center justify-between text-[11px] text-ink-mute">
+              <span>顯示 {visible.length} ／ {listed.length} 個</span>
+              <button type="button" className="font-bold text-brand hover:underline" onClick={() => setFilter(NO_FILTER)}>清除篩選</button>
+            </div>
+          )}
+        </div>
+      )}
       {pickedItems.length > 0 && (
         <div className="sticky top-0 z-10 mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-brand/30 bg-surface p-2 shadow-card" role="toolbar" aria-label="選取的素材">
           <span className="mr-auto text-xs font-bold">已選 {pickedItems.length} 個</span>
@@ -364,7 +411,7 @@ export function MediaPanel() {
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
             e.preventDefault();
-            setPicked(new Set(listed.map((x) => x.id)));
+            setPicked(new Set(visible.map((x) => x.id)));
           } else if (e.key === 'Escape' && picked.size) clearPicked();
         }}
       >
@@ -374,7 +421,8 @@ export function MediaPanel() {
           </div>
         ))}
         {listed.length === 0 && uploading.length === 0 && <p className="py-6 text-center text-xs text-ink-mute">還沒有素材</p>}
-        {listed.map((m) => (
+        {listed.length > 0 && visible.length === 0 && <p className="py-6 text-center text-xs text-ink-mute">沒有符合的素材</p>}
+        {visible.map((m) => (
           <div
             key={m.id}
             aria-selected={picked.has(m.id)}
@@ -394,7 +442,36 @@ export function MediaPanel() {
                 {isMissing(m) && <span className="ml-1 rounded bg-brand-soft px-1 font-bold text-brand">需重新提供</span>}
                 <ProxyTag media={m} />
               </div>
+              {(m.tags?.length || tagging === m.id) && (
+                <div className="mt-1 flex flex-wrap items-center gap-1">
+                  {m.tags?.map((t) => (
+                    <span key={t} className="inline-flex items-center gap-0.5 rounded-full bg-sunken px-1.5 py-0.5 text-[10px] font-semibold text-ink-soft">
+                      #{t}
+                      <button type="button" aria-label={`移除標籤 ${t}`} className="text-ink-mute hover:text-red-600" onClick={() => setTags(m.id, (x) => withoutTag(x, t))}>✕</button>
+                    </span>
+                  ))}
+                  {tagging === m.id && (
+                    <input
+                      autoFocus
+                      aria-label="新增標籤"
+                      className="h-5 w-20 rounded-full border border-brand/40 bg-surface px-2 text-[10px] outline-none"
+                      placeholder="輸入後按 Enter"
+                      maxLength={14}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          setTags(m.id, (x) => withTag(x, e.currentTarget.value));
+                          e.currentTarget.value = '';
+                        } else if (e.key === 'Escape') setTagging(null);
+                      }}
+                      onBlur={() => setTagging(null)}
+                    />
+                  )}
+                </div>
+              )}
             </div>
+            <button onClick={() => setTagging(tagging === m.id ? null : m.id)} className="rounded-lg p-1.5 text-ink-mute opacity-0 transition group-hover:opacity-100 hover:bg-sunken hover:text-ink" aria-label="加標籤" title="加標籤">
+              <Tag className="size-3.5" />
+            </button>
             <button onClick={() => removeMedia(m)} className="rounded-lg p-1.5 text-ink-mute opacity-0 transition group-hover:opacity-100 hover:bg-red-50 hover:text-red-600" aria-label="移除素材">
               <Trash2 className="size-3.5" />
             </button>

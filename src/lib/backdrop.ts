@@ -17,9 +17,39 @@ export const BACKDROP_PRESETS: { id: string; name: string; value: Backdrop | nul
 ];
 
 export const backdropId = (b: Backdrop | undefined) =>
-  !b ? 'blur' : BACKDROP_PRESETS.find((p) => p.value && p.value.style === b.style && p.value.color === b.color && p.value.color2 === b.color2)?.id ?? 'custom';
+  !b ? 'blur' : b.style === 'image' || b.style === 'video' ? 'media' : BACKDROP_PRESETS.find((p) => p.value && p.value.style === b.style && p.value.color === b.color && p.value.color2 === b.color2)?.id ?? 'custom';
 
-export function drawBackdrop(ctx: CanvasRenderingContext2D, b: Backdrop, W: number, H: number) {
+export interface BackdropMedia {
+  el: CanvasImageSource;
+  size: [number, number];
+}
+
+/** 用素材當背景時，最多壓暗到多少 */
+export const MAX_DIM = 0.8;
+export const dimOf = (b: Backdrop) => Math.min(MAX_DIM, Math.max(0, Number.isFinite(b.dim) ? (b.dim as number) : 0.25));
+
+/** 填滿整個畫布、等比例裁掉多的部分 */
+function drawCover(ctx: CanvasRenderingContext2D, el: CanvasImageSource, size: [number, number], W: number, H: number) {
+  const k = Math.max(W / size[0], H / size[1]);
+  const dw = size[0] * k;
+  const dh = size[1] * k;
+  ctx.drawImage(el, (W - dw) / 2, (H - dh) / 2, dw, dh);
+}
+
+/** media：圖片或影片背景要畫的那一格；還沒載入好就先用底色 */
+export function drawBackdrop(ctx: CanvasRenderingContext2D, b: Backdrop, W: number, H: number, media?: BackdropMedia | null) {
+  if (b.style === 'image' || b.style === 'video') {
+    ctx.fillStyle = b.color || '#000000';
+    ctx.fillRect(0, 0, W, H);
+    if (!media) return;
+    drawCover(ctx, media.el, media.size, W, H);
+    const dim = dimOf(b);
+    if (dim > 0) {
+      ctx.fillStyle = `rgba(0,0,0,${dim})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    return;
+  }
   if (b.style === 'gradient') {
     const g = ctx.createLinearGradient(0, 0, W * 0.4, H);
     g.addColorStop(0, b.color);

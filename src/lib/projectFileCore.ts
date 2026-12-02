@@ -2,6 +2,8 @@ import { normalizeFix } from './cutoutFix.ts';
 import { normalizeEnv } from './volumeEnv.ts';
 import { normalizeCurves } from './colorCurves.ts';
 import { normalizeHsl } from './colorBands.ts';
+import { normalizeWheels } from './colorWheels.ts';
+import { normalizeEq } from './eq.ts';
 import type { ProjectData } from './types';
 
 /**
@@ -79,13 +81,14 @@ export function cleanData(raw: unknown): ProjectData {
     const out = { ...cleanEnv(cleanFix(cleanStab(c))) };
     if (out.group !== undefined && typeof out.group !== 'string') delete out.group;
     let f = out.filter;
-    if (isObject(f) && (f.curves !== undefined || f.hsl !== undefined || f.intensityEnv !== undefined || f.sharpen !== undefined)) {
-      const { curves, hsl, intensityEnv, sharpen, ...others } = f;
+    if (isObject(f) && (f.curves !== undefined || f.hsl !== undefined || f.wheels !== undefined || f.intensityEnv !== undefined || f.sharpen !== undefined)) {
+      const { curves, hsl, wheels, intensityEnv, sharpen, ...others } = f;
+      const cleanWheels = normalizeWheels(wheels);
       const cleanCurves = normalizeCurves(curves);
       const cleanHsl = normalizeHsl(hsl);
       const cleanEnvPts = normalizeEnv(intensityEnv);
       const sharp = typeof sharpen === 'number' && Number.isFinite(sharpen) ? Math.min(100, Math.max(0, sharpen)) : 0;
-      f = { ...others, ...(cleanCurves ? { curves: cleanCurves } : {}), ...(cleanHsl ? { hsl: cleanHsl } : {}), ...(cleanEnvPts ? { intensityEnv: cleanEnvPts } : {}), ...(sharp ? { sharpen: sharp } : {}) };
+      f = { ...others, ...(cleanCurves ? { curves: cleanCurves } : {}), ...(cleanHsl ? { hsl: cleanHsl } : {}), ...(cleanWheels ? { wheels: cleanWheels } : {}), ...(cleanEnvPts ? { intensityEnv: cleanEnvPts } : {}), ...(sharp ? { sharpen: sharp } : {}) };
       out.filter = f;
     }
     if (!isObject(f) || f.lut === undefined) return out;
@@ -102,6 +105,11 @@ export function cleanData(raw: unknown): ProjectData {
     const out: Record<string, unknown> = { ...m, url: m.local ? `local:${m.id}` : url };
     if (!dataImage(out.thumb)) delete out.thumb;
     delete out.proxy;
+    if (out.tags !== undefined) {
+      const tags = Array.isArray(out.tags) ? out.tags.filter((t): t is string => typeof t === 'string').map((t) => t.slice(0, 12)).slice(0, 8) : [];
+      if (tags.length) out.tags = tags;
+      else delete out.tags;
+    }
     return out;
   });
   return data as unknown as ProjectData;
@@ -109,10 +117,11 @@ export function cleanData(raw: unknown): ProjectData {
 
 /** 去背修飾的筆劃：數字收斂到合理範圍，格式不對就丟掉 */
 function cleanEnv(c: Record<string, unknown>): Record<string, unknown> {
-  if (c.volEnv === undefined) return c;
+  if (c.volEnv === undefined && c.eq === undefined) return c;
   const env = normalizeEnv(c.volEnv);
-  const { volEnv: _drop, ...rest } = c;
-  return env ? { ...rest, volEnv: env } : rest;
+  const eq = normalizeEq(c.eq);
+  const { volEnv: _drop, eq: _eq, ...rest } = c;
+  return { ...rest, ...(env ? { volEnv: env } : {}), ...(eq ? { eq } : {}) };
 }
 
 function cleanFix(c: Record<string, unknown>): Record<string, unknown> {

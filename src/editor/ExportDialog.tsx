@@ -11,11 +11,12 @@ import { checkExportOutput, type ExportCheck } from '../lib/exportCheck';
 import { exportCheckpoints, type CheckpointInfo } from '../lib/exportCheckpoint';
 import { availableCodecs, DEFAULT_SETTINGS, estimateSize, needsRealtime, planTargetSize, type ExportBitrate, type ExportCodec, type ExportFps } from '../lib/offlineExport';
 import { aspectSize } from '../lib/timeline';
-import type { ProjectData } from '../lib/types';
+import type { Aspect, ProjectData } from '../lib/types';
 import { Button, Modal, ProBadge, useToast, useUpgrade } from '../components/ui';
 import { OtherFormats } from './OtherFormats';
 import { useEditor } from './store';
 import { snapshotNow } from './snapshot';
+import { trimToRange } from '../lib/range';
 import { checkCaptions, summarizeIssues } from '../lib/captionCheck';
 import { fixCaptionIssues } from './panels/CaptionCheck';
 import { ensureUnlocked } from './locks';
@@ -213,7 +214,12 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const name = useEditor((s) => s.name);
   const projectId = useEditor((s) => s.projectId);
-  const duration = useEditor((s) => s.data.duration);
+  const fullData = useEditor((s) => s.data);
+  const range = useEditor((s) => s.range);
+  // 有標出入點／出點範圍時，預設只匯出這一段
+  const [onlyRange, setOnlyRange] = useState(true);
+  const data = useMemo(() => (onlyRange && range ? trimToRange(fullData, range) : fullData), [fullData, range, onlyRange]);
+  const duration = data.duration;
   const aspect = useEditor((s) => s.data.aspect);
   const [quality, setQuality] = useState<Quality>(isPro ? 1080 : 720);
   const [{ bitrate, fps, targetMb, codec }, setSettings] = useState(loadSettings);
@@ -243,13 +249,17 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const runRef = useRef<AbortController | null>(null);
   const resultRef = useRef<string | null>(null);
+  // 同時匯出其他比例：每個比例各匯一支（逐格匯出，一支接一支）
+  const [extraAspects, setExtraAspects] = useState<Aspect[]>([]);
+  const [extras, setExtras] = useState<{ aspect: Aspect; url: string; size: number; file: string }[]>([]);
+  const extrasRef = useRef<string[]>([]);
+  useEffect(() => () => extrasRef.current.forEach((u) => URL.revokeObjectURL(u)), []);
   const [stage, setStage] = useState('');
   const [step, setStep] = useState<ExportStep>('prepare');
   const [frames, setFrames] = useState<FrameProgress | null>(null);
   /** 這次匯出走即時錄製（一開始就是，或逐格失敗後改用） */
   const [recording, setRecording] = useState(false);
   const mimes = supportedExportMimes();
-  const data = useEditor((s) => s.data);
   // 這個瀏覽器能編哪些影片格式；變速帶聲音的專案走即時錄製，沒得選
   // 上次中斷的匯出進度：專案和設定沒改的話可以接續
   const [resumable, setResumable] = useState<CheckpointInfo | null>(null);
@@ -369,7 +379,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     setFrames(null);
     setRecording(false);
     try {
-      const snapshot = structuredClone(useEditor.getState().data);
+      const snapshot = structuredClone(data);
       const { width, height } = aspectSize(snapshot.aspect, quality);
       const canvas = document.createElement('canvas');
       canvas.width = width;
@@ -386,6 +396,34 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           setFrames((prev) => (prev && prev.total === total && done >= prev.done ? { ...prev, done } : { done, total, since: performance.now(), from: done })),
       });
       if (controller.signal.aborted) return;
+      // 勾了其他比例就接著匯出（不記續傳進度，只有主要這支可以接續）
+      extrasRef.current.forEach((u) => URL.revokeObjectURL(u));
+      extrasRef.current = [];
+      const more: { aspect: Aspect; url: string; size: number; file: string }[] = [];
+      const todo = test ? [] : extraAspects.filter((a) => a !== snapshot.aspect);
+      for (const [i, a] of todo.entries()) {
+        const dim = aspectSize(a, quality);
+        const c2 = document.createElement('canvas');
+        c2.width = dim.width;
+        c2.height = dim.height;
+        c2.className = 'h-full w-full object-contain';
+        previewRef.current?.replaceChildren(c2);
+        setFrames(null);
+        setProgress(0);
+        setStep('prepare');
+        const label = `再匯出 ${a}（${i + 1}／${todo.length}）`;
+        setStage(label);
+        const out2 = await exportVideo(c2, { ...structuredClone(snapshot), aspect: a }, {
+          signal: controller.signal, quality, bitrate, fps, codec: codecUsed, capBps: targetPlan?.capBps, watermark: !isPro, test: false,
+          onStage: (s) => setStage(`${label}：${s}`), onProgress: setProgress, onStep: setStep,
+          onFrames: (done, total) => setFrames((prev) => (prev && prev.total === total && done >= prev.done ? { ...prev, done } : { done, total, since: performance.now(), from: done })),
+        });
+        if (controller.signal.aborted) return;
+        const u = URL.createObjectURL(out2.blob);
+        extrasRef.current.push(u);
+        more.push({ aspect: a, url: u, size: out2.blob.size, file: `${name || '片刻剪趣作品'}-${a.replace(':', 'x')}-${quality}p.${out2.ext}` });
+      }
+      setExtras(more);
       if (!test && targetMb > 0 && output.blob.size > targetMb * 1024 * 1024) {
         toast(`實際大小 ${formatSize(output.blob.size)}，略超過 ${targetMb} MB（畫面變化多時編碼器會超出一點），可以把畫質調成「省空間」或把上限再調低。`, 'info');
       }
@@ -456,6 +494,30 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               <p className="mt-1.5 text-[11px] text-ink-mute">這台裝置會保留每個專案最近一次的匯出；存到帳戶的會保留最近 3 支，換裝置也能下載。</p>
             </section>
           )}
+          {range && (
+            <label className="mt-5 flex items-start gap-2 rounded-xl border border-line px-3 py-2 text-xs">
+              <input type="checkbox" className="mt-0.5 accent-brand" checked={onlyRange} onChange={(e) => setOnlyRange(e.target.checked)} />
+              <span>
+                <span className="font-bold">只匯出標出的範圍</span>
+                <span className="block text-ink-mute">{formatTime(range.start)} – {formatTime(range.end)}（{(range.end - range.start).toFixed(1)} 秒）；取消勾選就匯出整支影片。</span>
+              </span>
+            </label>
+          )}
+          <div className="mt-5">
+            <div className="text-[13px] font-semibold text-ink-soft">同時匯出其他比例</div>
+            <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="同時匯出其他比例">
+              {(['9:16', '16:9', '1:1'] as Aspect[]).filter((a) => a !== aspect).map((a) => {
+                const on = extraAspects.includes(a);
+                return (
+                  <label key={a} className={`flex cursor-pointer items-center gap-2 rounded-xl border-2 px-3 py-2 text-xs font-bold ${on ? 'border-brand bg-brand-soft/50' : 'border-line'}`}>
+                    <input type="checkbox" className="accent-brand" checked={on} onChange={(e) => setExtraAspects((prev) => (e.target.checked ? [...prev, a] : prev.filter((x) => x !== a)))} />
+                    {a === '9:16' ? '9:16 直式' : a === '16:9' ? '16:9 橫式' : '1:1 方形'}
+                  </label>
+                );
+              })}
+            </div>
+            {extraAspects.some((a) => a !== aspect) && <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">會依序多匯出各比例，所需時間是單支的好幾倍。字幕大小和位置依比例重新排，匯出前請先切過去確認；匯出後各自下載。</p>}
+          </div>
           <div className="mt-5 grid grid-cols-3 gap-2">
             {([720, 1080, 2160] as Quality[]).map((q) => {
               const locked = q >= 1080 && !isPro;
@@ -610,6 +672,16 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <a href={result.url} download={result.test ? `${name || '片刻剪趣作品'}-測試.${result.info.ext}` : fileName(name, result.at, result.info)} className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-brand font-semibold text-white hover:bg-brand-hover">
             <Download className="size-4" /> 下載影片
           </a>
+          {extras.length > 0 && !result.test && (
+            <div className="mt-3 space-y-2 text-left" aria-label="其他比例的影片">
+              {extras.map((e) => (
+                <a key={e.aspect} href={e.url} download={e.file} className="flex h-11 items-center justify-between rounded-2xl border border-line px-4 text-sm font-semibold hover:border-brand/40">
+                  <span>下載 {e.aspect === '9:16' ? '9:16 直式' : e.aspect === '16:9' ? '16:9 橫式' : '1:1 方形'}</span>
+                  <span className="text-xs text-ink-mute">{formatSize(e.size)}</span>
+                </a>
+              ))}
+            </div>
+          )}
           {!result.test && (() => {
             const isSaved = !!result.savedId && saved.some((x) => x.id === result.savedId);
             return isSaved ? (

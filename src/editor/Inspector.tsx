@@ -23,6 +23,7 @@ import { FontSelect } from './FontSelect';
 import { AnimationSection } from './AnimationSection';
 import { VoiceEffectPicker } from './VoiceEffectPicker';
 import { VolumeEnvelope } from './VolumeEnvelope';
+import { EqSection } from './EqSection';
 import { MarkerInspector } from './MarkerInspector';
 import { VIZ_MAX, VIZ_MIN, VIZ_STYLES } from '../lib/visualizer';
 import { ensureUnlocked } from './locks';
@@ -286,6 +287,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
               <DetachAudio key={clip.id} clip={clip} media={m} />
             </Section>
             <VolumeEnvelope kind="clip" id={clip.id} />
+            <EqSection kind="clip" id={clip.id} />
             <VocalsSection key={clip.id} clip={clip} media={m} />
           </>
         )}
@@ -339,6 +341,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
           <VoiceEffectPicker value={a.voice} onChange={(voice) => commit((d) => ({ ...d, audio: d.audio.map((x) => (x.id === a.id ? { ...x, voice } : x)) }))} />
         </Section>
         <VolumeEnvelope kind="audio" id={a.id} />
+        <EqSection kind="audio" id={a.id} />
         <AudioExtras key={a.id} clip={a} media={m} />
         <Section title="淡入淡出">
           <div className="space-y-3">

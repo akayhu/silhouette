@@ -14,6 +14,8 @@ import { formatTime } from '../lib/format';
 import { copyStyle, pasteStyle, type CopiedStyle } from '../lib/clipStyle';
 import { groupRuns, moveGroup, runOf, wholeRun } from '../lib/clipGroup';
 import { relinkAfterReorder } from '../lib/relink';
+import { clearRange, deleteRange, setIn, setOut } from './rangeActions';
+import { rangeLength, type TimeRange } from '../lib/range';
 import { groupSelection, ungroupSelection } from './groupActions';
 import { useToast } from '../components/ui';
 import { ensureUnlocked } from './locks';
@@ -84,6 +86,9 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
   const zoom = useEditor((s) => s.zoom);
   const time = useEditor((s) => s.time);
   const playing = useEditor((s) => s.playing);
+  const range = useEditor((s) => s.range);
+  const loop = useEditor((s) => s.loop);
+  const setLoop = useEditor((s) => s.setLoop);
   const selected = useEditor((s) => s.selected);
   const canUndo = useEditor((s) => s.past.length > 0);
   const canRedo = useEditor((s) => s.future.length > 0);
@@ -641,6 +646,20 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
         <IconBtn label="在播放頭加標記（M）" onClick={addMarker}>
           <Flag className="size-4" />
         </IconBtn>
+        <IconBtn label="設入點：範圍從播放頭開始（I）" onClick={setIn}>
+          <span className="text-[11px] font-black">入</span>
+        </IconBtn>
+        <IconBtn label="設出點：範圍到播放頭結束（O）" onClick={setOut}>
+          <span className="text-[11px] font-black">出</span>
+        </IconBtn>
+        {range && (
+          <span className="ml-1 flex items-center gap-1.5 rounded-lg bg-brand-soft/60 px-2 py-1 text-[11px] font-bold text-brand" data-testid="range-chip">
+            範圍 {formatTime(range.start)}–{formatTime(range.end)}（{rangeLength(range).toFixed(1)} 秒）
+            <button type="button" aria-pressed={loop} onClick={() => setLoop(!loop)} className={`rounded px-1.5 py-0.5 ${loop ? 'bg-brand text-white' : 'hover:bg-white/60'}`} title="只在這個範圍裡循環播放">循環</button>
+            <button type="button" onClick={() => deleteRange(toast)} className="rounded px-1.5 py-0.5 hover:bg-white/60" title="剪掉這一段，後面的內容往前補">剪掉範圍</button>
+            <button type="button" onClick={clearRange} className="rounded px-1.5 py-0.5 text-ink-mute hover:bg-white/60" aria-label="清除範圍">✕</button>
+          </span>
+        )}
         {selected.length > 1 ? (
           <span className="ml-3 flex items-center gap-2 text-xs font-bold text-brand">
             已選取 {selected.length} 個項目
@@ -747,6 +766,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
               onPointerDown={scrub}
               markers={data.markers}
               selIds={selIds}
+              range={range}
               onMarkerClick={(m, e) => {
                 e.stopPropagation();
                 seek(m.time);
@@ -759,6 +779,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
               }}
             />
             <div ref={tracksRef} className="relative" onPointerDown={onBackground} onContextMenu={openMenu}>
+              {range && <div className="pointer-events-none absolute inset-y-0 z-[5] border-x border-brand/50 bg-brand/5" style={{ left: x(range.start), width: (range.end - range.start) * zoom }} />}
               {/* 字幕軌：重疊的字幕（含花字）會自動分到不同列，每一列可以各自鎖定 */}
               {Array.from({ length: capLaneCount }, (_, lane) => (
                 <div key={lane} className={`relative h-10 border-b border-line/60 ${lockedRow(captionTrackKey(lane))}`}>
@@ -1073,9 +1094,11 @@ function Ruler({
   onPointerDown,
   markers,
   selIds,
+  range,
   onMarkerClick,
   onMarkerDelete,
 }: {
+  range: TimeRange | null;
   width: number;
   zoom: number;
   onPointerDown: (e: RPointerEvent<HTMLDivElement>) => void;
@@ -1099,6 +1122,7 @@ function Ruler({
           ))}
         </div>
       ))}
+      {range && <div className="pointer-events-none absolute inset-y-0 border-x-2 border-brand bg-brand/20" style={{ left: PAD + range.start * zoom, width: (range.end - range.start) * zoom }} data-testid="range-band" />}
       {markers.map((m) => {
         const active = selIds.has(m.id);
         return (

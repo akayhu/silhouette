@@ -6,6 +6,9 @@ import { Engine } from '../lib/engine';
 import { aspectSize, isLocked, trimAt, type TrimSide, splitAudioAt, splitCaptionAt, splitMainAt, splitOverlayAt, splitStickerAt, removeItems, trackOf, clipAt, layoutMain, mainDuration } from '../lib/timeline';
 import { ensureUnlocked } from './locks';
 import { groupSelection, ungroupSelection } from './groupActions';
+import { setIn, setOut } from './rangeActions';
+import { actionFor } from '../lib/shortcuts';
+import { useShortcuts } from './shortcutStore';
 import { previewStep } from '../lib/rangePreview';
 import { uid } from '../lib/format';
 import type { Aspect, MediaItem } from '../lib/types';
@@ -45,12 +48,12 @@ import { Guide, guideEnabled } from './Guide';
 import { CoverDialog } from './CoverDialog';
 import { ShotTable } from './ShotTable';
 import { HistoryDialog } from './HistoryDialog';
+import { usePreviewQuality } from './previewQuality';
 import { snapshotNow } from './snapshot';
 import { AutoEditDialog } from './AutoEditDialog';
 import { useProjectPersistence } from './useProjectPersistence';
 import { NavigationWarning, PersistenceLoading, PersistenceNotice, SaveBadge } from './PersistenceUI';
 
-const PREVIEW_SHORT_SIDE = 540;
 
 const tabs = [
   { id: 'media', label: '素材', icon: Film },
@@ -84,6 +87,15 @@ export default function Editor() {
   const [coverOpen, setCoverOpen] = useState(false);
   const [shotTableOpen, setShotTableOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const previewSide = usePreviewQuality((s) => s.side);
+  // 循環播放：播到出點就跳回入點
+  useEffect(
+    () =>
+      useEditor.subscribe((s, prev) => {
+        if (s.loop && s.range && s.playing && s.time !== prev.time && s.time >= s.range.end - 0.02) engineRef.current?.seek(s.range.start);
+      }),
+    [],
+  );
   // 每 10 分鐘自動存一份版本（內容和上一份一樣會自動略過）
   useEffect(() => {
     const timer = window.setInterval(() => void snapshotNow('自動存檔'), 10 * 60_000);
@@ -145,13 +157,13 @@ export default function Editor() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const { width, height } = aspectSize(data.aspect, PREVIEW_SHORT_SIDE);
+    const { width, height } = aspectSize(data.aspect, previewSide);
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
     }
     engineRef.current?.setData(data);
-  }, [data, layout.mode]);
+  }, [data, layout.mode, previewSide]);
 
   const togglePlay = useCallback(() => {
     const engine = engineRef.current;
@@ -340,11 +352,53 @@ export default function Editor() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (!loaded || document.querySelector('[role="dialog"]') || el?.closest?.('input, textarea, select, [contenteditable]')) return;
-      const mod = e.metaKey || e.ctrlKey;
-      if (e.code === 'Space') {
+      // 可自訂的快捷鍵：依使用者目前的設定比對
+      const action = actionFor(e, useShortcuts.getState().overrides);
+      if (action) {
         e.preventDefault();
-        togglePlay();
-      } else if (mod && e.key.toLowerCase() === 'z') {
+        switch (action) {
+          case 'play':
+          case 'play2':
+            togglePlay();
+            break;
+          case 'back':
+          case 'forward': {
+            const step = e.shiftKey ? 5 : 1;
+            seek(Math.max(0, useEditor.getState().time + (action === 'back' ? -step : step)));
+            break;
+          }
+          case 'split':
+            split();
+            break;
+          case 'trimLeft':
+            trim('left');
+            break;
+          case 'trimRight':
+            trim('right');
+            break;
+          case 'marker':
+            addMarker();
+            break;
+          case 'setIn':
+            setIn();
+            break;
+          case 'setOut':
+            setOut();
+            break;
+          case 'group':
+            groupSelection(toast);
+            break;
+          case 'ungroup':
+            ungroupSelection(toast);
+            break;
+          case 'duplicate':
+            duplicate();
+            break;
+        }
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         e.shiftKey ? redo() : undo();
       } else if (mod && e.key.toLowerCase() === 'c') {
@@ -353,17 +407,11 @@ export default function Editor() {
       } else if (mod && e.key.toLowerCase() === 'v' && clipboard.current) {
         e.preventDefault();
         paste();
-      } else if (mod && e.key.toLowerCase() === 'd') {
-        e.preventDefault();
-        duplicate();
       } else if (mod && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         selectAll();
       } else if (e.key === 'Escape') {
         useEditor.getState().select(null);
-      } else if (mod && e.key.toLowerCase() === 'b') {
-        e.preventDefault();
-        split();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         removeSelected();
@@ -373,23 +421,6 @@ export default function Editor() {
       } else if (!mod && (e.key === '[' || e.key === ']')) {
         e.preventDefault();
         setCaptionEdge(e.key === '[' ? 'start' : 'end');
-      } else if (!mod && (e.code === 'KeyQ' || e.code === 'KeyW')) {
-        e.preventDefault();
-        trim(e.code === 'KeyQ' ? 'left' : 'right');
-      } else if (!mod && e.code === 'KeyK') {
-        e.preventDefault();
-        togglePlay();
-      } else if (mod && e.code === 'KeyG') {
-        e.preventDefault();
-        if (e.shiftKey) ungroupSelection(toast);
-        else groupSelection(toast);
-      } else if (!mod && e.code === 'KeyM') {
-        e.preventDefault();
-        addMarker();
-      } else if (!mod && (e.code === 'KeyJ' || e.code === 'KeyL')) {
-        e.preventDefault();
-        const step = e.shiftKey ? 5 : 1;
-        seek(Math.max(0, useEditor.getState().time + (e.code === 'KeyJ' ? -step : step)));
       } else if (e.key === 'Home' || e.key === 'End') {
         e.preventDefault();
         seek(e.key === 'Home' ? 0 : useEditor.getState().data.duration);

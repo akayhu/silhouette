@@ -209,6 +209,8 @@ export interface VideoClip {
   volEnv?: import('./volumeEnv').VolPoint[];
   /** 套用縮時前的音量，還原時用 */
   timelapse?: { volume: number };
+  /** 複合片段：相鄰、group 相同的主軌片段視為一組 */
+  group?: string;
 }
 
 /** 音訊軌可自由擺放 */
@@ -419,6 +421,8 @@ export interface Backdrop {
 }
 
 export interface ProjectData {
+  /** 複合片段的名稱（key 是 group id） */
+  groupNames?: Record<string, string>;
   /** 配樂閃避設定；沒設定 = 開啟，壓到原音量的 35% */
   duck?: { off?: boolean; amount?: number };
   /** 沒有設定 = 同一畫面模糊放大 */

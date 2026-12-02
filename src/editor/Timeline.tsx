@@ -12,6 +12,8 @@ import { AudioWave, VideoWave } from './AudioWave';
 import { audioCategoryOf, captionLanes, captionTrackKey, clipLength, compactLanes, layoutMain, MIN_CLIP, moveMainClip, overlayEnd, overlayLaneCount, placeOverlayLane, trackLabel, trackOf } from '../lib/timeline';
 import { formatTime } from '../lib/format';
 import { copyStyle, pasteStyle, type CopiedStyle } from '../lib/clipStyle';
+import { groupRuns, moveGroup, runOf, wholeRun } from '../lib/clipGroup';
+import { groupSelection, ungroupSelection } from './groupActions';
 import { useToast } from '../components/ui';
 import { ensureUnlocked } from './locks';
 import type { AudioClip, Caption, Marker, TrackKey } from '../lib/types';
@@ -97,7 +99,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
   const labelsRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
   const drag = useDrag();
-  const [reorder, setReorder] = useState<{ id: string; dx: number } | null>(null);
+  const [reorder, setReorder] = useState<{ ids: string[]; dx: number } | null>(null);
   const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const selIds = useMemo(() => new Set(selected.map((s) => s.id)), [selected]);
 
@@ -351,6 +353,29 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
 
   // ---------- 主軌 ----------
   const startMain = (e: RPointerEvent, id: string, mode: 'move' | 'left' | 'right') => {
+    // 複合片段：點到任一段就選整組，拖曳整組一起換位置（拖兩端的把手仍只調單段）
+    const run = mode === 'move' && e.button === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey && !locked('main') ? runOf(data.clips, id) : null;
+    if (run) {
+      useEditor.getState().setSelected(run.ids.map((i) => ({ type: 'clip' as const, id: i })));
+      const first = placed[run.from];
+      const last = placed[run.to];
+      let dxNow = 0;
+      drag(
+        e,
+        (dt) => {
+          dxNow = dt * zoom;
+          setReorder({ ids: run.ids, dx: dxNow });
+        },
+        (moved) => {
+          setReorder(null);
+          if (!moved) return;
+          const center = (first.start + last.end) / 2 + dxNow / zoom;
+          const to = placed.filter((c) => !run.ids.includes(c.id) && (c.start + c.end) / 2 < center).length;
+          live((d) => moveGroup(d, run.ids, to));
+        },
+      );
+      return;
+    }
     if (!press(e, { type: 'clip', id }, mode)) return;
     const orig = data.clips.find((c) => c.id === id)!;
     const m = media.get(orig.mediaId);
@@ -362,7 +387,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
         e,
         (dt) => {
           lastDx = dt * zoom;
-          setReorder({ id, dx: lastDx });
+          setReorder({ ids: [id], dx: lastDx });
         },
         (moved) => {
           setReorder(null);
@@ -478,6 +503,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     setMenu({ x: e.clientX, y: e.clientY, item });
   };
   const toast = useToast();
+  const selectedClipIds = () => useEditor.getState().selected.filter((s) => s.type === 'clip').map((s) => s.id);
   const copyLook = (item: SelItem) => {
     const style = copyStyle(useEditor.getState().data, item);
     if (!style) return;
@@ -502,6 +528,8 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
       pasteItem,
       { label: '重複', hint: '⌘D', run: duplicate },
       ...(item.type === 'clip' ? [{ label: '定格目前畫面', run: freeze }] : []),
+      ...(item.type === 'clip' && selectedClipIds().length > 1 && !wholeRun(data.clips, selectedClipIds()) ? [{ label: '組成複合片段', hint: '⌘G', run: () => groupSelection(toast) }] : []),
+      ...(item.type === 'clip' && runOf(data.clips, item.id) ? [{ label: '解散複合片段', hint: '⌘⇧G', run: () => ungroupSelection(toast) }] : []),
       ...(item.type === 'clip' || item.type === 'overlay'
         ? [
             { label: '複製屬性（濾鏡、位置、去背…）', run: () => copyLook(item) },
@@ -809,7 +837,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                 {placed.length === 0 && <div className="absolute inset-y-2 left-4 grid w-72 place-items-center rounded-xl border-2 border-dashed border-line text-xs font-semibold text-ink-mute">把素材加進來開始剪輯</div>}
                 {placed.map((c) => {
                   const m = media.get(c.mediaId);
-                  const dx = reorder?.id === c.id ? reorder.dx : 0;
+                  const dx = reorder?.ids.includes(c.id) ? reorder.dx : 0;
                   return (
                     <Block
                       key={c.id}
@@ -829,6 +857,18 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                         {formatTime(c.end - c.start)} {m?.name}
                       </span>
                     </Block>
+                  );
+                })}
+                {/* 複合片段：虛線框住整組，名稱在左下角 */}
+                {groupRuns(data.clips).map((run) => {
+                  const first = placed[run.from];
+                  const last = placed[run.to];
+                  if (!first || !last) return null;
+                  const dx = reorder?.ids.includes(first.id) ? reorder.dx : 0;
+                  return (
+                    <div key={`g-${run.id}`} className="pointer-events-none absolute z-[25] rounded-lg border-2 border-dashed border-brand/80" style={{ left: x(first.start) - 2 + dx, top: 3, width: (last.end - first.start) * zoom + 4, height: 62 }} data-testid="group-frame">
+                      <span className="absolute bottom-0 left-1 max-w-[90%] truncate rounded-t bg-brand px-1.5 text-[10px] font-bold text-white">{data.groupNames?.[run.id] ?? '複合片段'}</span>
+                    </div>
                   );
                 })}
                 {/* 轉場接點：兩段之間的 ◇，點了到「轉場」分頁設定 */}

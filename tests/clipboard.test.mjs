@@ -8,7 +8,8 @@ const format = url(await compile('format.ts'));
 const captions = url((await compile('captions.ts')).replace("from './format'", `from '${format}'`));
 const timeline = url((await compile('timeline.ts')).replace("from './format'", `from '${format}'`).replace("from './captions'", `from '${captions}'`));
 const { layoutMain, splitMainAt, rippleRemove } = await import(timeline);
-const { copyItems, pasteItems, duplicateItems, insertFreeze } = await import(url((await compile('clipboard.ts')).replace("from './format'", `from '${format}'`).replace("from './timeline'", `from '${timeline}'`)));
+const clipGroup = url((await compile('clipGroup.ts')).replace("from './format.ts'", `from '${format}'`));
+const { copyItems, pasteItems, duplicateItems, insertFreeze } = await import(url((await compile('clipboard.ts')).replace("from './format'", `from '${format}'`).replace("from './timeline'", `from '${timeline}'`).replace("from './clipGroup.ts'", `from '${clipGroup}'`)));
 
 const clip = (id, len = 4, extra = {}) => ({ id, mediaId: 'v', in: 0, out: len, speed: 1, volume: 1, ...extra });
 const base = (extra = {}) => ({
@@ -75,4 +76,16 @@ test('分割和剪掉片段後，去掉背景音樂的設定要保留', () => {
   const d = base({ clips: [clip('c1', 4, { vocals })] });
   assert.deepEqual(splitMainAt(d, 2).clips.map((c) => c.vocals), [vocals, vocals]);
   assert.deepEqual(rippleRemove(d, [[1, 2]]).clips.map((c) => c.vocals), [vocals, vocals]);
+});
+
+test('重複複合片段：複本是新的一組，不會和原本那組併在一起', () => {
+  const d = base({ clips: [clip('c1', 4, { group: 'g' }), clip('c2', 4, { group: 'g' }), clip('c3')], groupNames: { g: '開場' } });
+  const { data, pasted } = duplicateItems(d, [{ type: 'clip', id: 'c1' }, { type: 'clip', id: 'c2' }]);
+  const groups = new Set(data.clips.filter((c) => c.group).map((c) => c.group));
+  assert.equal(groups.size, 2);
+  assert.equal(pasted.length, 2);
+  const copyGroup = data.clips.find((c) => c.id === pasted[0].id).group;
+  assert.notEqual(copyGroup, 'g');
+  assert.equal(data.groupNames[copyGroup], '開場');
+  assert.equal(data.groupNames.g, '開場');
 });

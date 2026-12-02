@@ -1,5 +1,6 @@
 /** 複製、貼上、重複、插入定格：時間軸項目的搬移規則（純資料運算） */
 import { uid } from './format';
+import { regroupCopies } from './clipGroup.ts';
 import { clipLength, freeOverlayLane, isLocked, layoutMain, mainDuration, MIN_CLIP, splitMainAt, strip, trackOf } from './timeline';
 import type { AudioClip, Caption, OverlayClip, ProjectData, StickerItem, VideoClip } from './types';
 
@@ -69,8 +70,10 @@ export function pasteItems(d: ProjectData, copied: Copied, at: number, index?: n
   const pasted: Selected[] = [];
   let data = d;
   if (copied.clips.length && !isLocked(d, 'main')) {
-    const clips = copied.clips.map((c) => ({ ...c, id: uid(), transition: undefined }));
+    const regrouped = regroupCopies(copied.clips.map((c) => ({ ...c, id: uid(), transition: undefined })), d.groupNames);
+    const clips = regrouped.clips;
     data = insertMainClips(data, index ?? insertIndex(data, at), clips);
+    if (Object.keys(regrouped.names).length) data = { ...data, groupNames: { ...data.groupNames, ...regrouped.names } };
     pasted.push(...clips.map((c) => ({ type: 'clip' as const, id: c.id })));
   }
   const offset = Number.isFinite(startOf(copied)) ? at - startOf(copied) : 0;

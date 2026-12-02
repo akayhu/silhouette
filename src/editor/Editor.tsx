@@ -5,6 +5,7 @@ import { useAuth } from '../lib/auth';
 import { Engine } from '../lib/engine';
 import { aspectSize, isLocked, trimAt, type TrimSide, splitAudioAt, splitCaptionAt, splitMainAt, splitOverlayAt, splitStickerAt, removeItems, trackOf, clipAt, layoutMain, mainDuration } from '../lib/timeline';
 import { ensureUnlocked } from './locks';
+import { groupSelection, ungroupSelection } from './groupActions';
 import { previewStep } from '../lib/rangePreview';
 import { uid } from '../lib/format';
 import type { Aspect, MediaItem } from '../lib/types';
@@ -370,6 +371,10 @@ export default function Editor() {
       } else if (!mod && e.code === 'KeyK') {
         e.preventDefault();
         togglePlay();
+      } else if (mod && e.code === 'KeyG') {
+        e.preventDefault();
+        if (e.shiftKey) ungroupSelection(toast);
+        else groupSelection(toast);
       } else if (!mod && e.code === 'KeyM') {
         e.preventDefault();
         addMarker();

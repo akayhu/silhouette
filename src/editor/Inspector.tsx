@@ -25,6 +25,9 @@ import { VoiceEffectPicker } from './VoiceEffectPicker';
 import { VolumeEnvelope } from './VolumeEnvelope';
 import { MarkerInspector } from './MarkerInspector';
 import { ensureUnlocked } from './locks';
+import { renameGroup, scaleSpeed, wholeRun } from '../lib/clipGroup';
+import { groupSelection, ungroupSelection } from './groupActions';
+import { DEFAULT_CLIP_FILTER, FILTER_PRESETS, type FilterId } from '../lib/filters';
 import { applyTimelapse, clearTimelapse, lapseBlocked, LAPSES } from '../lib/timelapse';
 import { useClipTabs } from './ClipTabs';
 import { useEditor } from './store';
@@ -640,6 +643,57 @@ function FrameSection({ clipId, kind = 'clip' }: { clipId: string; kind?: 'clip'
 }
 
 /** 多選時的批次編輯：只顯示選取項目共有的設定，改動會套用到每一個 */
+const GROUP_SPEEDS = [0.5, 0.75, 1.25, 1.5, 2, 4];
+
+/** 複合片段：整組改名、變速、套濾鏡、解散；選了相鄰的多段主軌片段時，提供「組成複合片段」 */
+function GroupSection({ clipIds }: { clipIds: string[] }) {
+  const toast = useToast();
+  const data = useEditor((s) => s.data);
+  const run = wholeRun(data.clips, clipIds);
+  const { commit } = useEditor.getState();
+  if (!run) {
+    if (clipIds.length < 2) return null;
+    return (
+      <Section title="複合片段">
+        <Button variant="secondary" size="sm" className="w-full" onClick={() => groupSelection(toast)}>組成複合片段（⌘G）</Button>
+        <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">把相鄰的主軌片段綁成一組：點一下選整組、拖曳整組一起換位置，也能整組變速、套濾鏡。</p>
+      </Section>
+    );
+  }
+  const members = data.clips.filter((c) => run.ids.includes(c.id));
+  const seconds = layoutMain(data.clips).filter((c) => run.ids.includes(c.id)).reduce((s, c) => s + (c.end - c.start), 0);
+  const setFilter = (preset: FilterId) =>
+    commit((d) => ({ ...d, clips: d.clips.map((c) => (run.ids.includes(c.id) ? { ...c, filter: { ...DEFAULT_CLIP_FILTER, ...c.filter, preset, intensity: 1 } } : c)) }));
+  return (
+    <Section title="複合片段">
+      <label className="block">
+        <span className="mb-1 block text-xs font-semibold text-ink-soft">名稱</span>
+        <input
+          key={run.id}
+          aria-label="複合片段名稱"
+          className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-sm outline-none focus:border-brand"
+          defaultValue={data.groupNames?.[run.id] ?? '複合片段'}
+          maxLength={30}
+          onBlur={(e) => e.target.value.trim() !== (data.groupNames?.[run.id] ?? '') && commit((d) => renameGroup(d, run.id, e.target.value))}
+        />
+      </label>
+      <div className="mt-1.5 text-[11px] text-ink-mute">
+        {members.length} 段・共 {formatTime(seconds, true)}
+      </div>
+      <div className="mt-3 text-xs font-semibold text-ink-soft">整組變速（乘上倍率）</div>
+      <div className="mt-1.5">
+        <Chips options={GROUP_SPEEDS.map((v) => ({ id: v, label: `×${v}` }))} value={-1 as number} onChange={(v) => ensureUnlocked('main') && commit((d) => scaleSpeed(d, run.ids, v))} />
+      </div>
+      <div className="mt-3 text-xs font-semibold text-ink-soft">整組套同一個濾鏡</div>
+      <div className="mt-1.5">
+        <Chips options={FILTER_PRESETS.map((p) => ({ id: p.id, label: p.name }))} value={'' as FilterId} onChange={(p) => ensureUnlocked('main') && setFilter(p)} />
+      </div>
+      <Button variant="secondary" size="sm" className="mt-3 w-full" onClick={() => ungroupSelection(toast)}>解散複合片段（⌘⇧G）</Button>
+      <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">組內每一段保留自己的裁切、特效和轉場。拖曳兩端的把手只調單段；解散後各段照舊。</p>
+    </Section>
+  );
+}
+
 function MultiInspector() {
   const selected = useEditor((s) => s.selected);
   const data = useEditor((s) => s.data);
@@ -707,6 +761,8 @@ function MultiInspector() {
           </Button>
         )}
       </Section>
+
+      <GroupSection clipIds={clips.map((c) => c.id)} />
 
       {s0 && (
         <>

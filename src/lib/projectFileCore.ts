@@ -69,9 +69,14 @@ export function cleanData(raw: unknown): ProjectData {
     data[key] = list;
   }
   data.duration = Number.isFinite(data.duration) ? data.duration : 0;
+  if (data.groupNames !== undefined) {
+    const names = isObject(data.groupNames) ? Object.entries(data.groupNames).filter(([, v]) => typeof v === 'string') : [];
+    data.groupNames = names.length ? Object.fromEntries(names.map(([k, v]) => [k, (v as string).slice(0, 30)])) : undefined;
+  }
   // 片段的調色檔只能是本機調色檔 id；強度收斂到 0～1
   const cleanFilter = (c: Record<string, unknown>) => {
     const out = { ...cleanEnv(cleanFix(cleanStab(c))) };
+    if (out.group !== undefined && typeof out.group !== 'string') delete out.group;
     let f = out.filter;
     if (isObject(f) && f.curves !== undefined) {
       const { curves, ...others } = f;

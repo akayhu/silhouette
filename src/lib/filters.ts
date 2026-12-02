@@ -37,6 +37,8 @@ export interface ClipFilter {
   /** 匯入的調色檔（.cube）id 與套用強度 0～1；沒有 = 不套用 */
   lut?: string;
   lutAmount?: number;
+  /** 色彩曲線（亮度、紅、綠、藍）；沒有 = 不調整 */
+  curves?: import('./colorCurves').ColorCurves;
 }
 
 export const DEFAULT_CLIP_FILTER: ClipFilter = {

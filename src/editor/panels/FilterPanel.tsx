@@ -12,11 +12,13 @@ import { useEditor } from '../store';
 import { LockedBanner } from '../locks';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 import { BackdropSection } from './BackdropSection';
+import { ColorCurvesSection } from './ColorCurvesSection';
 
-type Section = 'preset' | 'adjust' | 'lut' | 'backdrop';
+type Section = 'preset' | 'adjust' | 'curves' | 'lut' | 'backdrop';
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'preset', label: '濾鏡' },
   { id: 'adjust', label: '調整' },
+  { id: 'curves', label: '曲線' },
   { id: 'lut', label: '調色預設' },
   { id: 'backdrop', label: '背景' },
 ];
@@ -204,8 +206,8 @@ export function FilterPanel() {
       <div className={panelContentClass}>
       {section !== 'lut' && (
         <>
-          <h2 className="text-sm font-extrabold">{section === 'preset' ? '濾鏡' : '調整'}</h2>
-          <p className="mt-1 text-xs text-ink-mute">{section === 'preset' ? '原創色彩風格，無版權問題。主軌和疊加片段都能套用，也可以一鍵套用到全部。' : '手動微調亮度、對比、飽和度等細節，跟上面的濾鏡疊加使用。'}</p>
+          <h2 className="text-sm font-extrabold">{section === 'preset' ? '濾鏡' : section === 'curves' ? '色彩曲線' : '調整'}</h2>
+          <p className="mt-1 text-xs text-ink-mute">{section === 'preset' ? '原創色彩風格，無版權問題。主軌和疊加片段都能套用，也可以一鍵套用到全部。' : section === 'curves' ? '用曲線精準調整明暗和偏色，跟濾鏡、調色預設疊加使用；預覽和匯出一樣。' : '手動微調亮度、對比、飽和度等細節，跟上面的濾鏡疊加使用。'}</p>
         </>
       )}
 
@@ -266,6 +268,8 @@ export function FilterPanel() {
         </div>
       )}
       </>}
+
+      {section === 'curves' && <ColorCurvesSection filter={filter} set={set} checkpoint={checkpoint} />}
 
       {section === 'adjust' && (
         <div className="mt-4 space-y-3">

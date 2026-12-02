@@ -12,6 +12,7 @@ import { cropRect, poseAt } from './pose';
 import { vocalsMedia } from './vocals';
 import { drawBackdrop } from './backdrop';
 import { volumeAt } from './volumeEnv';
+import { gradeLut } from './colorCurves';
 import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
 import { stickerImage, prepareStickers } from './stickers';
 import { waitForReady } from './exportSupport';
@@ -618,10 +619,12 @@ export class Engine {
 
   /** 套上匯入的調色檔（.cube）；調色檔還在載入就先用原畫面，載入完成會自動重畫 */
   private graded(el: CanvasImageSource, filter: ClipFilter | undefined, sw: number, sh: number, fullW: number, fullH: number): CanvasImageSource {
-    if (!filter?.lut) return el;
-    const lut = lutNow(filter.lut);
-    if (!lut) return el;
-    return applyLut(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), lut, filter.lutAmount ?? 1);
+    if (!filter?.lut && !filter?.curves) return el;
+    const cube = filter.lut ? lutNow(filter.lut) : undefined;
+    if (filter.lut && !cube) return el;
+    const grade = gradeLut(filter.curves, cube, filter.lutAmount ?? 1);
+    if (!grade) return el;
+    return applyLut(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), grade.lut, grade.amount);
   }
 
   private overlaySource(o: OverlayClip): { el: CanvasImageSource; size: [number, number] } | null {

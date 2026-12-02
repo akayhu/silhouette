@@ -1,5 +1,6 @@
 import { normalizeFix } from './cutoutFix.ts';
 import { normalizeEnv } from './volumeEnv.ts';
+import { normalizeCurves } from './colorCurves.ts';
 import type { ProjectData } from './types';
 
 /**
@@ -70,8 +71,14 @@ export function cleanData(raw: unknown): ProjectData {
   data.duration = Number.isFinite(data.duration) ? data.duration : 0;
   // 片段的調色檔只能是本機調色檔 id；強度收斂到 0～1
   const cleanFilter = (c: Record<string, unknown>) => {
-    const out = cleanEnv(cleanFix(cleanStab(c)));
-    const f = out.filter;
+    const out = { ...cleanEnv(cleanFix(cleanStab(c))) };
+    let f = out.filter;
+    if (isObject(f) && f.curves !== undefined) {
+      const { curves, ...others } = f;
+      const clean = normalizeCurves(curves);
+      f = clean ? { ...others, curves: clean } : others;
+      out.filter = f;
+    }
     if (!isObject(f) || f.lut === undefined) return out;
     const { lut, lutAmount, ...rest } = f;
     const amount = typeof lutAmount === 'number' && Number.isFinite(lutAmount) ? Math.min(1, Math.max(0, lutAmount)) : 1;

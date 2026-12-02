@@ -108,7 +108,7 @@ export async function restoreLut(id: string, name: string, lut: Lut3D) {
 const VERTEX = `attribute vec2 p; varying vec2 uv; void main(){ uv = vec2(p.x*0.5+0.5, 0.5-p.y*0.5); gl_Position = vec4(p,0.0,1.0); }`;
 const FRAGMENT = `
 precision highp float;
-uniform sampler2D tex; uniform sampler2D lut; uniform float size; uniform float amount;
+uniform sampler2D tex; uniform sampler2D lut; uniform float size; uniform float amount; uniform vec2 texel; uniform float sharp;
 varying vec2 uv;
 vec3 look(vec3 c){
   float n = size - 1.0;
@@ -123,13 +123,17 @@ vec3 look(vec3 c){
 }
 void main(){
   vec4 c = texture2D(tex, uv);
+  if (sharp > 0.0) {
+    vec3 blur = (texture2D(tex, uv + vec2(texel.x, 0.0)).rgb + texture2D(tex, uv - vec2(texel.x, 0.0)).rgb + texture2D(tex, uv + vec2(0.0, texel.y)).rgb + texture2D(tex, uv - vec2(0.0, texel.y)).rgb) * 0.25;
+    c.rgb = clamp(c.rgb + (c.rgb - blur) * sharp * 2.5, 0.0, 1.0);
+  }
   vec3 g = mix(c.rgb, look(clamp(c.rgb, 0.0, 1.0)), amount);
   gl_FragColor = vec4(g * c.a, c.a);
 }`;
 
 let canvas: HTMLCanvasElement | null = null;
 let gl: WebGLRenderingContext | null = null;
-let uniforms: Record<'size' | 'amount' | 'tex' | 'lut', WebGLUniformLocation | null>;
+let uniforms: Record<'size' | 'amount' | 'tex' | 'lut' | 'texel' | 'sharp', WebGLUniformLocation | null>;
 let lutTexture: WebGLTexture | null = null;
 let uploaded: Lut3D | null = null;
 let broken = false;
@@ -176,6 +180,8 @@ function setup() {
     amount: gl.getUniformLocation(program, 'amount'),
     tex: gl.getUniformLocation(program, 'tex'),
     lut: gl.getUniformLocation(program, 'lut'),
+    texel: gl.getUniformLocation(program, 'texel'),
+    sharp: gl.getUniformLocation(program, 'sharp'),
   };
   gl.uniform1i(uniforms.tex, 0);
   gl.uniform1i(uniforms.lut, 1);
@@ -183,7 +189,7 @@ function setup() {
 }
 
 /** 回傳套上調色檔的畫面；瀏覽器不支援就原樣回傳。amount 0～1 是套用強度 */
-export function applyLut(source: CanvasImageSource, width: number, height: number, lut: Lut3D, amount: number): CanvasImageSource {
+export function applyLut(source: CanvasImageSource, width: number, height: number, lut: Lut3D, amount: number, sharpen = 0): CanvasImageSource {
   if (!setup() || !gl || !canvas) return source;
   try {
     if (canvas.width !== width) canvas.width = width;
@@ -200,6 +206,8 @@ export function applyLut(source: CanvasImageSource, width: number, height: numbe
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source as TexImageSource);
     gl.uniform1f(uniforms.size, lut.size);
     gl.uniform1f(uniforms.amount, Math.min(1, Math.max(0, amount)));
+    gl.uniform2f(uniforms.texel, 1 / width, 1 / height);
+    gl.uniform1f(uniforms.sharp, Math.min(1, Math.max(0, sharpen)));
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

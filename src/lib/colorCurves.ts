@@ -3,6 +3,7 @@
  * 做法是把曲線烘成一張 3D 查表（跟匯入的 .cube 調色檔同一條路），預覽和匯出都在顯示卡上查表，結果一致。
  */
 import { sampleLut, type Lut3D } from './lutCore.ts';
+import { adjustRgb, normalizeHsl, type HslBands } from './colorBands.ts';
 
 export interface CurvePt {
   x: number;
@@ -97,7 +98,7 @@ export const LUT_SIZE = 33;
  * 把曲線烘成 3D 查表。有匯入的調色檔就先套調色檔（強度 amount），再套曲線，兩個合成一張表。
  * 貼圖排法跟 lutCore 一樣：第 b 片藍色切片放在 x = b×N 起，列是綠色。
  */
-export function bakeCurves(curves: ColorCurves, base?: { lut: Lut3D; amount: number }): Lut3D {
+export function bakeCurves(curves: ColorCurves, base?: { lut: Lut3D; amount: number }, hsl?: HslBands): Lut3D {
   const n = LUT_SIZE;
   const data = new Uint8Array(n * n * n * 4);
   const table = (id: CurveChannel) => {
@@ -117,6 +118,7 @@ export function bakeCurves(curves: ColorCurves, base?: { lut: Lut3D; amount: num
           const s = sampleLut(base.lut, rgb);
           rgb = [0, 1, 2].map((k) => rgb[k] + (s[k] - rgb[k]) * base.amount) as [number, number, number];
         }
+        if (hsl) rgb = adjustRgb(rgb, hsl);
         const to = (g * n * n + b * n + r) * 4;
         for (let k = 0; k < 3; k++) data[to + k] = Math.round(look(chan[k], look(master, rgb[k])) * 255);
         data[to + 3] = 255;
@@ -131,10 +133,11 @@ const perCube = new WeakMap<Lut3D, Map<string, Lut3D>>();
  * 這個片段最後要套的那張查表；同樣的設定只烘一次。
  * 沒有曲線就直接用調色檔（原本的行為）。回傳 null 表示不用查表。
  */
-export function gradeLut(rawCurves: unknown, cube: Lut3D | undefined, amount: number): { lut: Lut3D; amount: number } | null {
+export function gradeLut(rawCurves: unknown, cube: Lut3D | undefined, amount: number, rawHsl?: unknown): { lut: Lut3D; amount: number } | null {
   const curves = normalizeCurves(rawCurves);
-  if (!curves) return cube ? { lut: cube, amount } : null;
-  const key = JSON.stringify(curves) + (cube ? `|${amount.toFixed(3)}` : '');
+  const hsl = normalizeHsl(rawHsl);
+  if (!curves && !hsl) return cube ? { lut: cube, amount } : null;
+  const key = JSON.stringify(curves ?? {}) + JSON.stringify(hsl ?? {}) + (cube ? `|${amount.toFixed(3)}` : '');
   let store = cache;
   if (cube) {
     store = perCube.get(cube) ?? new Map();
@@ -143,7 +146,7 @@ export function gradeLut(rawCurves: unknown, cube: Lut3D | undefined, amount: nu
   let lut = store.get(key);
   if (!lut) {
     if (store.size >= 24) store.clear();
-    lut = bakeCurves(curves, cube ? { lut: cube, amount } : undefined);
+    lut = bakeCurves(curves ?? {}, cube ? { lut: cube, amount } : undefined, hsl);
     store.set(key, lut);
   }
   return { lut, amount: 1 };

@@ -39,6 +39,12 @@ export interface ClipFilter {
   lutAmount?: number;
   /** 色彩曲線（亮度、紅、綠、藍）；沒有 = 不調整 */
   curves?: import('./colorCurves').ColorCurves;
+  /** 選色調整（只動某個顏色的色相、飽和度、明度） */
+  hsl?: import('./colorBands').HslBands;
+  /** 銳化 0～100；沒有 = 不銳化 */
+  sharpen?: number;
+  /** 濾鏡強度隨時間變化（時間是素材秒數，倍數 0～1，乘在強度上） */
+  intensityEnv?: import('./volumeEnv').VolPoint[];
 }
 
 export const DEFAULT_CLIP_FILTER: ClipFilter = {

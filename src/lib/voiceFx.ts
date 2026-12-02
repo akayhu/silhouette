@@ -10,6 +10,8 @@ export const VOICE_EFFECTS: { id: VoiceEffect; label: string }[] = [
   { id: 'robot', label: '機器人' },
   { id: 'telephone', label: '電話' },
   { id: 'echo', label: '回音' },
+  { id: 'room', label: '空間：小房間' },
+  { id: 'hall', label: '空間：大廳' },
 ];
 
 /** 參數 mode 的值：0 是不處理 */
@@ -18,7 +20,7 @@ export const voiceMode = (effect: VoiceEffect | undefined) => (effect ? VOICE_EF
 export const VOICE_WORKLET = `
 class VoiceFx extends AudioWorkletProcessor {
   static get parameterDescriptors() {
-    return [{ name: 'mode', defaultValue: 0, minValue: 0, maxValue: 5, automationRate: 'k-rate' }];
+    return [{ name: 'mode', defaultValue: 0, minValue: 0, maxValue: 7, automationRate: 'k-rate' }];
   }
   constructor() {
     super();
@@ -28,6 +30,38 @@ class VoiceFx extends AudioWorkletProcessor {
   }
   state(ch) {
     return (this.channels[ch] ??= { line: new Float32Array(this.size), write: 0, phase: 0, low: 0, high: 0, prev: 0 });
+  }
+  // 空間混響：四個梳狀濾波器加兩個全通濾波器（Freeverb 的簡化版），小房間殘響短、大廳殘響長
+  reverb(s, x, big) {
+    const bank = (s.rv ??= {});
+    const key = big ? 'hall' : 'room';
+    let r = bank[key];
+    if (!r) {
+      const scale = (sampleRate / 44100) * (big ? 1.9 : 1);
+      r = bank[key] = {
+        combs: [1116, 1188, 1277, 1356].map((n) => ({ buf: new Float32Array(Math.round(n * scale)), i: 0, lp: 0 })),
+        aps: [556, 441].map((n) => ({ buf: new Float32Array(Math.round(n * (sampleRate / 44100))), i: 0 })),
+        fb: big ? 0.9 : 0.78,
+        damp: big ? 0.3 : 0.4,
+        wet: big ? 0.55 : 0.4,
+      };
+    }
+    let sum = 0;
+    for (const c of r.combs) {
+      const out = c.buf[c.i];
+      c.lp = out * (1 - r.damp) + c.lp * r.damp;
+      c.buf[c.i] = x * 0.06 + c.lp * r.fb;
+      c.i = (c.i + 1) % c.buf.length;
+      sum += out;
+    }
+    for (const a of r.aps) {
+      const out = a.buf[a.i];
+      const mixed = -sum + out;
+      a.buf[a.i] = sum + out * 0.5;
+      a.i = (a.i + 1) % a.buf.length;
+      sum = mixed;
+    }
+    return x * (1 - r.wet * 0.5) + sum * r.wet * 3;
   }
   process(inputs, outputs, parameters) {
     const input = inputs[0];
@@ -73,6 +107,8 @@ class VoiceFx extends AudioWorkletProcessor {
           const delayed = s.line[(s.write - Math.round(sampleRate * 0.22) + this.size) % this.size];
           y = x + delayed * 0.45;
           s.line[s.write] = x + delayed * 0.45;
+        } else if (mode === 6 || mode === 7) {
+          y = this.reverb(s, x, mode === 7);
         }
         s.write = (s.write + 1) % this.size;
         outCh[i] = Math.max(-1, Math.min(1, y));

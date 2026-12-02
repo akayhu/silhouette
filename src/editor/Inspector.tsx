@@ -24,6 +24,7 @@ import { AnimationSection } from './AnimationSection';
 import { VoiceEffectPicker } from './VoiceEffectPicker';
 import { VolumeEnvelope } from './VolumeEnvelope';
 import { MarkerInspector } from './MarkerInspector';
+import { VIZ_MAX, VIZ_MIN, VIZ_STYLES } from '../lib/visualizer';
 import { ensureUnlocked } from './locks';
 import { renameGroup, scaleSpeed, wholeRun } from '../lib/clipGroup';
 import { groupSelection, ungroupSelection } from './groupActions';
@@ -883,6 +884,30 @@ function StickerInspector({ id }: { id: string }) {
         <div className="p-4">
           <Button variant="danger" className="w-full" onClick={() => (commit((d) => ({ ...d, stickers: d.stickers.filter((x) => x.id !== id) })), select(null))}>
             <Trash2 className="size-4" /> 刪除特效
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (st.viz) {
+    const viz = st.viz;
+    return (
+      <div>
+        <Section title="音樂波形" aside={<span className="text-[11px] text-ink-mute">{formatTime(st.start, true)} – {formatTime(st.end, true)}</span>}>
+          <div className="mb-3 text-xs font-semibold text-ink-soft">樣式</div>
+          <Chips options={VIZ_STYLES.map((v) => ({ id: v.id, label: v.label }))} value={viz.style} onChange={(style) => set({ viz: { ...viz, style } }, true)} />
+          <div className="mt-4 space-y-3">
+            <Slider label="長條數量" value={viz.count} min={VIZ_MIN} max={VIZ_MAX} onStart={checkpoint} onChange={(count) => set({ viz: { ...viz, count } })} />
+            <Slider label="大小" value={Math.round(st.scale * 100)} min={20} max={300} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ scale: v / 100 })} />
+            <Slider label="透明度" value={Math.round(st.opacity * 100)} min={10} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />
+            <ColorRow label="顏色" value={viz.color} onStart={checkpoint} onChange={(color, record) => set({ viz: { ...viz, color } }, record)} />
+            <Slider label="垂直位置" value={Math.round(st.y * 100)} min={5} max={95} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ y: v / 100 })} />
+          </div>
+          <p className="mt-3 text-[11px] leading-relaxed text-ink-mute">長條跟著目前的音樂、人聲和影片原聲跳動（低音在左、高音在右），按播放看效果。在時間軸的貼紙軌拖曳調整出現的時間。</p>
+        </Section>
+        <div className="p-4">
+          <Button variant="danger" className="w-full" onClick={() => (commit((d) => ({ ...d, stickers: d.stickers.filter((x) => x.id !== id) })), select(null))}>
+            <Trash2 className="size-4" /> 刪除音樂波形
           </Button>
         </div>
       </div>

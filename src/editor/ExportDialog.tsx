@@ -15,6 +15,7 @@ import type { ProjectData } from '../lib/types';
 import { Button, Modal, ProBadge, useToast, useUpgrade } from '../components/ui';
 import { OtherFormats } from './OtherFormats';
 import { useEditor } from './store';
+import { snapshotNow } from './snapshot';
 import { checkCaptions, summarizeIssues } from '../lib/captionCheck';
 import { fixCaptionIssues } from './panels/CaptionCheck';
 import { ensureUnlocked } from './locks';
@@ -355,6 +356,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   const start = async (test = false, resume = false) => {
     if (runRef.current) return;
+    if (!test) void snapshotNow('匯出前');
     const controller = new AbortController();
     runRef.current = controller;
     checkAbort.current?.abort();

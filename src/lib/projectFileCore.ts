@@ -1,6 +1,7 @@
 import { normalizeFix } from './cutoutFix.ts';
 import { normalizeEnv } from './volumeEnv.ts';
 import { normalizeCurves } from './colorCurves.ts';
+import { normalizeHsl } from './colorBands.ts';
 import type { ProjectData } from './types';
 
 /**
@@ -78,10 +79,13 @@ export function cleanData(raw: unknown): ProjectData {
     const out = { ...cleanEnv(cleanFix(cleanStab(c))) };
     if (out.group !== undefined && typeof out.group !== 'string') delete out.group;
     let f = out.filter;
-    if (isObject(f) && f.curves !== undefined) {
-      const { curves, ...others } = f;
-      const clean = normalizeCurves(curves);
-      f = clean ? { ...others, curves: clean } : others;
+    if (isObject(f) && (f.curves !== undefined || f.hsl !== undefined || f.intensityEnv !== undefined || f.sharpen !== undefined)) {
+      const { curves, hsl, intensityEnv, sharpen, ...others } = f;
+      const cleanCurves = normalizeCurves(curves);
+      const cleanHsl = normalizeHsl(hsl);
+      const cleanEnvPts = normalizeEnv(intensityEnv);
+      const sharp = typeof sharpen === 'number' && Number.isFinite(sharpen) ? Math.min(100, Math.max(0, sharpen)) : 0;
+      f = { ...others, ...(cleanCurves ? { curves: cleanCurves } : {}), ...(cleanHsl ? { hsl: cleanHsl } : {}), ...(cleanEnvPts ? { intensityEnv: cleanEnvPts } : {}), ...(sharp ? { sharpen: sharp } : {}) };
       out.filter = f;
     }
     if (!isObject(f) || f.lut === undefined) return out;

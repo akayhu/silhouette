@@ -5,7 +5,8 @@ import { AlertTriangle, Film, HardDrive, ImageIcon, Layers, Loader2, Music, Plus
 import { formatTime, uid } from '../../lib/format';
 import { kindOf, probe, videoPoster } from '../../lib/media';
 import type { MediaItem, ProjectData } from '../../lib/types';
-import { Button, Modal, ProBadge, useToast, useUpgrade } from '../../components/ui';
+import { Button, Modal, ProBadge, notify, useToast, useUpgrade } from '../../components/ui';
+import { convertAnimatedGif, isGifFile } from '../../lib/gifImport';
 import { useAuth } from '../../lib/auth';
 import { useAutoEdit } from '../AutoEditDialog';
 import { useEditor } from '../store';
@@ -58,7 +59,16 @@ export function addToOverlay(m: MediaItem) {
  * 加入一個素材檔：讀出長度與縮圖、存到這台裝置（本機優先），加進素材庫。
  * 素材面板與首次使用引導共用；不放上時間軸，由呼叫端決定。
  */
-export async function importMediaFile(file: File): Promise<MediaItem> {
+export async function importMediaFile(original: File): Promise<MediaItem> {
+  // 動態 GIF 先在這台電腦轉成影片，才能在時間軸上播放和匯出；轉不了就當一般圖片
+  let file = original;
+  if (isGifFile(original)) {
+    const video = await convertAnimatedGif(original);
+    if (video) {
+      file = video;
+      notify(`「${original.name}」是動態 GIF，已轉成影片加入（透明的地方會變黑色，疊加時混合模式選「濾色」黑色就會消失）`, 'info');
+    }
+  }
   const kind = kindOf(file);
   if (!kind) throw new Error(`不支援的檔案：${file.name}`);
   const preview = URL.createObjectURL(file);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRightLeft, AudioLines, Clapperboard, Download, Eraser, Compass, Film, Keyboard, Loader2, Mic, Moon, PanelRight, PanelTop, Music, Palette, Redo2, ScanFace, Smile, Sparkles, Sun, Table, TextCursorInput, Type, Undo2, WandSparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, AudioLines, Clapperboard, Download, Eraser, Compass, Film, History, Keyboard, Loader2, Mic, Moon, PanelRight, PanelTop, Music, Palette, Redo2, ScanFace, Smile, Sparkles, Sun, Table, TextCursorInput, Type, Undo2, WandSparkles } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { Engine } from '../lib/engine';
 import { aspectSize, isLocked, trimAt, type TrimSide, splitAudioAt, splitCaptionAt, splitMainAt, splitOverlayAt, splitStickerAt, removeItems, trackOf, clipAt, layoutMain, mainDuration } from '../lib/timeline';
@@ -44,6 +44,8 @@ import { LAYOUT_DEFAULT, Splitter, useEditorLayout } from './Splitter';
 import { Guide, guideEnabled } from './Guide';
 import { CoverDialog } from './CoverDialog';
 import { ShotTable } from './ShotTable';
+import { HistoryDialog } from './HistoryDialog';
+import { snapshotNow } from './snapshot';
 import { AutoEditDialog } from './AutoEditDialog';
 import { useProjectPersistence } from './useProjectPersistence';
 import { NavigationWarning, PersistenceLoading, PersistenceNotice, SaveBadge } from './PersistenceUI';
@@ -81,6 +83,12 @@ export default function Editor() {
   const [guide, setGuide] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
   const [shotTableOpen, setShotTableOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  // 每 10 分鐘自動存一份版本（內容和上一份一樣會自動略過）
+  useEffect(() => {
+    const timer = window.setInterval(() => void snapshotNow('自動存檔'), 10 * 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   // 工具區寬度、預覽寬度、時間軸高度：拖曳分隔線調整，記在這台瀏覽器
   const [layout, setLayout] = useEditorLayout();
   const dragFrom = useRef(layout);
@@ -567,6 +575,9 @@ export default function Editor() {
           >
             {layout.theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
           </IconBtn>
+          <IconBtn label="版本歷史" onClick={() => setHistoryOpen(true)}>
+            <History className="size-4" />
+          </IconBtn>
           <IconBtn label="鏡頭總覽表" onClick={() => setShotTableOpen(true)} disabled={!data.clips.length}>
             <Table className="size-4" />
           </IconBtn>
@@ -623,6 +634,7 @@ export default function Editor() {
       <ShortcutsDialog open={shortcuts} onClose={() => setShortcuts(false)} />
       {coverOpen && <CoverDialog onClose={() => setCoverOpen(false)} />}
       {shotTableOpen && <ShotTable onClose={() => setShotTableOpen(false)} seek={seek} />}
+      {historyOpen && <HistoryDialog onClose={() => setHistoryOpen(false)} />}
       <AutoEditDialog />
     </div>
   );

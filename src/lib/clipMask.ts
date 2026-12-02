@@ -21,6 +21,16 @@ export interface ClipMask {
   round: number;
   /** 反向：露出遮罩以外的部分 */
   invert: boolean;
+  /** 動態遮罩的終點：片段播放時，遮罩從上面的位置慢慢移動、縮放到這裡 */
+  to?: MaskEnd;
+}
+
+export interface MaskEnd {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
 }
 
 export const MASK_SHAPES: { id: MaskShape; label: string; hint: string }[] = [
@@ -46,7 +56,19 @@ export function normalizeMask(m: Partial<ClipMask> | undefined | null): ClipMask
     feather: clamp(m.feather, 0, 100, 0),
     round: clamp(m.round, 0, 100, 0),
     invert: m.invert === true,
+    ...(m.to && typeof m.to === 'object' ? { to: { x: clamp(m.to.x, -0.5, 0.5, 0), y: clamp(m.to.y, -0.5, 0.5, 0), w: clamp(m.to.w, 0.05, 2, DEFAULT_MASK.w), h: clamp(m.to.h, 0.05, 2, DEFAULT_MASK.h), rotation: clamp(m.to.rotation, -180, 180, 0) } } : {}),
   };
+}
+
+const ease = (p: number) => p * p * (3 - 2 * p);
+
+/** 播放到片段的 p（0～1）時實際用的遮罩：有設終點就從起點平順移到終點 */
+export function maskAtProgress(m: ClipMask | undefined, p: number): ClipMask | undefined {
+  if (!m?.to) return m;
+  const k = ease(Math.min(1, Math.max(0, Number.isFinite(p) ? p : 0)));
+  const lerp = (a: number, b: number) => a + (b - a) * k;
+  const { to } = m;
+  return { ...m, x: lerp(m.x, to.x), y: lerp(m.y, to.y), w: lerp(m.w, to.w), h: lerp(m.h, to.h), rotation: lerp(m.rotation, to.rotation), to: undefined };
 }
 
 /** 切換形狀時保留位置和羽化，只換形狀本身 */

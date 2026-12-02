@@ -13,6 +13,7 @@ import { audioCategoryOf, captionLanes, captionTrackKey, clipLength, compactLane
 import { formatTime } from '../lib/format';
 import { copyStyle, pasteStyle, type CopiedStyle } from '../lib/clipStyle';
 import { groupRuns, moveGroup, runOf, wholeRun } from '../lib/clipGroup';
+import { relinkAfterReorder } from '../lib/relink';
 import { groupSelection, ungroupSelection } from './groupActions';
 import { useToast } from '../components/ui';
 import { ensureUnlocked } from './locks';
@@ -371,7 +372,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
           if (!moved) return;
           const center = (first.start + last.end) / 2 + dxNow / zoom;
           const to = placed.filter((c) => !run.ids.includes(c.id) && (c.start + c.end) / 2 < center).length;
-          live((d) => moveGroup(d, run.ids, to));
+          live((d) => relinkAfterReorder(d, moveGroup(d, run.ids, to)));
         },
       );
       return;
@@ -395,7 +396,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
           const p = placed.find((c) => c.id === id)!;
           const center = (p.start + p.end) / 2 + lastDx / zoom;
           const to = placed.filter((c) => c.id !== id && (c.start + c.end) / 2 < center).length;
-          live((d) => moveMainClip(d, p.index, to));
+          live((d) => relinkAfterReorder(d, moveMainClip(d, p.index, to)));
         },
       );
       return;
@@ -794,7 +795,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                       onDown={(e, mode) => startSpan(e, 'sticker', st.id, mode)}
                     >
                       {def && <img src={stickerUrl(def)} alt="" className="mr-1 size-5 shrink-0" draggable={false} />}
-                      <span className="truncate text-[11px] font-bold text-[#8a6100]">{st.effect ? `✦ ${screenEffectName(st.effect.kind)}` : st.shape ? shapeName(st.shape.kind) : (def?.name ?? '貼紙')}</span>
+                      <span className="truncate text-[11px] font-bold text-[#8a6100]">{st.effect ? `✦ ${screenEffectName(st.effect.kind)}` : st.viz ? '♪ 音樂波形' : st.shape ? shapeName(st.shape.kind) : (def?.name ?? '貼紙')}</span>
                     </Block>
                   );
                 })}

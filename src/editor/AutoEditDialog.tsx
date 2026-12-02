@@ -6,6 +6,7 @@ import { formatTime, uid } from '../lib/format';
 import type { MediaItem } from '../lib/types';
 import { Button, Modal, useToast } from '../components/ui';
 import { useEditor } from './store';
+import { snapshotNow } from './snapshot';
 import { captionTrackKeys, isLocked } from '../lib/timeline';
 
 // ---------- 工作佇列：一次上傳多支影片時依序處理 ----------
@@ -103,6 +104,7 @@ export function AutoEditDialog() {
     }
     const captionsOk = withCaptions && result.segments.length > 0 && !captionTrackKeys(data.captions).some((t) => isLocked(data, t));
     if (withCaptions && result.segments.length && !captionsOk) toast('字幕軌已鎖定，這次不加字幕', 'info');
+    void snapshotNow('一鍵自動剪輯前');
     commit((d) => applyAutoEdit(d, media, result, pick, { captions: captionsOk, style: d.captions[0]?.style }));
     toast(
       pick === 'edited' ? `已加入剪輯後的影片，剪掉 ${result.removed.toFixed(1)} 秒${captionsOk ? `，加上 ${result.segments.length} 句字幕` : ''}` : `已加入原始影片${captionsOk ? `，加上 ${result.segments.length} 句字幕` : ''}`,

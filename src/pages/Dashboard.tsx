@@ -9,6 +9,7 @@ import { useAuth } from '../lib/auth';
 import { formatDate, formatTime, relativeTime } from '../lib/format';
 import { isPaidPro, isTrial, trialDaysLeft, trialEnded } from '../lib/plan';
 import { upcomingShoppingMoments } from '../lib/shoppingCalendar';
+import { applyTemplate, PROJECT_TEMPLATES } from '../lib/projectTemplates';
 import type { Aspect, ProjectSummary } from '../lib/types';
 import { AppLayout } from '../components/Layout';
 import { Button, Field, Modal, inputClass, useToast, useUpgrade } from '../components/ui';
@@ -72,6 +73,7 @@ export default function Dashboard() {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [aspect, setAspect] = useState<Aspect>('9:16');
+  const [templateId, setTemplateId] = useState('blank');
   const [renaming, setRenaming] = useState<ProjectSummary | null>(null);
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -102,6 +104,7 @@ export default function Dashboard() {
   const openCreate = () => {
     if (atLimit) return upgrade(`免費版每月可以建立 ${projectLimit} 個專案，這個月已經用完了。`);
     setNewName('');
+    setTemplateId('blank');
     setCreating(true);
   };
 
@@ -160,6 +163,11 @@ export default function Dashboard() {
   const create = async () => {
     try {
       const { project } = await api.createProject({ name: newName, aspect });
+      const template = PROJECT_TEMPLATES.find((t) => t.id === templateId);
+      // 範本內容寫進新專案；寫不進去也不影響，使用者進去還是一個空白專案
+      if (template?.start) {
+        await api.updateProject(project.id, { data: applyTemplate(project.data, template, aspect), expectedUpdatedAt: project.updatedAt }).catch(() => {});
+      }
       navigate(`/editor/${project.id}`);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'UPGRADE_REQUIRED') {
@@ -358,6 +366,26 @@ export default function Dashboard() {
           <Field label="專案名稱">
             <input className={inputClass} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="例如：週末咖啡廳 vlog" autoFocus />
           </Field>
+          <div>
+            <span className="mb-2 block text-[13px] font-semibold text-ink-soft">從範本開始</span>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="專案範本">
+              {PROJECT_TEMPLATES.map((t) => (
+                <button
+                  key={t.id}
+                  role="radio"
+                  aria-checked={templateId === t.id}
+                  onClick={() => {
+                    setTemplateId(t.id);
+                    if (t.id !== 'blank') setAspect(t.aspect);
+                  }}
+                  className={`rounded-2xl border-2 p-3 text-left transition ${templateId === t.id ? 'border-brand bg-brand-soft/50' : 'border-line hover:border-ink-mute/40'}`}
+                >
+                  <div className="text-sm font-bold">{t.name}</div>
+                  <div className="mt-0.5 text-[11px] leading-snug text-ink-mute">{t.sub}</div>
+                </button>
+              ))}
+            </div>
+          </div>
           <div>
             <span className="mb-2 block text-[13px] font-semibold text-ink-soft">畫面比例</span>
             <div className="grid grid-cols-3 gap-2">

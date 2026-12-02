@@ -2,7 +2,7 @@ import { blendOf } from './blend';
 import { stabAt } from './stabilizeCore';
 import { normalizeFix } from './cutoutFix';
 import { applyLut, lutIdsIn, lutNow, onLutsLoaded, preloadLuts } from './luts';
-import { maskedLayer, normalizeMask } from './clipMask';
+import { maskAtProgress, maskedLayer, normalizeMask } from './clipMask';
 import { drawScreenEffect } from './screenFx';
 import { animPose, STILL } from './elementAnim';
 import { drawShape } from './shapes';
@@ -13,6 +13,10 @@ import { vocalsMedia } from './vocals';
 import { drawBackdrop } from './backdrop';
 import { volumeAt } from './volumeEnv';
 import { gradeLut } from './colorCurves';
+import { filterAt } from './filterEnv';
+import { decodeAudio } from './media';
+import { drawVisualizer, levelsAt, normalizeViz, type Pcm, type VizSource } from './visualizer';
+import { IDENTITY_LUT } from './lutCore';
 import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
 import { stickerImage, prepareStickers } from './stickers';
 import { waitForReady } from './exportSupport';
@@ -303,8 +307,9 @@ export class Engine {
     };
     const images = [...this.images.values()];
     await Promise.all([
-      prepareStickers(this.data.stickers.filter((s) => !s.shape && !s.effect).map((s) => s.stickerId), signal),
+      prepareStickers(this.data.stickers.filter((s) => !s.shape && !s.effect && !s.viz).map((s) => s.stickerId), signal),
       preloadLuts(lutIdsIn(this.data)),
+      this.preloadPcm(),
       ...nodes.map(mediaWait),
       ...images.map((img) => waitForReady(img, ['load'],
         () => img.complete && img.naturalWidth > 0, () => img.complete && !img.naturalWidth,
@@ -313,6 +318,60 @@ export class Engine {
     this.seek(this.time);
     await Promise.all(nodes.map(mediaWait));
     this.render();
+  }
+
+  // ---------- 音樂波形用的聲音資料 ----------
+  private pcm = new Map<string, Pcm>();
+  private pcmLoading = new Map<string, Promise<void>>();
+
+  /** 有放音樂波形時，先把會發聲的素材解碼好（匯出前一定要等它，才不會有幾格是空的） */
+  private preloadPcm(): Promise<unknown> {
+    if (!this.data?.stickers?.some((s) => s.viz)) return Promise.resolve();
+    const ids = new Set<string>();
+    for (const a of this.data.audio) ids.add(a.mediaId);
+    for (const c of this.data.clips) if (c.volume > 0) ids.add(c.mediaId);
+    for (const o of this.data.overlays ?? []) if (o.volume > 0) ids.add(o.mediaId);
+    return Promise.all([...ids].map((id) => this.loadPcm(id)));
+  }
+
+  private loadPcm(id: string): Promise<void> {
+    if (this.pcm.has(id)) return Promise.resolve();
+    let p = this.pcmLoading.get(id);
+    if (!p) {
+      const m = this.mediaById.get(id);
+      p =
+        m && m.kind !== 'image' && m.url
+          ? decodeAudio(m.url)
+              .then((buf) => void this.pcm.set(id, { data: buf.getChannelData(0), rate: buf.sampleRate }))
+              .catch(() => {})
+          : Promise.resolve();
+      this.pcmLoading.set(id, p);
+      void p.then(() => !this.destroyed && !this.playing && this.render());
+    }
+    return p;
+  }
+
+  /** 這一刻聽得到的聲音：音訊軌、主軌片段和疊加片段的原聲 */
+  private vizSources(t: number): VizSource[] {
+    const out: VizSource[] = [];
+    const add = (mediaId: string, pos: number, gain: number) => {
+      if (gain <= 0) return;
+      const pcm = this.pcm.get(mediaId);
+      if (pcm) out.push({ pcm, pos, gain });
+      else void this.loadPcm(mediaId);
+    };
+    for (const a of this.data.audio) {
+      const speed = a.speed ?? 1;
+      if (t >= a.start && t < a.start + clipLength(a)) add(a.mediaId, a.in + (t - a.start) * speed, a.volume * volumeAt(a.volEnv, a.in + (t - a.start) * speed));
+    }
+    for (const c of activeClips(this.placed, t)) {
+      const pos = c.in + (t - c.start) * c.speed;
+      if (this.mediaById.get(c.mediaId)?.kind === 'video') add(c.mediaId, pos, c.volume * volumeAt(c.volEnv, pos));
+    }
+    for (const o of this.data.overlays ?? []) {
+      if (t >= o.start && t < overlayEnd(o) && this.mediaById.get(o.mediaId)?.kind === 'video') add(o.mediaId, o.in + (t - o.start) * o.speed, o.volume);
+    }
+    return out;
   }
 
   private fail(error: Error) {
@@ -465,8 +524,9 @@ export class Engine {
     // 貼紙在影像之上、字幕之下
     for (const st of this.data.stickers ?? []) {
       if (st.effect || this.time < st.start || this.time >= st.end) continue;
-      const img = st.shape ? null : stickerImage(st.stickerId, () => !this.destroyed && !this.playing && this.render());
-      if (!img && !st.shape) continue;
+      const viz = normalizeViz(st.viz);
+      const img = st.shape || viz ? null : stickerImage(st.stickerId, () => !this.destroyed && !this.playing && this.render());
+      if (!img && !st.shape && !viz) continue;
       const pose = stickerPose(st, this.time, W, H, this.playing || this.offline);
       ctx.save();
       const an = this.playing || this.offline ? animPose(st.anim, this.time - st.start, st.end - st.start) : STILL;
@@ -474,7 +534,8 @@ export class Engine {
       ctx.translate(pose.cx + an.dx * W, pose.cy + an.dy * H);
       ctx.rotate(((pose.rotation + an.rotation) * Math.PI) / 180);
       ctx.scale(an.scale, an.scale);
-      if (st.shape) drawShape(ctx, st.shape, pose.size);
+      if (viz) drawVisualizer(ctx, viz, levelsAt(this.vizSources(this.time), viz.count), pose.size);
+      else if (st.shape) drawShape(ctx, st.shape, pose.size);
       else ctx.drawImage(img!, -pose.size / 2, -pose.size / 2, pose.size, pose.size);
       ctx.restore();
     }
@@ -567,10 +628,11 @@ export class Engine {
     if (isBeautyOn(clip.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.beauty!);
     if (clip.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.chroma);
     if (clip.cutout) el = this.cutouts.apply(clip.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), normalizeFix(clip.cutoutFix));
-    el = this.graded(el, clip.filter, sw, sh, fullW, fullH);
+    const flt = filterAt(clip.filter, clip.in + (this.time - clip.start) * clip.speed);
+    el = this.graded(el, flt, sw, sh, fullW, fullH);
     const from = sourceRect(el, tf.crop);
     // 濾鏡：CSS 濾鏡處理亮度／對比／飽和等，其餘用疊加層
-    const fp = resolveFilter(clip.filter);
+    const fp = resolveFilter(flt);
     const css = filterCss(fp);
     ctx.save();
     applyClipRegion(ctx, tf.clipRegion, W, H);
@@ -601,7 +663,7 @@ export class Engine {
     ctx.scale(mo.scale * (tf.flipX ? -1 : 1), mo.scale * (tf.flipY ? -1 : 1));
     ctx.scale(pose?.sx ?? 1, pose?.sy ?? 1);
     ctx.globalAlpha *= pose?.opacity ?? 1;
-    const mask = normalizeMask(clip.mask);
+    const mask = maskAtProgress(normalizeMask(clip.mask), (this.time - clip.start) / Math.max(0.001, clip.end - clip.start));
     // 防手震：放大一點蓋住邊緣，再依這一格抖動的方向往回補
     const st = stabAt(clip.stab, clip.mediaId, clip.in + (this.time - clip.start) * clip.speed);
     ctx.save();
@@ -619,12 +681,14 @@ export class Engine {
 
   /** 套上匯入的調色檔（.cube）；調色檔還在載入就先用原畫面，載入完成會自動重畫 */
   private graded(el: CanvasImageSource, filter: ClipFilter | undefined, sw: number, sh: number, fullW: number, fullH: number): CanvasImageSource {
-    if (!filter?.lut && !filter?.curves) return el;
-    const cube = filter.lut ? lutNow(filter.lut) : undefined;
-    if (filter.lut && !cube) return el;
-    const grade = gradeLut(filter.curves, cube, filter.lutAmount ?? 1);
-    if (!grade) return el;
-    return applyLut(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), grade.lut, grade.amount);
+    const sharpen = Math.min(1, Math.max(0, (filter?.sharpen ?? 0) / 100));
+    if (!filter?.lut && !filter?.curves && !filter?.hsl && !sharpen) return el;
+    const cube = filter?.lut ? lutNow(filter.lut) : undefined;
+    if (filter?.lut && !cube) return el;
+    const grade = gradeLut(filter?.curves, cube, filter?.lutAmount ?? 1, filter?.hsl);
+    if (!grade && !sharpen) return el;
+    // 只銳化時用一張沒有效果的小查表墊著
+    return applyLut(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), grade?.lut ?? IDENTITY_LUT, grade?.amount ?? 0, sharpen);
   }
 
   private overlaySource(o: OverlayClip): { el: CanvasImageSource; size: [number, number] } | null {
@@ -653,8 +717,9 @@ export class Engine {
     if (isBeautyOn(o.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.beauty!);
     if (o.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.chroma);
     if (o.cutout) el = this.cutouts.apply(o.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), normalizeFix(o.cutoutFix));
-    el = this.graded(el, o.filter, sw, sh, fullW, fullH);
-    const fp = resolveFilter(o.filter);
+    const oflt = filterAt(o.filter, o.in + (this.time - o.start) * o.speed);
+    el = this.graded(el, oflt, sw, sh, fullW, fullH);
+    const fp = resolveFilter(oflt);
     ctx.save();
     applyClipRegion(ctx, tf.clipRegion, W, H);
     ctx.globalAlpha = pose?.opacity ?? o.opacity;
@@ -669,7 +734,7 @@ export class Engine {
     // 混合模式只影響這個疊加片段怎麼和下面的畫面合成
     ctx.globalCompositeOperation = blendOf(o.blend) ?? 'source-over';
     const from = sourceRect(el, tf.crop);
-    const mask = normalizeMask(o.mask);
+    const mask = maskAtProgress(normalizeMask(o.mask), (this.time - o.start) / Math.max(0.001, overlayEnd(o) - o.start));
     const st = stabAt(o.stab, o.mediaId, o.in + (this.time - o.start) * o.speed);
     ctx.save();
     if (st) {

@@ -113,6 +113,30 @@ export function MaskSection({ kind, id }: { kind: Kind; id: string }) {
             <input type="checkbox" className="accent-brand" checked={mask.invert} onChange={(e) => set({ ...mask, invert: e.target.checked }, true)} />
             反向（露出遮罩以外的部分）
           </label>
+          <label className="flex items-center gap-2 pt-1 text-xs font-bold">
+            <input
+              type="checkbox"
+              className="accent-brand"
+              checked={!!mask.to}
+              onChange={(e) => set({ ...mask, to: e.target.checked ? { x: mask.x, y: mask.y, w: mask.w, h: mask.h, rotation: mask.rotation } : undefined }, true)}
+            />
+            讓遮罩移動到另一個位置（動態遮罩）
+          </label>
+          {mask.to && (
+            <div className="space-y-2 rounded-xl bg-sunken/60 p-2.5">
+              <p className="text-[11px] leading-relaxed text-ink-mute">上面是起點：片段開始時的遮罩。下面是終點：片段結束時的遮罩，中間平順移動，可做聚光燈、揭示效果。</p>
+              <Slider label="終點水平位置" value={Math.round(mask.to.x * 100)} min={-50} max={50} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => change({ to: { ...mask.to!, x: v / 100 } })} />
+              <Slider label="終點垂直位置" value={Math.round(mask.to.y * 100)} min={-50} max={50} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => change({ to: { ...mask.to!, y: v / 100 } })} />
+              {mask.shape !== 'linear' && (
+                <>
+                  <Slider label="終點寬度" value={Math.round(mask.to.w * 100)} min={5} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => change({ to: { ...mask.to!, w: v / 100 } })} />
+                  <Slider label="終點高度" value={Math.round(mask.to.h * 100)} min={5} max={200} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => change({ to: { ...mask.to!, h: v / 100 } })} />
+                </>
+              )}
+              <Slider label="終點角度" value={Math.round(mask.to.rotation)} min={-180} max={180} format={(v) => `${v}°`} onStart={checkpoint} onChange={(v) => change({ to: { ...mask.to!, rotation: v } })} />
+              <p className="text-[11px] text-ink-mute">預覽畫面上拖曳圓點調的是起點。</p>
+            </div>
+          )}
         </div>
       ) : (
         <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">只露出畫面的一塊，其他地方變透明。{kind === 'overlay' ? '露出下面的主軌畫面。' : '露出背景。'}</p>

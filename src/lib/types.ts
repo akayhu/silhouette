@@ -330,7 +330,7 @@ export interface OverlayClip {
   anim?: ElementAnim;
 }
 
-export type VoiceEffect = 'chipmunk' | 'deep' | 'robot' | 'telephone' | 'echo';
+export type VoiceEffect = 'chipmunk' | 'deep' | 'robot' | 'telephone' | 'echo' | 'room' | 'hall';
 
 export type ScreenEffectKind = 'shake' | 'flash' | 'pulse' | 'vhs' | 'glitch' | 'leak' | 'oldfilm' | 'flare' | 'mirror' | 'kaleido' | 'blur' | 'duotone' | 'strobe' | 'flicker' | 'rgbflash';
 
@@ -372,6 +372,8 @@ export interface StickerItem {
   shape?: StickerShape;
   /** 有值就是畫面特效：和貼紙放同一軌，作用在整個畫面 */
   effect?: ScreenEffect;
+  /** 有值就是音樂波形：跟著聲音跳動的長條 */
+  viz?: import('./visualizer').Viz;
   start: number;
   end: number;
   x: number;

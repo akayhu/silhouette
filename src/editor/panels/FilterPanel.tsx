@@ -13,12 +13,15 @@ import { LockedBanner } from '../locks';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 import { BackdropSection } from './BackdropSection';
 import { ColorCurvesSection } from './ColorCurvesSection';
+import { ColorBandsSection } from './ColorBandsSection';
+import { EnvelopeEditor } from '../EnvelopeEditor';
 
-type Section = 'preset' | 'adjust' | 'curves' | 'lut' | 'backdrop';
+type Section = 'preset' | 'adjust' | 'curves' | 'bands' | 'lut' | 'backdrop';
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'preset', label: '濾鏡' },
   { id: 'adjust', label: '調整' },
   { id: 'curves', label: '曲線' },
+  { id: 'bands', label: '選色' },
   { id: 'lut', label: '調色預設' },
   { id: 'backdrop', label: '背景' },
 ];
@@ -30,6 +33,7 @@ const ADJUSTMENTS: { key: keyof ClipFilter; label: string; min: number; max: num
   { key: 'temperature', label: '色溫', min: -50, max: 50, format: (v) => (v === 0 ? '0' : v > 0 ? `暖 ${v}` : `冷 ${-v}`) },
   { key: 'vignette', label: '暗角', min: 0, max: 100 },
   { key: 'grain', label: '顆粒', min: 0, max: 100 },
+  { key: 'sharpen', label: '銳化', min: 0, max: 100 },
 ];
 
 /** 匯入的調色檔（.cube）：匯入、挑選、調強度。filter 是目前片段的濾鏡設定（沒選片段是 null） */
@@ -206,8 +210,8 @@ export function FilterPanel() {
       <div className={panelContentClass}>
       {section !== 'lut' && (
         <>
-          <h2 className="text-sm font-extrabold">{section === 'preset' ? '濾鏡' : section === 'curves' ? '色彩曲線' : '調整'}</h2>
-          <p className="mt-1 text-xs text-ink-mute">{section === 'preset' ? '原創色彩風格，無版權問題。主軌和疊加片段都能套用，也可以一鍵套用到全部。' : section === 'curves' ? '用曲線精準調整明暗和偏色，跟濾鏡、調色預設疊加使用；預覽和匯出一樣。' : '手動微調亮度、對比、飽和度等細節，跟上面的濾鏡疊加使用。'}</p>
+          <h2 className="text-sm font-extrabold">{section === 'preset' ? '濾鏡' : section === 'curves' ? '色彩曲線' : section === 'bands' ? '選色調整' : '調整'}</h2>
+          <p className="mt-1 text-xs text-ink-mute">{section === 'preset' ? '原創色彩風格，無版權問題。主軌和疊加片段都能套用，也可以一鍵套用到全部。' : section === 'curves' ? '用曲線精準調整明暗和偏色，跟濾鏡、調色預設疊加使用；預覽和匯出一樣。' : section === 'bands' ? '只調某一個顏色的色相、飽和度、明度，跟曲線、濾鏡疊加使用。' : '手動微調亮度、對比、飽和度等細節，跟上面的濾鏡疊加使用。'}</p>
         </>
       )}
 
@@ -267,9 +271,17 @@ export function FilterPanel() {
           <Slider label="濾鏡強度" value={Math.round(filter.intensity * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ intensity: v / 100 }, false)} />
         </div>
       )}
+      {(filter.preset !== 'none' || filter.lut) && (
+        <div className="mt-4">
+          <div className="mb-1 text-xs font-extrabold text-ink-soft">強度變化（關鍵影格）</div>
+          <EnvelopeEditor env={filter.intensityEnv} from={clip.in} to={clip.out} max={1} label="濾鏡強度曲線" testId="filter-env" onSave={(next) => set({ intensityEnv: next })} />
+          <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">點空白處加點，拖圓點調強度：例如開頭 0%、結尾 100%，濾鏡就會慢慢變濃；乘在上面的強度滑桿上。</p>
+        </div>
+      )}
       </>}
 
       {section === 'curves' && <ColorCurvesSection filter={filter} set={set} checkpoint={checkpoint} />}
+      {section === 'bands' && <ColorBandsSection filter={filter} set={set} checkpoint={checkpoint} />}
 
       {section === 'adjust' && (
         <div className="mt-4 space-y-3">
@@ -277,7 +289,7 @@ export function FilterPanel() {
             <Slider
               key={a.key}
               label={a.label}
-              value={filter[a.key] as number}
+              value={(filter[a.key] as number | undefined) ?? 0}
               min={a.min}
               max={a.max}
               format={a.format}

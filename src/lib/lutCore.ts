@@ -3,6 +3,17 @@
  * 這裡只做純計算（不碰瀏覽器），方便測試。
  */
 
+/** 沒有效果的 2×2×2 查表：只做銳化時墊著用 */
+export const IDENTITY_LUT: Lut3D = {
+  size: 2,
+  data: new Uint8Array(Array.from({ length: 8 }, (_, i) => {
+    const r = i % 2;
+    const b = Math.floor(i / 2) % 2;
+    const g = Math.floor(i / 4);
+    return { r, g, b, at: (g * 4 + b * 2 + r) * 4 };
+  }).sort((a, b) => a.at - b.at).flatMap(({ r, g, b }) => [r * 255, g * 255, b * 255, 255])),
+};
+
 export const MAX_LUT_FILE_BYTES = 8 * 1024 * 1024;
 /** 邊長上限：65³ 約 27 萬格，再大的調色檔對短影音沒有差別 */
 export const MAX_LUT_SIZE = 65;

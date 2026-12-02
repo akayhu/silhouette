@@ -52,3 +52,25 @@ test('花栗鼠升高音調、低沉降低', () => {
 test('電話濾掉低頻', () => {
   assert.ok(rms(run(voiceMode('telephone'), 80)) < rms(run(voiceMode('telephone'), 1000)) * 0.5);
 });
+
+test('空間混響：輸入停了之後還有殘響，大廳比小房間拖得久，音量不爆', () => {
+  const gen = (mode) => {
+    const fx = new Processor();
+    const out = new Float32Array(SR * 3);
+    for (let at = 0; at + 128 <= out.length; at += 128) {
+      const input = Float32Array.from({ length: 128 }, (_, i) => (at + i < 2400 ? 0.5 * Math.sin((2 * Math.PI * 300 * (at + i)) / SR) : 0));
+      const buf = new Float32Array(128);
+      fx.process([[input]], [[buf]], { mode: [mode] });
+      out.set(buf, at);
+    }
+    return out;
+  };
+  const tail = (x, a, b) => rms(x.slice(Math.round(a * SR), Math.round(b * SR)));
+  const room = gen(voiceMode('room'));
+  const hall = gen(voiceMode('hall'));
+  assert.ok(tail(room, 0.1, 0.3) > 0.01, '小房間要有殘響');
+  assert.ok(tail(hall, 0.5, 0.7) > 0.03, '大廳殘響拖得久');
+  assert.ok(tail(hall, 0.5, 0.7) > tail(room, 0.5, 0.7) * 5, '大廳比小房間久');
+  assert.ok(tail(hall, 2.5, 2.9) < tail(hall, 0.1, 0.3) * 0.1, '殘響要慢慢消失');
+  for (const x of [room, hall]) assert.ok(x.every((v) => Number.isFinite(v) && Math.abs(v) <= 1));
+});

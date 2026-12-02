@@ -16,6 +16,7 @@ import { planAutoEffects, type AutoEffectOptions, type AutoEffectPlan, type Inte
 import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
 import { Chips, Slider } from '../Inspector';
 import { useEditor } from '../store';
+import { snapshotNow } from '../snapshot';
 import { ensureUnlocked } from '../locks';
 import { suggestCuts } from '../../lib/cutSuggestions';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
@@ -141,6 +142,7 @@ function AutoEffects({ isPro }: { isPro: boolean }) {
       setPlan(null);
       return toast('專案剛剛有變動，請重新分析一次', 'info');
     }
+    void snapshotNow('AI 自動剪輯前');
     useEditor.getState().commit(() => plan.result.data);
     toast('已套用 AI 自動剪輯，不滿意可以按 ⌘Z 復原', 'success');
     setPlan(null);
@@ -555,6 +557,7 @@ function SmartCut({ isPro, seek, playRanges }: { isPro: boolean; seek: (t: numbe
     const spans = checkedSpans(found.items, checked);
     if (!spans.length) return;
     const seconds = mergedSeconds(spans.map(([start, end]) => ({ start, end })));
+    void snapshotNow('智能口播前');
     useEditor.getState().commit((d) => rippleRemove(d, spans));
     toast(`已剪掉 ${spans.length} 段，共 ${seconds.toFixed(1)} 秒`, 'success');
     setFound(null);

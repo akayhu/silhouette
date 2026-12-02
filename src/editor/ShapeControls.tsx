@@ -1,4 +1,5 @@
 import { uid } from '../lib/format';
+import { DEFAULT_VIZ, VIZ_STYLES, type VizStyle } from '../lib/visualizer';
 import { SCREEN_EFFECTS } from '../lib/screenFx';
 import { canToggleFill, isFilled, newShape, SHAPES } from '../lib/shapes';
 import type { ScreenEffectKind, ShapeKind, StickerItem, StickerShape } from '../lib/types';
@@ -75,6 +76,31 @@ export function ShapeFields({ shape, onChange, onStart }: { shape: StickerShape;
 }
 
 /** 畫面特效：放在貼紙軌上，可以拖曳調整出現的時間和長度 */
+/** 音樂波形：跟著聲音跳動的長條（用目前專案裡的音樂、人聲和影片原聲） */
+function VisualizerButtons() {
+  const add = (style: VizStyle) => {
+    if (!ensureUnlocked('sticker')) return;
+    const { time, data, commit, select } = useEditor.getState();
+    const end = Math.max(time + 1, Math.min(time + 8, data.duration || time + 8));
+    const item: StickerItem = { id: uid(), stickerId: `viz:${style}`, viz: { ...DEFAULT_VIZ, style }, start: time, end, x: 0.5, y: 0.82, scale: 0.7, rotation: 0, opacity: 1, animation: 'none' };
+    commit((d) => ({ ...d, stickers: [...d.stickers, item] }));
+    select({ type: 'sticker', id: item.id });
+  };
+  return (
+    <div className="mt-5">
+      <div className="text-xs font-extrabold text-ink-soft">音樂波形</div>
+      <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">在畫面上放一排跟著聲音跳動的長條，適合音樂短片、Podcast 影片。會依目前的音樂、人聲和影片原聲跳動。</p>
+      <div className="mt-2 grid grid-cols-3 gap-1.5">
+        {VIZ_STYLES.map((v) => (
+          <button key={v.id} className="rounded-xl border border-line py-2 text-[11px] font-bold text-ink-soft hover:border-brand/40 hover:text-brand" onClick={() => add(v.id)}>
+            {v.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function EffectButtons() {
   const add = (kind: ScreenEffectKind) => {
     if (!ensureUnlocked('sticker')) return;
@@ -92,6 +118,7 @@ export function EffectButtons() {
           </button>
         ))}
       </div>
+      <VisualizerButtons />
     </div>
   );
 }

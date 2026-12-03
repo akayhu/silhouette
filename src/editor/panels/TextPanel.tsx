@@ -194,7 +194,8 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
     <PanelNav sections={SECTIONS} value={section} onChange={setSection} />
     <div className={panelContentClass}>
       {section === 'list' && <>
-        <div className="flex items-center justify-between"><h2 className="text-sm font-extrabold">字幕校對</h2><button className="text-xs font-bold text-brand disabled:opacity-40" disabled={locked} onClick={() => add()}><Plus className="mr-1 inline size-3" />新增一句</button></div>
+        <div className="flex items-center justify-between"><h2 className="text-sm font-extrabold">字幕校對</h2></div>
+        <button data-testid="add-caption" className="mt-2 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-brand text-sm font-bold text-white shadow-card transition hover:bg-brand-hover disabled:opacity-40" disabled={locked} onClick={() => add()}><Plus className="size-4" />新增一句</button>
         <button onClick={onOpenVoice} className="mt-2 flex w-full items-center gap-2 rounded-xl bg-brand-soft/60 px-3 py-2 text-left text-xs font-bold text-ink hover:bg-brand-soft">
           <AudioLines className="size-3.5 shrink-0 text-brand" />
           <span className="flex-1">沒有素材也能上字幕：貼上口播稿，自動產生配音和字幕</span>

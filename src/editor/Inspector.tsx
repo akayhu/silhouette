@@ -24,6 +24,7 @@ import { AnimationSection } from './AnimationSection';
 import { VoiceEffectPicker } from './VoiceEffectPicker';
 import { VolumeEnvelope } from './VolumeEnvelope';
 import { EqSection } from './EqSection';
+import { TrackSection } from './TrackSection';
 import { MarkerInspector } from './MarkerInspector';
 import { VIZ_MAX, VIZ_MIN, VIZ_STYLES } from '../lib/visualizer';
 import { ensureUnlocked } from './locks';
@@ -950,6 +951,7 @@ function StickerInspector({ id }: { id: string }) {
               <ShapeFields shape={st.shape} onStart={checkpoint} onChange={(shape, record) => set({ shape }, record)} />
             </Section>
           )}
+          <TrackSection id={st.id} />
           <Section title="動畫">
             <Chips options={STICKER_ANIMS} value={st.animation} onChange={(animation) => set({ animation }, true)} />
           </Section>

@@ -72,3 +72,17 @@ test('只匯出範圍：音訊從範圍開始的那個位置播起，淡入淡�
   // 範圍外的疊加丟掉
   assert.equal(trimToRange(base(), { start: 7, end: 12 }).overlays.length, 0);
 });
+
+test('只匯出範圍：貼紙開始被裁掉一段時，追蹤的時間跟著往前移', () => {
+  const d = base();
+  d.stickers = [{ ...d.stickers[0], start: 1, end: 9, track: { origin: { x: 0.5, y: 0.5 }, points: [{ t: 0, x: 0.1, y: 0.1 }, { t: 4, x: 0.5, y: 0.5 }, { t: 8, x: 0.9, y: 0.9 }], lostAt: 6 } }];
+  const out = trimToRange(d, { start: 3, end: 8 });
+  const s = out.stickers[0];
+  // 貼紙 1–9 裁成 3–8（開始被裁掉 2 秒）→ 範圍內 0–5
+  assert.deepEqual([s.start, s.end], [0, 5]);
+  assert.deepEqual(s.track.points.map((p) => p.t), [-2, 2, 6]);
+  assert.equal(s.track.lostAt, 4);
+  // 開始沒被裁掉就不動
+  const same = trimToRange(d, { start: 0, end: 8 }).stickers[0];
+  assert.deepEqual(same.track.points.map((p) => p.t), [0, 4, 8]);
+});

@@ -380,6 +380,8 @@ export interface StickerItem {
   effect?: ScreenEffect;
   /** 有值就是音樂波形：跟著聲音跳動的長條 */
   viz?: import('./visualizer').Viz;
+  /** 物體追蹤的結果：貼紙會跟著畫面裡的物體移動（x、y 變成微調的偏移） */
+  track?: import('./tracking').Track;
   start: number;
   end: number;
   x: number;

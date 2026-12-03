@@ -4,6 +4,7 @@ import { normalizeCurves } from './colorCurves.ts';
 import { normalizeHsl } from './colorBands.ts';
 import { normalizeWheels } from './colorWheels.ts';
 import { normalizeEq } from './eq.ts';
+import { normalizeTrack } from './tracking.ts';
 import type { ProjectData } from './types';
 
 /**
@@ -99,6 +100,12 @@ export function cleanData(raw: unknown): ProjectData {
   data.clips = (data.clips as Record<string, unknown>[]).map(cleanFilter);
   data.overlays = (data.overlays as Record<string, unknown>[]).map(cleanFilter);
   data.audio = (data.audio as Record<string, unknown>[]).map(cleanEnv);
+  data.stickers = (data.stickers as Record<string, unknown>[]).map((s) => {
+    if (s.track === undefined) return s;
+    const track = normalizeTrack(s.track);
+    const { track: _drop, ...rest } = s;
+    return track ? { ...rest, track } : rest;
+  });
   data.media = (data.media as Record<string, unknown>[]).map((m) => {
     if (!safeId(m.id)) throw new Error('專案檔的內容不完整');
     const url = typeof m.url === 'string' && m.url.startsWith('/music/') && !m.url.includes('..') ? m.url : '';

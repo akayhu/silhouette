@@ -73,7 +73,13 @@ export function trimToRange(d: ProjectData, r: TimeRange): ProjectData {
     audio,
     overlays,
     captions: d.captions.flatMap(clampSpan),
-    stickers: (d.stickers ?? []).flatMap(clampSpan),
+    stickers: (d.stickers ?? []).flatMap((x) =>
+      clampSpan(x).map((c) => {
+        // 追蹤的時間是相對貼紙開始，開始被裁掉一段時，追蹤的時間也要跟著往前移
+        const cut = Math.max(0, r.start - x.start);
+        return x.track && cut > 0 ? { ...c, track: { ...x.track, points: x.track.points.map((p) => ({ ...p, t: p.t - cut })), ...(x.track.lostAt !== undefined ? { lostAt: x.track.lostAt - cut } : {}) } } : c;
+      }),
+    ),
     markers: d.markers.filter((m) => m.time >= r.start && m.time <= r.end).map((m) => ({ ...m, time: m.time - r.start })),
   };
   return { ...out, duration: totalDuration(out) };

@@ -14,6 +14,7 @@ import { drawBackdrop, type BackdropMedia } from './backdrop';
 import { volumeAt } from './volumeEnv';
 import { gradeLut } from './colorCurves';
 import { filterAt } from './filterEnv';
+import { trackedAt } from './tracking';
 import { decodeAudio } from './media';
 import { createEqChain, type EqChain } from './eq';
 import { drawVisualizer, levelsAt, normalizeViz, type Pcm, type VizSource } from './visualizer';
@@ -831,6 +832,12 @@ export function stickerPose(s: StickerItem, t: number, W: number, H: number, ani
   let size = Math.min(W, H) * 0.3 * s.scale;
   let cx = s.x * W;
   let cy = s.y * H;
+  // 物體追蹤：位置跟著追蹤到的物體走，貼紙自己的 x、y 是相對追蹤起點的偏移
+  const tracked = s.track ? trackedAt(s.track, local) : null;
+  if (tracked && s.track) {
+    cx = (tracked.x + (s.x - s.track.origin.x)) * W;
+    cy = (tracked.y + (s.y - s.track.origin.y)) * H;
+  }
   let rotation = s.rotation;
   let alpha = 1;
   const wave = (hz: number) => Math.sin(local * Math.PI * 2 * hz);

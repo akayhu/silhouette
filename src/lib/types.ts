@@ -80,6 +80,14 @@ export interface MediaItem {
   reverseOf?: string;
   /** 音訊歸類（配樂／音效／人聲）；沒有設定時依來源判斷。倒放檔沿用原本的歸類 */
   cat?: 'music' | 'voice' | 'sfx';
+  /** 收藏：固定排在素材庫最前面 */
+  fav?: boolean;
+  /** 素材庫的資料夾名稱 */
+  folder?: string;
+  /** 加入素材庫的時間（毫秒），「最新加入」排序用 */
+  added?: number;
+  /** 程式產生的內建素材（沒有版權問題）：種類名稱 */
+  builtin?: string;
 }
 
 export type EraseMode = 'fill' | 'blur' | 'mosaic';
@@ -461,6 +469,8 @@ export interface Backdrop {
 }
 
 export interface ProjectData {
+  /** 長素材自動分段出來的片段（列在素材庫裡的來源素材底下，點一下加到時間軸） */
+  scenes?: import('./sceneDetect').SceneClip[];
   /** 隱藏的軌道：預覽和匯出都不畫（只有字幕、貼紙、疊加能隱藏） */
   hidden?: Partial<Record<'caption' | 'sticker' | 'overlay', boolean>>;
   /** 複合片段的名稱（key 是 group id） */

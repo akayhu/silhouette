@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useProxyJobs } from '../../lib/proxy';
+import { findDuplicate } from '../../lib/mediaOrganize';
+import { builtinOf } from '../../lib/builtinMedia';
 import { isMissing, isOnServer, moveToDevice, relinkFiles, saveLocalFile, storageUsage } from '../../lib/localMedia';
-import { AlertTriangle, Eye, Film, HardDrive, ImageIcon, Layers, Loader2, Music, Plus, Search, Sparkles, Square, Tag, Trash2, UploadCloud, Video } from 'lucide-react';
-import { allTags, filterMedia, isFiltering, NO_FILTER, withTag, withoutTag, type KindFilter, type MediaFilter } from '../../lib/mediaFilter';
+import { AlertTriangle, HardDrive, ImageIcon, Layers, Loader2, Palette, Sparkles, Square, UploadCloud, Video } from 'lucide-react';
 import { formatTime, uid } from '../../lib/format';
 import { kindOf, probe, videoPoster } from '../../lib/media';
 import type { MediaItem, ProjectData } from '../../lib/types';
@@ -10,7 +11,8 @@ import { Button, Modal, ProBadge, notify, useToast, useUpgrade } from '../../com
 import { convertAnimatedGif, isGifFile } from '../../lib/gifImport';
 import { useAuth } from '../../lib/auth';
 import { useAutoEdit } from '../AutoEditDialog';
-import { MediaPreview } from '../MediaPreview';
+import { BuiltinDialog } from '../BuiltinDialog';
+import { MediaLibrary } from './MediaLibrary';
 import { RecordVideoDialog } from '../RecordVideoDialog';
 import { ColorBlockDialog } from '../ColorBlockDialog';
 import { useEditor } from '../store';
@@ -53,6 +55,9 @@ export function addToOverlay(m: MediaItem, at?: number, range?: { in: number; ou
   const lane = freeOverlayLane(data.overlays, time, time + len);
   // 每往上一層位置稍微錯開，疊起來看得出層次
   const offset = Math.min(lane, 3) * 0.06;
+  // 內建的特效素材（顆粒、光斑、漏光…）整個蓋滿畫面，並套上適合的混合模式
+  const fx = builtinOf(m.builtin);
+  const full = fx?.group === '特效';
   const item = {
     id: uid(),
     mediaId: m.id,
@@ -63,7 +68,8 @@ export function addToOverlay(m: MediaItem, at?: number, range?: { in: number; ou
     volume: 1,
     lane,
     opacity: 1,
-    transform: { ...DEFAULT_OVERLAY_TRANSFORM, x: 0.18 - offset, y: -0.22 + offset },
+    ...(fx?.blend ? { blend: fx.blend } : {}),
+    transform: full ? { x: 0, y: 0, scale: 1, rotation: 0, fit: 'cover' as const } : { ...DEFAULT_OVERLAY_TRANSFORM, x: 0.18 - offset, y: -0.22 + offset },
   };
   commit((d) => ({ ...d, overlays: [...d.overlays, item] }));
   select({ type: 'overlay', id: item.id });
@@ -91,7 +97,7 @@ export async function importMediaFile(original: File): Promise<MediaItem> {
     const thumb = kind === 'video' ? await videoPoster(preview) : kind === 'image' ? await imageThumb(preview) : undefined;
     const id = uid();
     const { url, local } = await saveLocalFile(id, file, file.name);
-    const m: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind, url, origin: 'upload', thumb, local, ...meta };
+    const m: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind, url, origin: 'upload', thumb, local, added: Date.now(), ...meta };
     useEditor.getState().commit((d) => ({ ...d, media: [...d.media, m] }));
     return m;
   } finally {
@@ -103,12 +109,7 @@ export function MediaPanel() {
   const [section, setSection] = useState<Section>('upload');
   const projectId = useEditor((s) => s.projectId)!;
   const media = useEditor((s) => s.data.media);
-  /** 分離出的人聲跟著原本的片段走，不另外列在素材庫 */
-  const listed = useMemo(() => media.filter((m) => m.origin !== 'stem'), [media]);
   const images = useMemo(() => media.filter((m) => m.kind === 'image'), [media]);
-  const clips = useEditor((s) => s.data.clips);
-  const audio = useEditor((s) => s.data.audio);
-  const used = useMemo(() => new Set([...clips.map((c) => c.mediaId), ...audio.map((a) => a.mediaId)]), [clips, audio]);
   const [uploading, setUploading] = useState<{ name: string }[]>([]);
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -136,11 +137,25 @@ export function MediaPanel() {
     void addFiles(list, autoEdit);
   };
 
+  const [dupAsk, setDupAsk] = useState<{ name: string; resolve: (v: 'reuse' | 'add') => void } | null>(null);
+  const askDuplicate = (name: string) => new Promise<'reuse' | 'add'>((resolve) => setDupAsk({ name, resolve }));
+  const answerDup = (v: 'reuse' | 'add') => {
+    dupAsk?.resolve(v);
+    setDupAsk(null);
+  };
+
   const addFiles = async (files: File[], autoEdit: boolean) => {
     for (const file of files) {
       const kind = kindOf(file);
       if (!kind) {
         toast(`不支援的檔案：${file.name}`, 'error');
+        continue;
+      }
+      // 同一個檔案（檔名和大小一樣）已經在素材庫了：問要沿用還是再加一份
+      const dup = findDuplicate(useEditor.getState().data.media, { name: file.name, size: file.size });
+      if (dup && (await askDuplicate(file.name)) === 'reuse') {
+        if (useEditor.getState().data.clips.length === 0 && kind !== 'audio') addToTimeline(dup);
+        toast(`沿用素材庫裡的「${dup.name}」`, 'info');
         continue;
       }
       const item = { name: file.name };
@@ -200,59 +215,9 @@ export function MediaPanel() {
     void storageUsage().then(setUsage);
   }, [media.length]);
 
-  // 素材庫多選：點一下選取、Ctrl／⌘ 點選加減、Shift 點選一段、Ctrl／⌘+A 全選
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const lastPicked = useRef<string | null>(null);
-  // 搜尋、類型篩選和標籤
-  const [filter, setFilter] = useState<MediaFilter>(NO_FILTER);
-  const visible = useMemo(() => filterMedia(listed, filter, used), [listed, filter, used]);
-  const tags = useMemo(() => allTags(listed), [listed]);
-  const [tagging, setTagging] = useState<string | null>(null);
-  const [previewing, setPreviewing] = useState<MediaItem | null>(null);
   const [recording, setRecording] = useState(false);
   const [block, setBlock] = useState(false);
-  const setTags = (id: string, fn: (m: MediaItem) => MediaItem) => useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === id ? fn(x) : x)) }));
-  const pickedItems = listed.filter((m) => picked.has(m.id));
-  const pick = (m: MediaItem, e: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => {
-    setPicked((prev) => {
-      const next = new Set(e.metaKey || e.ctrlKey || e.shiftKey ? prev : []);
-      if (e.shiftKey && lastPicked.current) {
-        const a = visible.findIndex((x) => x.id === lastPicked.current);
-        const b = visible.findIndex((x) => x.id === m.id);
-        if (a >= 0 && b >= 0) visible.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((x) => next.add(x.id));
-      } else if (prev.has(m.id) && (e.metaKey || e.ctrlKey || prev.size === 1)) next.delete(m.id);
-      else next.add(m.id);
-      return next;
-    });
-    if (!e.shiftKey) lastPicked.current = m.id;
-  };
-  const clearPicked = () => (setPicked(new Set()), (lastPicked.current = null));
-  const removePicked = () => {
-    const ids = new Set(pickedItems.map((m) => m.id));
-    useEditor.getState().commit((d) => ({
-      ...d,
-      media: d.media.filter((x) => !ids.has(x.id)),
-      clips: d.clips.filter((c) => !ids.has(c.mediaId)),
-      audio: d.audio.filter((a) => !ids.has(a.mediaId)),
-    }));
-    toast(`已移除 ${ids.size} 個素材`, 'success');
-    clearPicked();
-  };
-  const addPicked = (overlay: boolean) => {
-    const items = pickedItems.filter((m) => (overlay ? m.kind !== 'audio' : true));
-    if (!items.length) return toast('選取的素材不能這樣加入', 'info');
-    items.forEach((m) => (overlay ? addToOverlay(m) : addToTimeline(m)));
-    toast(`已加入 ${items.length} 個素材`, 'success');
-    clearPicked();
-  };
-  const removeMedia = (m: MediaItem) => {
-    useEditor.getState().commit((d) => ({
-      ...d,
-      media: d.media.filter((x) => x.id !== m.id),
-      clips: d.clips.filter((c) => c.mediaId !== m.id),
-      audio: d.audio.filter((a) => a.mediaId !== m.id),
-    }));
-  };
+  const [builtin, setBuiltin] = useState(false);
 
   const videos = asking?.filter((f) => kindOf(f) === 'video').length ?? 0;
 
@@ -273,6 +238,14 @@ export function MediaPanel() {
             <Sparkles className="size-4" /> 自動剪輯
             {!isPro && <ProBadge className="ml-1" />}
           </Button>
+        </div>
+      </Modal>
+      <Modal open={!!dupAsk} onClose={() => answerDup('reuse')}>
+        <h2 className="text-lg font-bold">這個檔案已經在素材庫了</h2>
+        <p className="mt-2 text-sm leading-relaxed text-ink-soft">「{dupAsk?.name}」的檔名和大小跟素材庫裡的一樣。沿用現有的就不會多佔一份空間。</p>
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={() => answerDup('add')} data-testid="dup-add">還是再加一份</Button>
+          <Button onClick={() => answerDup('reuse')} data-testid="dup-reuse">沿用現有的</Button>
         </div>
       </Modal>
       <PanelNav sections={SECTIONS} value={section} onChange={setSection} />
@@ -299,6 +272,9 @@ export function MediaPanel() {
       </Button>
       <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => setBlock(true)} data-testid="open-block">
         <Square className="size-4" /> 加色塊或黑場
+      </Button>
+      <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => setBuiltin(true)} data-testid="open-builtin">
+        <Palette className="size-4" /> 內建背景與特效素材
       </Button>
       <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-ink-mute">
         <HardDrive className="mt-0.5 size-3.5 shrink-0" />
@@ -376,168 +352,17 @@ export function MediaPanel() {
       )}
       </>}
 
-      {section === 'library' && <>
-      <h2 className="text-sm font-extrabold">素材庫</h2>
-      {listed.length > 0 && (
-        <div className="mt-3 space-y-2">
-          <label className="flex h-9 items-center gap-2 rounded-xl border border-line bg-surface px-3 focus-within:border-brand">
-            <Search className="size-3.5 shrink-0 text-ink-mute" />
-            <input
-              aria-label="搜尋素材"
-              className="min-w-0 flex-1 bg-transparent text-xs outline-none"
-              placeholder="搜尋名稱或標籤"
-              value={filter.query}
-              onChange={(e) => setFilter((f) => ({ ...f, query: e.target.value }))}
-            />
-            {filter.query && <button type="button" className="text-ink-mute hover:text-ink" aria-label="清除搜尋" onClick={() => setFilter((f) => ({ ...f, query: '' }))}>✕</button>}
-          </label>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="素材類型">
-            {([['all', '全部'], ['video', '影片'], ['image', '圖片'], ['audio', '音訊']] as [KindFilter, string][]).map(([id, label]) => (
-              <button key={id} type="button" aria-pressed={filter.kind === id} onClick={() => setFilter((f) => ({ ...f, kind: id }))} className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${filter.kind === id ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-ink'}`}>
-                {label}
-              </button>
-            ))}
-            <button type="button" aria-pressed={filter.unusedOnly} onClick={() => setFilter((f) => ({ ...f, unusedOnly: !f.unusedOnly }))} className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${filter.unusedOnly ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-ink'}`} title="只看還沒用在時間軸上的素材">
-              沒用到的
-            </button>
-          </div>
-          {tags.length > 0 && (
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="標籤">
-              {tags.map(({ tag, count }) => (
-                <button key={tag} type="button" aria-pressed={filter.tag === tag} onClick={() => setFilter((f) => ({ ...f, tag: f.tag === tag ? null : tag }))} className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold transition ${filter.tag === tag ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-soft hover:border-brand/40'}`}>
-                  #{tag} <span className="text-ink-mute">{count}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {isFiltering(filter) && (
-            <div className="flex items-center justify-between text-[11px] text-ink-mute">
-              <span>顯示 {visible.length} ／ {listed.length} 個</span>
-              <button type="button" className="font-bold text-brand hover:underline" onClick={() => setFilter(NO_FILTER)}>清除篩選</button>
-            </div>
-          )}
-        </div>
-      )}
-      {pickedItems.length > 0 && (
-        <div className="sticky top-0 z-10 mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-brand/30 bg-surface p-2 shadow-card" role="toolbar" aria-label="選取的素材">
-          <span className="mr-auto text-xs font-bold">已選 {pickedItems.length} 個</span>
-          <Button size="sm" variant="secondary" onClick={() => addPicked(false)}>加入主軌</Button>
-          <Button size="sm" variant="secondary" onClick={() => addPicked(true)}>疊加</Button>
-          <Button size="sm" variant="danger" onClick={removePicked}>移除</Button>
-          <button className="px-1 text-[11px] font-bold text-ink-mute underline" onClick={clearPicked}>取消</button>
-        </div>
-      )}
-      <div
-        className="mt-3 space-y-2 outline-none"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
-            e.preventDefault();
-            setPicked(new Set(visible.map((x) => x.id)));
-          } else if (e.key === 'Escape' && picked.size) clearPicked();
-        }}
-      >
-        {uploading.map((u) => (
-          <div key={u.name} className="flex items-center gap-3 rounded-xl bg-sunken/70 p-2 text-xs font-semibold text-ink-soft">
-            <Loader2 className="size-4 animate-spin" /> 加入中：<span className="truncate">{u.name}</span>
-          </div>
-        ))}
-        {listed.length === 0 && uploading.length === 0 && <p className="py-6 text-center text-xs text-ink-mute">還沒有素材</p>}
-        {listed.length > 0 && visible.length === 0 && <p className="py-6 text-center text-xs text-ink-mute">沒有符合的素材</p>}
-        {visible.map((m) => (
-          <div
-            key={m.id}
-            draggable
-            onDragStart={(e) => {
-              e.dataTransfer.setData(MEDIA_DRAG_TYPE, m.id);
-              e.dataTransfer.effectAllowed = 'copy';
-            }}
-            aria-selected={picked.has(m.id)}
-            onClick={(e) => !(e.target as HTMLElement).closest('button') && pick(m, e)}
-            className={`group flex cursor-pointer items-center gap-3 rounded-xl border bg-surface p-1.5 transition hover:border-brand/40 hover:shadow-card ${picked.has(m.id) ? 'border-brand bg-brand-soft/40' : 'border-line'}`}
-          >
-            <div className="relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-sunken">
-              {m.thumb ? <img src={m.thumb} alt="" className="h-full w-full object-cover" /> : m.kind === 'audio' ? <Music className="size-5 text-mint" /> : <Film className="size-5 text-ink-mute" />}
-              <span className="absolute right-0.5 bottom-0.5 rounded bg-white/90 px-1 text-[9px] font-bold text-[#16171b]">{formatTime(m.duration)}</span>
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-bold">{m.name}</div>
-              <div className="mt-0.5 flex items-center gap-1 text-[10px] text-ink-mute">
-                {m.kind === 'video' ? <Film className="size-3" /> : m.kind === 'image' ? <ImageIcon className="size-3" /> : <Music className="size-3" />}
-                {m.origin === 'tts' ? '朗讀配音' : m.origin === 'library' ? '音樂庫' : m.kind === 'video' ? '影片' : m.kind === 'image' ? '圖片' : '音訊'}
-                {used.has(m.id) && <span className="ml-1 rounded bg-mint-soft px-1 font-bold text-mint">使用中</span>}
-                {isMissing(m) && <span className="ml-1 rounded bg-brand-soft px-1 font-bold text-brand">需重新提供</span>}
-                <ProxyTag media={m} />
-              </div>
-              {(m.tags?.length || tagging === m.id) && (
-                <div className="mt-1 flex flex-wrap items-center gap-1">
-                  {m.tags?.map((t) => (
-                    <span key={t} className="inline-flex items-center gap-0.5 rounded-full bg-sunken px-1.5 py-0.5 text-[10px] font-semibold text-ink-soft">
-                      #{t}
-                      <button type="button" aria-label={`移除標籤 ${t}`} className="text-ink-mute hover:text-red-600" onClick={() => setTags(m.id, (x) => withoutTag(x, t))}>✕</button>
-                    </span>
-                  ))}
-                  {tagging === m.id && (
-                    <input
-                      autoFocus
-                      aria-label="新增標籤"
-                      className="h-5 w-20 rounded-full border border-brand/40 bg-surface px-2 text-[10px] outline-none"
-                      placeholder="輸入後按 Enter"
-                      maxLength={14}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          setTags(m.id, (x) => withTag(x, e.currentTarget.value));
-                          e.currentTarget.value = '';
-                        } else if (e.key === 'Escape') setTagging(null);
-                      }}
-                      onBlur={() => setTagging(null)}
-                    />
-                  )}
-                </div>
-              )}
-            </div>
-            <button onClick={() => setPreviewing(m)} className="rounded-lg p-1.5 text-ink-mute opacity-0 transition group-hover:opacity-100 hover:bg-sunken hover:text-ink" aria-label="預覽素材" title="預覽：先看一遍、標出要用的那一段再插入">
-              <Eye className="size-3.5" />
-            </button>
-            <button onClick={() => setTagging(tagging === m.id ? null : m.id)} className="rounded-lg p-1.5 text-ink-mute opacity-0 transition group-hover:opacity-100 hover:bg-sunken hover:text-ink" aria-label="加標籤" title="加標籤">
-              <Tag className="size-3.5" />
-            </button>
-            <button onClick={() => removeMedia(m)} className="rounded-lg p-1.5 text-ink-mute opacity-0 transition group-hover:opacity-100 hover:bg-red-50 hover:text-red-600" aria-label="移除素材">
-              <Trash2 className="size-3.5" />
-            </button>
-            {m.kind !== 'audio' && (
-              <button
-                onClick={() => addToOverlay(m)}
-                className="grid size-8 shrink-0 place-items-center rounded-lg border border-line text-ink-soft hover:border-brand/50 hover:text-brand"
-                aria-label="疊加到主軌上方"
-                title="疊加到主軌上方（畫中畫）"
-              >
-                <Layers className="size-4" />
-              </button>
-            )}
-            <button
-              onClick={() => addToTimeline(m)}
-              className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand text-white hover:bg-brand-hover"
-              aria-label={m.kind === 'audio' ? '加到音訊軌' : '加到主軌'}
-              title={m.kind === 'audio' ? '加到音訊軌' : '接在主軌最後面'}
-            >
-              <Plus className="size-4" />
-            </button>
-          </div>
-        ))}
+      {section === 'library' && <MediaLibrary />}
       </div>
-      <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">可以把素材直接拖到時間軸：影片和圖片丟在主軌會插在丟的位置，丟在疊加軌就疊上去，音訊丟哪裡都會放進音訊軌。點一下素材可以選取，Ctrl／⌘ 加選、Shift 選一段、Ctrl／⌘+A 全選，一次加入或移除。按「＋」影片和圖片會接在主軌最後面，音樂會從播放頭放進音訊軌；按「疊加」會把影片或圖片疊在主軌上方（畫中畫），可以一層一層往上疊。</p>
-      </>}
-      </div>
-      {previewing && <MediaPreview media={previewing} onClose={() => setPreviewing(null)} />}
       {recording && <RecordVideoDialog onClose={() => setRecording(false)} />}
+      {builtin && <BuiltinDialog onClose={() => setBuiltin(false)} />}
       {block && <ColorBlockDialog onClose={() => setBlock(false)} />}
     </PanelShell>
   );
 }
 
 /** 高解析度影片的預覽代理檔狀態：背景轉檔中、或已經加速 */
-function ProxyTag({ media }: { media: MediaItem }) {
+export function ProxyTag({ media }: { media: MediaItem }) {
   const job = useProxyJobs((s) => s.jobs[media.id]);
   if (job) {
     return (
@@ -571,7 +396,7 @@ export function patchMedia(changes: Map<string, Pick<Partial<MediaItem>, 'url' |
   useEditor.setState((st) => ({ data: patch(st.data), past: st.past.map(patch), future: st.future.map(patch) }));
 }
 
-function imageThumb(src: string): Promise<string> {
+export function imageThumb(src: string): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {

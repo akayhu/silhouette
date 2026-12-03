@@ -8,6 +8,8 @@ import { normalizeComp } from './compressor.ts';
 import { normalizeTrack } from './tracking.ts';
 import { cleanMarkerExtras } from './chapters.ts';
 import { normalizeFrame } from './overlayFrame.ts';
+import { normalizeFolder } from './mediaOrganize.ts';
+import { cleanScenes } from './sceneDetect.ts';
 import { normalizeSpans } from './captionSpans.ts';
 import { normalizeTone } from './tone.ts';
 import { normalizeSeam } from './seam.ts';
@@ -157,8 +159,20 @@ export function cleanData(raw: unknown): ProjectData {
       if (tags.length) out.tags = tags;
       else delete out.tags;
     }
+    if (out.fav !== true) delete out.fav;
+    const folder = normalizeFolder(out.folder);
+    if (folder) out.folder = folder;
+    else delete out.folder;
+    if (typeof out.added !== 'number' || !Number.isFinite(out.added)) delete out.added;
+    if (typeof out.builtin !== 'string') delete out.builtin;
+    else out.builtin = (out.builtin as string).slice(0, 20);
     return out;
   });
+  if (data.scenes !== undefined) {
+    const scenes = cleanScenes(data.scenes, new Set((data.media as Record<string, unknown>[]).map((m) => m.id as string)));
+    if (scenes.length) data.scenes = scenes;
+    else delete data.scenes;
+  }
   return data as unknown as ProjectData;
 }
 

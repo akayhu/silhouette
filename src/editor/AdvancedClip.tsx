@@ -12,6 +12,7 @@ import { BLEND_MODES, blendOf, type BlendMode } from '../lib/blend';
 import { DEFAULT_CHROMA } from '../lib/chroma';
 import { DEFAULT_MASK, MASK_SHAPES, normalizeMask, withShape, type ClipMask } from '../lib/clipMask';
 import { formatTime, uid } from '../lib/format';
+import { DEFAULT_FRAME, normalizeFrame, type OverlayFrame } from '../lib/overlayFrame';
 import { saveLocalFile } from '../lib/localMedia';
 import { basePose, cropToRatio, easeValue, KEYFRAME_EASES, keyframeNear, MAX_CROP, NO_CROP, poseAt, setKeyframe, type Pose } from '../lib/pose';
 import { MAX_REVERSE_SECONDS, reverseVideo } from '../lib/reverse';
@@ -74,6 +75,37 @@ export function CropSection({ kind, id }: { kind: Kind; id: string }) {
         {SIDES.map(({ key, label }) => (
           <Slider key={key} label={`${label}邊裁掉`} value={Math.round(crop[key] * 100)} min={0} max={MAX_CROP * 100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ ...crop, [key]: v / 100 })} />
         ))}
+      </div>
+    </Section>
+  );
+}
+
+/** 外框：圓角、邊框、陰影（只有疊加片段） */
+export function OverlayFrameSection({ id }: { id: string }) {
+  const { item } = useItem('overlay', id);
+  const { commit, live, checkpoint } = useEditor.getState();
+  if (!item) return null;
+  const frame = normalizeFrame('frame' in item ? item.frame : undefined);
+  const cur = frame ?? { ...DEFAULT_FRAME, radius: 0 };
+  const set = (next: OverlayFrame | undefined, record = false) => (record ? commit : live)(patchItem('overlay', id, (c) => ({ ...c, frame: next })));
+  const change = (patch: Partial<OverlayFrame>) => set(normalizeFrame({ ...cur, ...patch }) ?? { ...cur, ...patch, radius: 0, border: 0, shadow: 0 });
+  return (
+    <Section title="外框">
+      <div className="space-y-2" data-testid="overlay-frame">
+        <Slider label="圓角" value={Math.round(cur.radius * 100)} min={0} max={50} format={(v) => (v >= 50 ? '圓形' : `${v}%`)} onStart={checkpoint} onChange={(v) => change({ radius: v / 100 })} />
+        <Slider label="邊框" value={Math.round(cur.border * 1000)} min={0} max={80} format={(v) => (v === 0 ? '無' : `${v / 10}%`)} onStart={checkpoint} onChange={(v) => change({ border: v / 1000 })} />
+        {cur.border > 0 && (
+          <label className="flex items-center gap-2 text-xs font-bold">
+            邊框顏色
+            <input type="color" aria-label="邊框顏色" value={cur.borderColor} onChange={(e) => change({ borderColor: e.target.value })} className="h-7 w-9 cursor-pointer rounded border border-line" />
+          </label>
+        )}
+        <Slider label="陰影" value={Math.round(cur.shadow * 100)} min={0} max={100} format={(v) => (v === 0 ? '無' : `${v}%`)} onStart={checkpoint} onChange={(v) => change({ shadow: v / 100 })} />
+        {frame && (
+          <button type="button" className="text-xs font-semibold text-ink-mute hover:text-ink" onClick={() => set(undefined, true)}>
+            清除外框
+          </button>
+        )}
       </div>
     </Section>
   );

@@ -6,6 +6,9 @@ import { normalizeWheels } from './colorWheels.ts';
 import { normalizeEq } from './eq.ts';
 import { normalizeComp } from './compressor.ts';
 import { normalizeTrack } from './tracking.ts';
+import { cleanMarkerExtras } from './chapters.ts';
+import { normalizeFrame } from './overlayFrame.ts';
+import { normalizeSpans } from './captionSpans.ts';
 import type { ProjectData } from './types';
 
 /**
@@ -104,13 +107,28 @@ export function cleanData(raw: unknown): ProjectData {
     return { ...out, filter: safeId(lut) ? { ...rest, lut, lutAmount: amount } : rest };
   };
   data.clips = (data.clips as Record<string, unknown>[]).map(cleanFilter);
-  data.overlays = (data.overlays as Record<string, unknown>[]).map(cleanFilter);
-  data.audio = (data.audio as Record<string, unknown>[]).map(cleanEnv);
+  data.captions = (data.captions as Record<string, unknown>[]).map((c) => {
+    if (c.spans === undefined) return c;
+    const { spans, ...rest } = c;
+    const clean = normalizeSpans(spans, typeof c.text === 'string' ? [...c.text].length : 0);
+    return clean ? { ...rest, spans: clean } : rest;
+  });
+  data.overlays = (data.overlays as Record<string, unknown>[]).map(cleanFilter).map((o) => {
+    if (o.frame === undefined) return o;
+    const { frame, ...rest } = o;
+    const clean = normalizeFrame(frame);
+    return clean ? { ...rest, frame: clean } : rest;
+  });
+  data.audio = (data.audio as Record<string, unknown>[]).map(cleanEnv).map((a) => ((a.fadeShape === undefined || ['smooth', 'slow', 'fast'].includes(a.fadeShape as string)) ? a : (({ fadeShape: _f, ...rest }) => rest)(a)));
   data.stickers = (data.stickers as Record<string, unknown>[]).map((s) => {
     if (s.track === undefined) return s;
     const track = normalizeTrack(s.track);
     const { track: _drop, ...rest } = s;
     return track ? { ...rest, track } : rest;
+  });
+  data.markers = (data.markers as Record<string, unknown>[]).map((m) => {
+    const { color: _c, note: _n, ...rest } = m;
+    return { ...rest, ...cleanMarkerExtras(m) };
   });
   data.media = (data.media as Record<string, unknown>[]).map((m) => {
     if (!safeId(m.id)) throw new Error('專案檔的內容不完整');

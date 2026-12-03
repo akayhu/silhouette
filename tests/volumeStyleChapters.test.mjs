@@ -117,3 +117,30 @@ test('縮時：加速並靜音，還原回原速和原音量；太短、曲線�
   assert.equal(lapseBlocked({ in: 0, out: 10 }, 4), null);
   assert.equal(applyTimelapse(d, 'a', 4).clips[1].speed, 1);
 });
+
+test('標記的顏色與備註：顏色只能用清單裡的，備註去空白並限制長度', async () => {
+  const { cleanMarkerExtras, MARKER_COLORS, MAX_NOTE } = await import('../src/lib/chapters.ts');
+  assert.deepEqual(cleanMarkerExtras({}), {});
+  assert.deepEqual(cleanMarkerExtras({ color: MARKER_COLORS[2], note: '  補鏡頭  ' }), { color: MARKER_COLORS[2], note: '補鏡頭' });
+  assert.deepEqual(cleanMarkerExtras({ color: 'red', note: '   ' }), {});
+  assert.deepEqual(cleanMarkerExtras({ color: 5, note: 5 }), {});
+  assert.equal(cleanMarkerExtras({ note: 'x'.repeat(500) }).note.length, MAX_NOTE);
+});
+
+test('淡入淡出曲線：四種形狀的端點一致、緩入比直線慢、緩出比直線快，淡入淡出疊在一起取小的', async () => {
+  const { shapeGain, fadeGain } = await import('../src/lib/fade.ts');
+  for (const s of ['linear', 'smooth', 'slow', 'fast']) {
+    assert.equal(shapeGain(s, 0), 0);
+    assert.equal(shapeGain(s, 1), 1);
+  }
+  assert.ok(shapeGain('slow', 0.5) < 0.5 && shapeGain('fast', 0.5) > 0.5);
+  assert.equal(shapeGain('smooth', 0.5), 0.5);
+  assert.equal(shapeGain(undefined, 0.3), 0.3);
+  const a = { fadeIn: 2, fadeOut: 2, fadeShape: 'slow' };
+  assert.equal(fadeGain(a, 0, 10), 0);
+  assert.equal(fadeGain(a, 5, 10), 1);
+  assert.equal(fadeGain(a, 10, 10), 0);
+  assert.equal(fadeGain({}, 3, 10), 1);
+  // 淡入比片段還長時不會超過全音量
+  assert.ok(fadeGain({ fadeIn: 9 }, 1, 4) <= 1);
+});

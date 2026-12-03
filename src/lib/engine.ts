@@ -1,3 +1,6 @@
+import { lineOffsets, runsForLine } from './captionSpans';
+import { fadeGain } from './fade';
+import { frameMetrics, normalizeFrame } from './overlayFrame';
 import { blendOf } from './blend';
 import { stabAt } from './stabilizeCore';
 import { normalizeFix } from './cutoutFix';
@@ -509,7 +512,7 @@ export class Engine {
       const len = clipLength(a);
       const local = t - a.start;
       if (local >= 0 && local < len) {
-        const fade = Math.min(1, a.fadeIn ? local / a.fadeIn : 1, a.fadeOut ? (len - local) / a.fadeOut : 1);
+        const fade = fadeGain(a, local, len);
         const isMusic = audioCategoryOf(this.mediaById.get(a.mediaId)) === 'music';
         const duck = isMusic ? duckGainAt(this.voiceRanges, t, duckAmountOf(this.data)) : 1;
         this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq, a.comp);
@@ -539,7 +542,7 @@ export class Engine {
     }
 
     ctx.save();
-    if (this.data.backdrop) drawBackdrop(ctx, this.data.backdrop, W, H, this.backdropSource());
+    if (this.data.backdrop) drawBackdrop(ctx, this.data.backdrop, W, H, this.backdropSource(), this.time);
     else {
       ctx.fillStyle = '#ece9e2';
       ctx.fillRect(0, 0, W, H);
@@ -710,7 +713,7 @@ export class Engine {
     ctx.save();
     applyClipRegion(ctx, tf.clipRegion, W, H);
     // 背景：使用者選了純色／漸層／圓點就畫它；沒選就把同一畫面放大模糊，避免黑邊
-    if (this.data?.backdrop) drawBackdrop(ctx, this.data.backdrop, W, H, this.backdropSource());
+    if (this.data?.backdrop) drawBackdrop(ctx, this.data.backdrop, W, H, this.backdropSource(), this.time);
     else if (clip.chroma || clip.cutout) {
       // 摳掉的地方不能再墊同一個畫面（綠色又會出現）
       ctx.fillStyle = '#111';
@@ -821,10 +824,45 @@ export class Engine {
       ctx.scale(st.zoom, st.zoom);
       ctx.translate(st.dx * dw, st.dy * dh);
     }
+    const frame = normalizeFrame(o.frame);
+    const fm = frame ? frameMetrics(frame, dw, dh) : null;
+    if (frame && fm) {
+      const path = () => {
+        ctx.beginPath();
+        ctx.roundRect(-dw / 2, -dh / 2, dw, dh, fm.radius);
+      };
+      // 陰影：先在底下畫一個同形狀的實心塊，內容再蓋上去
+      if (frame.shadow > 0) {
+        ctx.save();
+        ctx.filter = 'none';
+        ctx.shadowColor = `rgba(0,0,0,${fm.alpha})`;
+        ctx.shadowBlur = fm.blur;
+        ctx.shadowOffsetY = fm.offset;
+        ctx.fillStyle = '#000';
+        path();
+        ctx.fill();
+        ctx.restore();
+      }
+      if (fm.radius > 0) {
+        path();
+        ctx.clip();
+      }
+    }
     if (mask) ctx.drawImage(maskedLayer(el, from, dw, dh, mask), -dw / 2, -dh / 2, dw, dh);
     else ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();
     ctx.filter = 'none';
+    if (frame && fm && fm.border > 0) {
+      ctx.save();
+      ctx.strokeStyle = frame.borderColor;
+      ctx.lineWidth = fm.border * 2;
+      ctx.beginPath();
+      ctx.roundRect(-dw / 2, -dh / 2, dw, dh, fm.radius);
+      // 邊框畫在內側：先剪成外形，粗細一半會被剪掉所以線寬乘 2
+      ctx.clip();
+      ctx.stroke();
+      ctx.restore();
+    }
     drawFilterOverlays(ctx, -dw / 2, -dh / 2, dw, dh, fp, this.time);
     ctx.restore();
   }
@@ -1475,6 +1513,7 @@ export function drawCaption(ctx: CanvasRenderingContext2D, c: Caption, t: number
     ctx.restore();
   }
   drawTranslation();
+  const spanStarts = c.spans?.length ? lineOffsets(text, lines) : [];
   lines.forEach((line, i) => {
     const y = lineY(i);
     if (s.stroke && !s.background) {
@@ -1497,6 +1536,28 @@ export function drawCaption(ctx: CanvasRenderingContext2D, c: Caption, t: number
         ctx.rect(left + before - size * 0.04, y - lh / 2, width + size * 0.08, lh);
         ctx.clip();
         ctx.fillStyle = s.emphasisColor;
+        ctx.fillText(line, 0, y);
+        ctx.restore();
+      }
+    }
+    if (c.spans?.length) {
+      // 部分文字樣式：只在那幾個字的寬度範圍上蓋一層變色或加粗（不改字寬，換行位置不變）
+      const left = -ctx.measureText(line).width / 2;
+      for (const run of runsForLine(c.spans, spanStarts[i] ?? 0, chars.length)) {
+        const before = ctx.measureText(chars.slice(0, run.from).join('')).width;
+        const width = ctx.measureText(chars.slice(run.from, run.to).join('')).width;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(left + before - size * 0.04, y - lh / 2, width + size * 0.08, lh);
+        ctx.clip();
+        const paint = run.color ?? s.color;
+        if (run.bold) {
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = size * 0.07;
+          ctx.strokeStyle = paint;
+          ctx.strokeText(line, 0, y);
+        }
+        ctx.fillStyle = paint;
         ctx.fillText(line, 0, y);
         ctx.restore();
       }

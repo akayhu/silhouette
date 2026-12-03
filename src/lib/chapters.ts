@@ -1,6 +1,17 @@
 /** 章節：把標記點轉成 YouTube 說明欄可貼的時間戳（0:00 開頭、至少 3 個、每段至少 10 秒） */
 import type { Marker } from './types';
 
+/** 標記可以選的顏色（沒選就是預設的黃色） */
+export const MARKER_COLORS = ['#f2b705', '#ff5a3c', '#22a55b', '#2f7bff', '#8b5cf6', '#16171b'] as const;
+export const MAX_NOTE = 80;
+
+/** 整理標記的顏色與備註：顏色不在清單裡就丟掉，備註去頭尾空白、限制長度 */
+export function cleanMarkerExtras(m: { color?: unknown; note?: unknown }): { color?: string; note?: string } {
+  const color = typeof m.color === 'string' && (MARKER_COLORS as readonly string[]).includes(m.color) ? m.color : undefined;
+  const note = typeof m.note === 'string' && m.note.trim() ? m.note.trim().slice(0, MAX_NOTE) : undefined;
+  return { ...(color ? { color } : {}), ...(note ? { note } : {}) };
+}
+
 export interface Chapter {
   time: number;
   title: string;

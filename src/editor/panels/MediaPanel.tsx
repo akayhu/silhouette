@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useProxyJobs } from '../../lib/proxy';
 import { isMissing, isOnServer, moveToDevice, relinkFiles, saveLocalFile, storageUsage } from '../../lib/localMedia';
-import { AlertTriangle, Eye, Film, HardDrive, ImageIcon, Layers, Loader2, Music, Plus, Search, Sparkles, Tag, Trash2, UploadCloud, Video } from 'lucide-react';
+import { AlertTriangle, Eye, Film, HardDrive, ImageIcon, Layers, Loader2, Music, Plus, Search, Sparkles, Square, Tag, Trash2, UploadCloud, Video } from 'lucide-react';
 import { allTags, filterMedia, isFiltering, NO_FILTER, withTag, withoutTag, type KindFilter, type MediaFilter } from '../../lib/mediaFilter';
 import { formatTime, uid } from '../../lib/format';
 import { kindOf, probe, videoPoster } from '../../lib/media';
@@ -12,6 +12,7 @@ import { useAuth } from '../../lib/auth';
 import { useAutoEdit } from '../AutoEditDialog';
 import { MediaPreview } from '../MediaPreview';
 import { RecordVideoDialog } from '../RecordVideoDialog';
+import { ColorBlockDialog } from '../ColorBlockDialog';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
 import { audioCategoryOf, DEFAULT_OVERLAY_TRANSFORM, freeOverlayLane, mainInsertIndex } from '../../lib/timeline';
@@ -209,6 +210,7 @@ export function MediaPanel() {
   const [tagging, setTagging] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState<MediaItem | null>(null);
   const [recording, setRecording] = useState(false);
+  const [block, setBlock] = useState(false);
   const setTags = (id: string, fn: (m: MediaItem) => MediaItem) => useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === id ? fn(x) : x)) }));
   const pickedItems = listed.filter((m) => picked.has(m.id));
   const pick = (m: MediaItem, e: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => {
@@ -294,6 +296,9 @@ export function MediaPanel() {
       </button>
       <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => setRecording(true)} data-testid="open-record">
         <Video className="size-4" /> 錄螢幕或鏡頭
+      </Button>
+      <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => setBlock(true)} data-testid="open-block">
+        <Square className="size-4" /> 加色塊或黑場
       </Button>
       <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-ink-mute">
         <HardDrive className="mt-0.5 size-3.5 shrink-0" />
@@ -526,6 +531,7 @@ export function MediaPanel() {
       </div>
       {previewing && <MediaPreview media={previewing} onClose={() => setPreviewing(null)} />}
       {recording && <RecordVideoDialog onClose={() => setRecording(false)} />}
+      {block && <ColorBlockDialog onClose={() => setBlock(false)} />}
     </PanelShell>
   );
 }

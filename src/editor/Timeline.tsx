@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type ReactNode, useCallback } from 'react';
-import { AudioLines, Eye, EyeOff, Film, Flag, Maximize2, ImageIcon, Layers, Lock, LockOpen, Redo2, Smile, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut, Pause, Play, Camera, Copy, Snowflake } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type ReactNode, useCallback } from 'react';
+import { AudioLines, Eye, EyeOff, Film, Flag, Maximize2, ImageIcon, Layers, Lock, LockOpen, Redo2, Smile, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut, Pause, Play, Camera, Copy, Snowflake, Magnet } from 'lucide-react';
 import type { TrimSide } from '../lib/timeline';
 import { BeatTicks } from './FadeHandles';
 import { projectBeatTimes } from '../lib/beats';
@@ -11,6 +11,9 @@ import { fadeFromDrag } from '../lib/fade';
 import { AudioWave, VideoWave } from './AudioWave';
 import { audioCategoryOf, captionLanes, captionTrackKey, clipLength, compactLanes, layoutMain, MIN_CLIP, moveMainClip, overlayEnd, overlayLaneCount, placeOverlayLane, trackLabel, trackOf } from '../lib/timeline';
 import { formatTime } from '../lib/format';
+import { getTimeMode, setTimeMode } from '../lib/format';
+import { alignItems, type AlignMode } from '../lib/align';
+import { getSnapOn, setSnapOn, subscribeSnap } from '../lib/snapPref';
 import { copyStyle, pasteStyle, type CopiedStyle } from '../lib/clipStyle';
 import { groupRuns, moveGroup, runOf, wholeRun } from '../lib/clipGroup';
 import { relinkAfterReorder } from '../lib/relink';
@@ -138,7 +141,9 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     pts.push(...projectBeatTimes(data));
     return pts;
   };
+  const snapOn = useSyncExternalStore(subscribeSnap, getSnapOn);
   const snap = (t: number, pts: number[]) => {
+    if (!snapOn) return t;
     const tol = SNAP_PX / zoom;
     let best = t;
     let dist = tol;
@@ -621,10 +626,10 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
         <IconBtn label={playing ? '暫停（空白鍵）' : '播放（空白鍵）'} onClick={togglePlay}>
           {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
         </IconBtn>
-        <div className="mr-1 flex shrink-0 items-baseline gap-1 font-mono tabular-nums" aria-label="目前時間／總長度" data-testid="timeline-clock">
+        <button type="button" onClick={() => setTimeMode(getTimeMode() === 'seconds' ? 'timecode' : 'seconds')} title="點一下切換時間顯示：秒（00:12.50）／時間碼（時:分:秒:格）" className="mr-1 flex shrink-0 items-baseline gap-1 rounded-md px-1 font-mono tabular-nums hover:bg-sunken" aria-label="目前時間／總長度（點一下切換時間碼）" data-testid="timeline-clock">
           <span className="text-[17px] leading-none font-extrabold text-brand">{formatTime(time, true)}</span>
           <span className="text-xs text-ink-mute">/ {formatTime(data.duration, true)}</span>
-        </div>
+        </button>
         <span className="mx-1 h-5 w-px bg-line" />
         <IconBtn label="復原上一步（⌘Z）" onClick={undo} disabled={!canUndo}>
           <Undo2 className="size-4" />
@@ -641,6 +646,9 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
         </IconBtn>
         <IconBtn label="定格：把目前畫面停住幾秒" onClick={freeze}>
           <Snowflake className="size-4" />
+        </IconBtn>
+        <IconBtn label={snapOn ? '吸附：開（拖曳時靠近邊界會自動貼齊，按一下關閉）' : '吸附：關（拖曳時不會自動貼齊，按一下開啟）'} onClick={() => setSnapOn(!snapOn)}>
+          <Magnet data-testid="snap-toggle" data-on={snapOn} className={`size-4 ${snapOn ? 'text-brand' : 'text-ink-mute'}`} />
         </IconBtn>
         <IconBtn label="把目前畫面存成圖片" onClick={snapshot}>
           <Camera className="size-4" />
@@ -675,6 +683,22 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
         {selected.length > 1 ? (
           <span className="ml-3 flex items-center gap-2 text-xs font-bold text-brand">
             已選取 {selected.length} 個項目
+            {([['start', '對齊開頭', '把選取項目的開始時間貼齊最早的那個'], ['end', '對齊結尾', '把選取項目的結束時間貼齊最晚的那個'], ['distribute', '等距', '頭尾不動，中間的項目平均分配空隙（至少選 3 個）']] as [AlignMode, string, string][]).map(([mode, label, tip]) => (
+              <button
+                key={mode}
+                type="button"
+                title={tip}
+                data-testid={`align-${mode}`}
+                className="rounded-md px-1.5 py-0.5 font-semibold text-ink-soft hover:bg-sunken hover:text-ink"
+                onClick={() => {
+                  const r = alignItems(useEditor.getState().data, selected, mode);
+                  if (!r.count) return toast(mode === 'distribute' ? '要選 3 個以上的字幕、貼紙、疊加或音訊才能等距' : '要選 2 個以上的字幕、貼紙、疊加或音訊，而且位置本來就不一樣', 'info');
+                  useEditor.getState().commit(() => r.data);
+                }}
+              >
+                {label}
+              </button>
+            ))}
             <button className="rounded-md px-1.5 py-0.5 font-semibold text-ink-mute hover:bg-sunken hover:text-ink" onClick={() => select(null)}>
               取消選取
             </button>
@@ -1195,11 +1219,11 @@ function Ruler({
             <button
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => onMarkerClick(m, e)}
-              title={`${m.chapter ? '章節：' : ''}${m.label ? m.label + ' ' : ''}${formatTime(m.time)}`}
+              title={`${m.chapter ? '章節：' : ''}${m.label ? m.label + ' ' : ''}${formatTime(m.time)}${m.note ? `\n${m.note}` : ''}`}
               aria-label={`${m.chapter ? '章節' : '標記'} ${m.label ?? ''} ${formatTime(m.time)}`}
               className="block cursor-pointer"
             >
-              <svg viewBox="0 0 12 14" className={`h-3.5 w-3 drop-shadow-sm transition ${active ? 'text-brand' : m.chapter ? 'text-ink' : 'text-sun group-hover/marker:text-brand'}`} fill="currentColor" aria-hidden>
+              <svg viewBox="0 0 12 14" className={`h-3.5 w-3 drop-shadow-sm transition ${active ? 'text-brand' : m.color ? '' : m.chapter ? 'text-ink' : 'text-sun group-hover/marker:text-brand'}`} style={!active && m.color ? { color: m.color } : undefined} fill="currentColor" aria-hidden>
                 <path d="M1 0h9.3a1 1 0 0 1 .8 1.6L8 6l3.1 4.4a1 1 0 0 1-.8 1.6H1z" />
               </svg>
             </button>

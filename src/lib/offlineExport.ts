@@ -1,3 +1,4 @@
+import { fadeGain } from './fade';
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { COVER_IN_VIDEO_SECONDS } from './cover';
 import { createDenoiseChain } from './denoise';
@@ -268,7 +269,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
     await play(buffer, a.start, a.in, a.out - a.in, a.speed ?? 1, (g) => {
       if (isMusic) {
         // 密集取樣淡入淡出＋閃避合在一起的音量曲線，跟預覽（engine.ts 的 sync）算法一致
-        const fadeAt = (local: number) => Math.min(1, a.fadeIn ? local / Math.min(a.fadeIn, len) : 1, a.fadeOut ? (len - local) / a.fadeOut : 1);
+        const fadeAt = (local: number) => fadeGain(a, local, len);
         const STEP = 0.15;
         for (let local = 0; local <= len; local += STEP) {
           const tAbs = a.start + local;
@@ -278,8 +279,8 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
         }
         const v = a.volume * Math.max(0, fadeAt(len)) * duckGainAt(voiceRanges, a.start + len, duckAmount) * volumeAt(a.volEnv, a.in + len * (a.speed ?? 1));
         g.linearRampToValueAtTime(v, a.start + len);
-      } else if (a.volEnv) {
-        const fadeAt = (local: number) => Math.min(1, a.fadeIn ? local / Math.min(a.fadeIn, len) : 1, a.fadeOut ? (len - local) / a.fadeOut : 1);
+      } else if (a.volEnv || (a.fadeShape && a.fadeShape !== 'linear')) {
+        const fadeAt = (local: number) => fadeGain(a, local, len);
         rampSamples(g, a.start, len, (local) => a.volume * Math.max(0, fadeAt(local)) * volumeAt(a.volEnv, a.in + local * (a.speed ?? 1)));
       } else {
         g.setValueAtTime(a.fadeIn ? 0 : a.volume, a.start);

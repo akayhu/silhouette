@@ -96,9 +96,10 @@ export function splitCaptionText(caption: Caption, caret: number, time?: number)
   const at = ms(split?.at ?? time ?? caption.start + (caption.end - caption.start) * index / parts.length);
   if (at - caption.start < 0.1 - 1e-8 || caption.end - at < 0.1 - 1e-8) throw new Error('拆句後每句至少需保留 0.1 秒，請先延長字幕或調整拆句位置。');
   // 翻譯沒辦法跟著拆，留在前一句（後一句不重複顯示），可以再重新翻譯
-  const second = { ...caption, id: uid(), start: at, text: right, style: structuredClone(caption.style), translation: caption.translation === undefined ? undefined : '' };
-  if (split) return [{ ...caption, end: at, text: left, words: split.left }, { ...second, words: split.right }];
-  return [{ ...caption, end: at, text: left, words: undefined }, { ...second, words: undefined }];
+  // 部分文字樣式的位置會對不上，拆句後兩邊都不帶
+  const second = { ...caption, spans: undefined, id: uid(), start: at, text: right, style: structuredClone(caption.style), translation: caption.translation === undefined ? undefined : '' };
+  if (split) return [{ ...caption, spans: undefined, end: at, text: left, words: split.left }, { ...second, words: split.right }];
+  return [{ ...caption, spans: undefined, end: at, text: left, words: undefined }, { ...second, words: undefined }];
 }
 
 /** 在第 n 個字之後切開逐字時間；切在一個多字詞中間時，依字數比例分配時間 */

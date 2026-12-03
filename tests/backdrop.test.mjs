@@ -38,3 +38,42 @@ test('圓點鋪滿整個畫面，大小跟著畫面寬度（預覽和匯出看�
   assert.ok(small.some(([, x, y]) => x > 500 && y > 900));
   assert.ok(Math.abs(big[0][3] - small[0][3] * 2) < 1e-9);
 });
+
+const loose = () => {
+  const calls = [];
+  const ctx = new Proxy({ calls }, { get: (t, k) => (k in t ? t[k] : k === 'createLinearGradient' ? () => ({ addColorStop() {} }) : (...a) => calls.push([k, ...a])), set: (t, k, v) => ((t[k] = v), true) });
+  return { ctx, calls };
+};
+
+test('新背景：條紋、方格、星空、流動漸層都能畫，每個預設認得回自己', () => {
+  for (const id of ['stripes', 'grid', 'stars', 'flow']) {
+    const p = BACKDROP_PRESETS.find((x) => x.id === id);
+    assert.ok(p, id);
+    assert.equal(backdropId(p.value), id);
+    const { ctx, calls } = loose();
+    drawBackdrop(ctx, p.value, 540, 960, null, 2);
+    assert.ok(calls.length >= 1, id);
+  }
+});
+
+test('星空：星星位置固定、會隨時間閃爍；流動漸層隨時間轉向', () => {
+  const stars = BACKDROP_PRESETS.find((x) => x.id === 'stars').value;
+  const alphas = (t) => {
+    const log = [];
+    const { ctx } = loose();
+    const proxy = new Proxy(ctx, { set: (o, k, v) => (k === 'globalAlpha' && log.push(v), (o[k] = v), true), get: (o, k) => o[k] });
+    drawBackdrop(proxy, stars, 540, 960, null, t);
+    return log;
+  };
+  assert.notDeepEqual(alphas(0), alphas(1.3));
+  assert.deepEqual(alphas(0.7), alphas(0.7));
+  const flow = BACKDROP_PRESETS.find((x) => x.id === 'flow').value;
+  const dir = (t) => {
+    let args;
+    const { ctx } = loose();
+    const proxy = new Proxy(ctx, { get: (o, k) => (k === 'createLinearGradient' ? (...a) => ((args = a), { addColorStop() {} }) : o[k]), set: (o, k, v) => ((o[k] = v), true) });
+    drawBackdrop(proxy, flow, 540, 960, null, t);
+    return args;
+  };
+  assert.notDeepEqual(dir(0), dir(3));
+});

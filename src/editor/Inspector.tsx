@@ -1,3 +1,6 @@
+import { remapSpans } from '../lib/captionSpans';
+import { SpanTools } from './SpanTools';
+import { FADE_SHAPES } from '../lib/fade';
 import { useState, type ReactNode } from 'react';
 import { captionLineCount, DEFAULT_HIGHLIGHT } from '../lib/engine';
 import { captionWords } from '../lib/captions';
@@ -15,7 +18,7 @@ import { AudioExtras } from './AudioExtras';
 import { VocalsSection } from './VocalsSection';
 import { DetachAudio, FlipButtons } from './ClipTools';
 import { cropRect } from '../lib/pose';
-import { ReplaceSection, StabilizeSection, MaskSection, BlendSection, ChromaSection, CropSection, CutoutSection, CurveControls, KeyframeSection, ReverseButton } from './AdvancedClip';
+import { ReplaceSection, StabilizeSection, MaskSection, BlendSection, ChromaSection, CropSection, CutoutSection, OverlayFrameSection, CurveControls, KeyframeSection, ReverseButton } from './AdvancedClip';
 import { screenEffectName } from '../lib/screenFx';
 import { shapeName } from '../lib/shapes';
 import { ShapeFields } from './ShapeControls';
@@ -350,6 +353,13 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
           <div className="space-y-3">
             <Slider label="淡入" value={a.fadeIn ?? 0} min={0} max={Math.min(5, clipLength(a) / 2)} step={0.1} format={(v) => (v ? `${v.toFixed(1)} 秒` : '無')} onStart={checkpoint} onChange={(v) => live((d) => ({ ...d, audio: d.audio.map((x) => (x.id === a.id ? { ...x, fadeIn: v } : x)) }))} />
             <Slider label="淡出" value={a.fadeOut ?? 0} min={0} max={Math.min(5, clipLength(a) / 2)} step={0.1} format={(v) => (v ? `${v.toFixed(1)} 秒` : '無')} onStart={checkpoint} onChange={(v) => live((d) => ({ ...d, audio: d.audio.map((x) => (x.id === a.id ? { ...x, fadeOut: v } : x)) }))} />
+            {(a.fadeIn || a.fadeOut) && (
+              <div data-testid="fade-shape">
+                <div className="mb-1 text-xs font-bold text-ink-soft">淡變曲線</div>
+                <Chips options={FADE_SHAPES.map((s) => ({ id: s.id, label: s.label }))} value={a.fadeShape ?? 'linear'} onChange={(id) => commit((d) => ({ ...d, audio: d.audio.map((x) => (x.id === a.id ? { ...x, fadeShape: id === 'linear' ? undefined : id } : x)) }))} />
+                <p className="mt-1 text-[11px] text-ink-mute">{FADE_SHAPES.find((s) => s.id === (a.fadeShape ?? 'linear'))?.hint}</p>
+              </div>
+            )}
           </div>
         </Section>
         <div className="p-4">
@@ -365,7 +375,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
 
   const c = data.captions.find((x) => x.id === selection.id);
   if (!c) return null;
-  const setText = (text: string) => live((d) => ({ ...d, captions: d.captions.map((x) => (x.id === c.id ? { ...x, text } : x)) }));
+  const setText = (text: string) => live((d) => ({ ...d, captions: d.captions.map((x) => (x.id === c.id ? { ...x, text, spans: remapSpans(x.spans, x.text, text) } : x)) }));
   const setStyle = (patch: Partial<CaptionStyle>, record = true) => {
     const fn = (d: typeof data) => ({ ...d, captions: d.captions.map((x) => (x.id === c.id ? { ...x, style: { ...x.style, ...patch } } : x)) });
     record ? commit(fn) : live(fn);
@@ -379,10 +389,12 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
       <Section title="字幕內容" aside={<span className="text-[11px] text-ink-mute">{formatTime(c.start, true)} – {formatTime(c.end, true)}</span>}>
         <textarea
           className="h-20 w-full resize-none rounded-xl border border-line bg-surface p-2.5 text-sm outline-none focus:border-brand"
+          data-testid="caption-text"
           value={c.text}
           onFocus={checkpoint}
           onChange={(e) => setText(e.target.value)}
         />
+        <SpanTools caption={c} />
         <TranslationField caption={c} />
       </Section>
       <AnimationSection kind="caption" id={c.id} />
@@ -1027,6 +1039,7 @@ function StickerInspector({ id }: { id: string }) {
               <FrameSection clipId={o.id} kind="overlay" />
               <CropSection kind="overlay" id={o.id} />
               <MaskSection kind="overlay" id={o.id} />
+              <OverlayFrameSection id={o.id} />
               <StabilizeSection kind="overlay" id={o.id} />
               <ReplaceSection kind="overlay" id={o.id} />
           <Section title="外觀">

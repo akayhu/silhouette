@@ -63,6 +63,14 @@ npm run dev
 | 等化器 | 低架 200Hz／中頻 1kHz／高架 3.5kHz 三個 BiquadFilter，影片原聲與音訊片段；預覽與離線匯出共用 `createEqChain` |
 | 自訂快捷鍵 | `src/lib/shortcuts.ts`：用實體按鍵（`e.code`）比對，固定按鍵與衝突偵測，設定存 `localStorage` |
 | 物體追蹤 | 取貼紙蓋住的那塊畫面當樣板，用灰階 SAD 在下一格附近找最像的位置（樣板慢慢更新）；從播放頭往前往後各一次，結果換算成畫布位置存在貼紙的 `track`，引擎用它加上使用者的偏移；只追蹤單一主軌片段 |
+| 時間碼與標記 | `format.ts` 的全域時間顯示模式（秒／時:分:秒:格，30 格）；標記的顏色限定 `MARKER_COLORS`、備註上限 80 字（`chapters.ts` `cleanMarkerExtras`，讀檔時整理） |
+| 微調、對齊與吸附 | `nudge.ts`（Alt＋方向鍵移動字幕／貼紙／疊加）、`align.ts`（對齊開頭／結尾、等距，不改長度）、`snapPref.ts`（吸附開關，存 `localStorage`） |
+| 色塊與黑場 | `colorBlock.ts` 規格、`ColorBlockDialog.tsx` 用 canvas 畫成 PNG 當一般圖片素材存進本機素材庫 |
+| 疊加外框 | `overlayFrame.ts`：圓角、邊框、陰影；`engine.ts` `drawOverlay` 先畫陰影實心塊、再剪成圓角畫內容、最後描內側邊框 |
+| 背景樣式 | `backdrop.ts` 新增斜條紋、方格、星空（固定種子、隨時間閃爍）、流動漸層（隨時間轉向）；`drawBackdrop` 多一個 `time` 參數，預覽與匯出共用 |
+| 音訊淡變曲線 | `fade.ts` 的 `fadeGain` 預覽與逐格匯出共用；非直線時匯出改用密集取樣 |
+| 字幕部分文字樣式 | `captionSpans.ts`：用「每字一個樣式」處理套用／合併／改文字後重新對齊；引擎只在那幾個字的寬度上蓋色或描粗，不改字寬所以換行不變（不做單字放大） |
+| 跨專案複製貼上 | `crossClip.ts`：複製時把項目與用到的素材資料暫存 `localStorage`，貼上時補進缺的素材並用 `hydrateLocalMedia` 接回本機檔案（僅限同一台電腦） |
 | ASS 與逐字稿匯出 | `serializeAss`（樣式、位置、雙語第二行縮小，不含動畫）與 `serializeTranscript` |
 | 隱藏軌道、縮放到全部 | `ProjectData.hidden`（字幕／貼紙／疊加）引擎跳過繪製，預覽與匯出一致；`Shift+Z` 由時間軸量寬度計算 zoom |
 | 拖放與貼上素材 | 素材卡片 `draggable`，時間軸 `onDrop` 依落點算主軌插入位置；`paste` 事件匯入剪貼簿圖片 |

@@ -232,6 +232,8 @@ export interface AudioClip {
   /** 淡入／淡出秒數 */
   fadeIn?: number;
   fadeOut?: number;
+  /** 淡入淡出的曲線；沒有設定 = 直線 */
+  fadeShape?: import('./fade').FadeShape;
   /** 播放快慢，1 為原速 */
   speed?: number;
   /** 人聲清理的降噪設定；volumeBefore 是清理前的音量，取消時還原 */
@@ -295,6 +297,8 @@ export interface Caption {
   start: number;
   end: number;
   text: string;
+  /** 部分文字的樣式（變色、加粗）；位置是字數 */
+  spans?: import('./captionSpans').CaptionSpan[];
   style: CaptionStyle;
   /** 逐字時間（時間軸秒數）。文字或位置被改到對不上時視為失效，改用整句時間 */
   words?: CaptionWord[];
@@ -320,6 +324,8 @@ export interface OverlayClip {
   blend?: import('./blend').BlendMode;
   /** 遮罩：只露出畫面的一塊 */
   mask?: import('./clipMask').ClipMask;
+  /** 邊框、圓角、陰影 */
+  frame?: import('./overlayFrame').OverlayFrame;
   mediaId: string;
   start: number;
   in: number;
@@ -414,6 +420,10 @@ export interface Marker {
   label?: string;
   /** 當作章節（匯出章節時間戳用） */
   chapter?: boolean;
+  /** 標記的顏色（時間軸上顯示用） */
+  color?: string;
+  /** 一行備註，例如「這裡要補鏡頭」 */
+  note?: string;
 }
 
 /** 影片封面：從影片挑一格畫面（或用一張圖片），再加上封面標題 */
@@ -433,7 +443,7 @@ export interface VideoCover {
 
 /** 畫面背景（影片沒佔滿畫布時露出的部分） */
 export interface Backdrop {
-  style: 'solid' | 'gradient' | 'dots' | 'image' | 'video';
+  style: 'solid' | 'gradient' | 'dots' | 'stripes' | 'grid' | 'stars' | 'flow' | 'image' | 'video';
   color: string;
   color2?: string;
   /** image／video：用素材庫的哪一個素材當背景（影片會循環播放、沒有聲音） */

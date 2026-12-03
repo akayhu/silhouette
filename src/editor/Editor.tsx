@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { hydrateLocalMedia } from '../lib/localMedia';
+import { loadBundle, makeBundle, missingMedia, saveBundle } from '../lib/crossClip';
+import { nudgeItems, NUDGE_STEP, NUDGE_BIG } from '../lib/nudge';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRightLeft, AudioLines, Clapperboard, Download, Eraser, Compass, Film, History, Keyboard, Loader2, Mic, Moon, PanelRight, PanelTop, Music, Palette, Redo2, ScanFace, Smile, Sparkles, Sun, Table, TextCursorInput, Type, Undo2, WandSparkles } from 'lucide-react';
 import { useAuth } from '../lib/auth';
@@ -50,6 +53,7 @@ import { ShotTable } from './ShotTable';
 import { HistoryDialog } from './HistoryDialog';
 import { addToTimeline, importMediaFile } from './panels/MediaPanel';
 import { usePreviewQuality } from './previewQuality';
+import { getTimeMode, subscribeTimeMode } from '../lib/format';
 import { snapshotNow } from './snapshot';
 import { AutoEditDialog } from './AutoEditDialog';
 import { useProjectPersistence } from './useProjectPersistence';
@@ -112,6 +116,8 @@ export default function Editor() {
     return () => window.removeEventListener('paste', onPaste);
   }, []);
   const previewSide = usePreviewQuality((s) => s.side);
+  // 時間顯示格式改了，整個編輯器要重畫
+  useSyncExternalStore(subscribeTimeMode, getTimeMode);
   // 循環播放：播到出點就跳回入點
   useEffect(
     () =>
@@ -321,12 +327,27 @@ export default function Editor() {
     const copied = copyItems(data, selected);
     if (!copied) return false;
     clipboard.current = copied;
+    // 同時暫存一份在這台電腦，到別的專案也能貼上
+    saveBundle(makeBundle(copied, data.media));
     setClipboardVersion((v) => v + 1);
     return true;
   }, []);
-  const paste = useCallback(() => {
-    const { data, time } = useEditor.getState();
-    if (clipboard.current && !apply(pasteItems(data, clipboard.current, time))) toast('要貼上的軌道已鎖定', 'info');
+  const paste = useCallback(async () => {
+    let { data } = useEditor.getState();
+    const { time, projectId } = useEditor.getState();
+    const stored = loadBundle();
+    const copied = clipboard.current ?? stored?.copied;
+    if (!copied) return;
+    // 從別的專案複製來的：缺的素材從這台電腦的素材庫補進來
+    const missing = stored ? missingMedia(data, stored) : [];
+    if (missing.length) {
+      const hydrated = (await hydrateLocalMedia({ ...data, media: missing })).media;
+      if (useEditor.getState().projectId !== projectId) return;
+      data = { ...useEditor.getState().data, media: [...useEditor.getState().data.media, ...hydrated] };
+      const lost = hydrated.filter((m) => !m.url).length;
+      if (lost) toast(`有 ${lost} 個素材在這台電腦找不到檔案，貼上後請到素材庫重新提供`, 'info');
+    }
+    if (!apply(pasteItems(data, copied, time))) toast('要貼上的軌道已鎖定', 'info');
   }, [apply, toast]);
   const duplicate = useCallback(() => {
     const { data, selected } = useEditor.getState();
@@ -376,6 +397,20 @@ export default function Editor() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (!loaded || document.querySelector('[role="dialog"]') || el?.closest?.('input, textarea, select, [contenteditable]')) return;
+      // Alt＋方向鍵：把選取的字幕、貼紙、疊加在畫面上微調位置（加 Shift 一次移得多）
+      if (e.altKey && !e.metaKey && !e.ctrlKey && e.code.startsWith('Arrow')) {
+        const step = e.shiftKey ? NUDGE_BIG : NUDGE_STEP;
+        const dx = e.code === 'ArrowLeft' ? -step : e.code === 'ArrowRight' ? step : 0;
+        const dy = e.code === 'ArrowUp' ? -step : e.code === 'ArrowDown' ? step : 0;
+        const st = useEditor.getState();
+        const movable = st.selected.filter((s) => s.type === 'caption' || s.type === 'sticker' || s.type === 'overlay');
+        if (movable.length) {
+          e.preventDefault();
+          // 連按時合併成一筆復原紀錄的效果交給 commit 自己處理，這裡每次都記一筆
+          st.commit((d) => nudgeItems(d, movable, dx, dy).data);
+        }
+        return;
+      }
       // 可自訂的快捷鍵：依使用者目前的設定比對
       const action = actionFor(e, useShortcuts.getState().overrides);
       if (action) {
@@ -431,9 +466,9 @@ export default function Editor() {
       } else if (mod && e.key.toLowerCase() === 'c') {
         // 沒有選取時間軸項目時，保留瀏覽器原本的複製（例如選取了說明文字）
         if (!window.getSelection()?.toString() && copy()) e.preventDefault();
-      } else if (mod && e.key.toLowerCase() === 'v' && clipboard.current) {
+      } else if (mod && e.key.toLowerCase() === 'v' && (clipboard.current || loadBundle())) {
         e.preventDefault();
-        paste();
+        void paste();
       } else if (mod && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         selectAll();
@@ -585,7 +620,7 @@ export default function Editor() {
     />
   );
   // 引導中時間軸縮小，讓位給引導步驟（不改使用者設定的高度）
-  const timelinePanel = <Timeline height={guide ? Math.min(layout.timeline, 190) : layout.timeline} seek={seek} split={split} trim={trim} remove={removeSelected} togglePlay={togglePlay} onCover={() => setCoverOpen(true)} addMarker={addMarker} duplicate={duplicate} freeze={() => void freeze()} snapshot={snapshot} copy={() => void copy()} paste={clipboard.current ? paste : null} />;
+  const timelinePanel = <Timeline height={guide ? Math.min(layout.timeline, 190) : layout.timeline} seek={seek} split={split} trim={trim} remove={removeSelected} togglePlay={togglePlay} onCover={() => setCoverOpen(true)} addMarker={addMarker} duplicate={duplicate} freeze={() => void freeze()} snapshot={snapshot} copy={() => void copy()} paste={clipboard.current || loadBundle() ? () => void paste() : null} />;
 
   return (
     <div data-theme={layout.theme} className="flex h-screen min-w-[1024px] flex-col overflow-hidden bg-canvas">

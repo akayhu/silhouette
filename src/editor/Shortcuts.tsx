@@ -15,6 +15,7 @@ export const SHORTCUTS: { group: string; items: [string[], string][] }[] = [
     items: [
       [['←', '→'], '前後移動一格（按住 Shift 移動 1 秒）'],
       [['↑', '↓'], '跳到上一個／下一個剪接點'],
+      [['Alt', '←↑↓→'], '把選取的字幕、貼紙、疊加在畫面上微調位置（加 Shift 一次移多一點）'],
       [['Home'], '跳到開頭'],
       [['End'], '跳到結尾'],
     ],

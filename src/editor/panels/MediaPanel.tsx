@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useProxyJobs } from '../../lib/proxy';
 import { isMissing, isOnServer, moveToDevice, relinkFiles, saveLocalFile, storageUsage } from '../../lib/localMedia';
-import { AlertTriangle, Film, HardDrive, ImageIcon, Layers, Loader2, Music, Plus, Search, Sparkles, Tag, Trash2, UploadCloud } from 'lucide-react';
+import { AlertTriangle, Eye, Film, HardDrive, ImageIcon, Layers, Loader2, Music, Plus, Search, Sparkles, Tag, Trash2, UploadCloud, Video } from 'lucide-react';
 import { allTags, filterMedia, isFiltering, NO_FILTER, withTag, withoutTag, type KindFilter, type MediaFilter } from '../../lib/mediaFilter';
 import { formatTime, uid } from '../../lib/format';
 import { kindOf, probe, videoPoster } from '../../lib/media';
@@ -10,9 +10,11 @@ import { Button, Modal, ProBadge, notify, useToast, useUpgrade } from '../../com
 import { convertAnimatedGif, isGifFile } from '../../lib/gifImport';
 import { useAuth } from '../../lib/auth';
 import { useAutoEdit } from '../AutoEditDialog';
+import { MediaPreview } from '../MediaPreview';
+import { RecordVideoDialog } from '../RecordVideoDialog';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
-import { audioCategoryOf, DEFAULT_OVERLAY_TRANSFORM, freeOverlayLane } from '../../lib/timeline';
+import { audioCategoryOf, DEFAULT_OVERLAY_TRANSFORM, freeOverlayLane, mainInsertIndex } from '../../lib/timeline';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 
 type Section = 'upload' | 'images' | 'library';
@@ -22,21 +24,31 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: 'library', label: '素材' },
 ];
 
-export function addToTimeline(m: MediaItem) {
+/** 拖曳素材到時間軸時，用來傳素材 id 的資料類型 */
+export const MEDIA_DRAG_TYPE = 'application/x-pianke-media';
+
+/** at：丟在時間軸的哪一秒；沒有就接在主軌最後（音訊放在播放頭） */
+export function addToTimeline(m: MediaItem, at?: number, range?: { in: number; out: number }) {
   if (!ensureUnlocked(m.kind === 'audio' ? `audio-${audioCategoryOf(m)}` : 'main')) return;
   const { commit, time } = useEditor.getState();
   if (m.kind === 'audio') {
-    commit((d) => ({ ...d, audio: [...d.audio, { id: uid(), mediaId: m.id, start: time, in: 0, out: m.duration, volume: 1 }] }));
+    commit((d) => ({ ...d, audio: [...d.audio, { id: uid(), mediaId: m.id, start: at ?? time, in: range?.in ?? 0, out: range?.out ?? m.duration, volume: 1 }] }));
   } else {
-    commit((d) => ({ ...d, clips: [...d.clips, { id: uid(), mediaId: m.id, in: 0, out: m.duration, speed: 1, volume: 1 }] }));
+    const clip = { id: uid(), mediaId: m.id, in: range?.in ?? 0, out: range?.out ?? m.duration, speed: 1, volume: 1 };
+    commit((d) => {
+      const clips = [...d.clips];
+      clips.splice(at === undefined ? clips.length : mainInsertIndex(d.clips, at), 0, clip);
+      return { ...d, clips };
+    });
   }
 }
 
 /** 疊加到主軌上方：從播放頭開始，找沒被佔用的最低層；佔滿就往上疊一層 */
-export function addToOverlay(m: MediaItem) {
+export function addToOverlay(m: MediaItem, at?: number, range?: { in: number; out: number }) {
   if (!ensureUnlocked('overlay')) return;
-  const { commit, time, select, data } = useEditor.getState();
-  const len = m.kind === 'image' ? 3 : m.duration;
+  const { commit, time: playhead, select, data } = useEditor.getState();
+  const time = at ?? playhead;
+  const len = m.kind === 'image' ? 3 : range ? range.out - range.in : m.duration;
   const lane = freeOverlayLane(data.overlays, time, time + len);
   // 每往上一層位置稍微錯開，疊起來看得出層次
   const offset = Math.min(lane, 3) * 0.06;
@@ -44,8 +56,8 @@ export function addToOverlay(m: MediaItem) {
     id: uid(),
     mediaId: m.id,
     start: time,
-    in: 0,
-    out: len,
+    in: range?.in ?? 0,
+    out: (range?.in ?? 0) + len,
     speed: 1,
     volume: 1,
     lane,
@@ -195,6 +207,8 @@ export function MediaPanel() {
   const visible = useMemo(() => filterMedia(listed, filter, used), [listed, filter, used]);
   const tags = useMemo(() => allTags(listed), [listed]);
   const [tagging, setTagging] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState<MediaItem | null>(null);
+  const [recording, setRecording] = useState(false);
   const setTags = (id: string, fn: (m: MediaItem) => MediaItem) => useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === id ? fn(x) : x)) }));
   const pickedItems = listed.filter((m) => picked.has(m.id));
   const pick = (m: MediaItem, e: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => {
@@ -278,6 +292,9 @@ export function MediaPanel() {
         <span className="mt-2 text-sm font-bold">加入影片、圖片、音樂</span>
         <span className="mt-0.5 text-xs text-ink-mute">點一下或把檔案拖進來</span>
       </button>
+      <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => setRecording(true)} data-testid="open-record">
+        <Video className="size-4" /> 錄螢幕或鏡頭
+      </Button>
       <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-ink-mute">
         <HardDrive className="mt-0.5 size-3.5 shrink-0" />
         素材只存在這台裝置的瀏覽器裡，不會上傳。換電腦或清除瀏覽器資料後需要重新提供素材，請保留原始檔案，或在「我的專案」匯出專案檔備份。
@@ -425,6 +442,11 @@ export function MediaPanel() {
         {visible.map((m) => (
           <div
             key={m.id}
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.setData(MEDIA_DRAG_TYPE, m.id);
+              e.dataTransfer.effectAllowed = 'copy';
+            }}
             aria-selected={picked.has(m.id)}
             onClick={(e) => !(e.target as HTMLElement).closest('button') && pick(m, e)}
             className={`group flex cursor-pointer items-center gap-3 rounded-xl border bg-surface p-1.5 transition hover:border-brand/40 hover:shadow-card ${picked.has(m.id) ? 'border-brand bg-brand-soft/40' : 'border-line'}`}
@@ -469,6 +491,9 @@ export function MediaPanel() {
                 </div>
               )}
             </div>
+            <button onClick={() => setPreviewing(m)} className="rounded-lg p-1.5 text-ink-mute opacity-0 transition group-hover:opacity-100 hover:bg-sunken hover:text-ink" aria-label="預覽素材" title="預覽：先看一遍、標出要用的那一段再插入">
+              <Eye className="size-3.5" />
+            </button>
             <button onClick={() => setTagging(tagging === m.id ? null : m.id)} className="rounded-lg p-1.5 text-ink-mute opacity-0 transition group-hover:opacity-100 hover:bg-sunken hover:text-ink" aria-label="加標籤" title="加標籤">
               <Tag className="size-3.5" />
             </button>
@@ -496,9 +521,11 @@ export function MediaPanel() {
           </div>
         ))}
       </div>
-      <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">點一下素材可以選取，Ctrl／⌘ 加選、Shift 選一段、Ctrl／⌘+A 全選，一次加入或移除。按「＋」影片和圖片會接在主軌最後面，音樂會從播放頭放進音訊軌；按「疊加」會把影片或圖片疊在主軌上方（畫中畫），可以一層一層往上疊。</p>
+      <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">可以把素材直接拖到時間軸：影片和圖片丟在主軌會插在丟的位置，丟在疊加軌就疊上去，音訊丟哪裡都會放進音訊軌。點一下素材可以選取，Ctrl／⌘ 加選、Shift 選一段、Ctrl／⌘+A 全選，一次加入或移除。按「＋」影片和圖片會接在主軌最後面，音樂會從播放頭放進音訊軌；按「疊加」會把影片或圖片疊在主軌上方（畫中畫），可以一層一層往上疊。</p>
       </>}
       </div>
+      {previewing && <MediaPreview media={previewing} onClose={() => setPreviewing(null)} />}
+      {recording && <RecordVideoDialog onClose={() => setRecording(false)} />}
     </PanelShell>
   );
 }

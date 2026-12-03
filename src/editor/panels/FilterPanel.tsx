@@ -15,6 +15,7 @@ import { BackdropSection } from './BackdropSection';
 import { ColorCurvesSection } from './ColorCurvesSection';
 import { ColorBandsSection } from './ColorBandsSection';
 import { ColorWheelsSection } from './ColorWheelsSection';
+import { AutoColorSection, type ColorSource } from './AutoColorSection';
 import { EnvelopeEditor } from '../EnvelopeEditor';
 
 type Section = 'preset' | 'adjust' | 'curves' | 'bands' | 'wheels' | 'lut' | 'backdrop';
@@ -282,7 +283,18 @@ export function FilterPanel() {
       )}
       </>}
 
-      {section === 'curves' && <ColorCurvesSection filter={filter} set={set} checkpoint={checkpoint} />}
+      {section === 'curves' && (
+        <>
+          {(
+            <AutoColorSection
+              current={{ id: clip.id, label: label, media, at: clip.in + (clip.out - clip.in) / 2 }}
+              others={[...placed.map((c, i): ColorSource | null => { const m = data.media.find((x) => x.id === c.mediaId); return m && m.kind !== 'audio' && c.id !== clip.id ? { id: c.id, label: `片段 ${i + 1}：${m.name}`, media: m, at: c.in + (c.out - c.in) / 2 } : null; }), ...data.overlays.map((o, i): ColorSource | null => { const m = data.media.find((x) => x.id === o.mediaId); return m && m.kind !== 'audio' && o.id !== clip.id ? { id: o.id, label: `疊加第 ${o.lane + 1} 層：${m.name}`, media: m, at: o.in + (o.out - o.in) / 2 } : null; })].filter((x): x is ColorSource => !!x)}
+              set={set}
+            />
+          )}
+          <ColorCurvesSection filter={filter} set={set} checkpoint={checkpoint} />
+        </>
+      )}
       {section === 'bands' && <ColorBandsSection filter={filter} set={set} checkpoint={checkpoint} />}
       {section === 'wheels' && <ColorWheelsSection filter={filter} set={set} checkpoint={checkpoint} />}
 

@@ -70,3 +70,32 @@ test('append/replace import preserves decorative captions and respects track loc
   assert.equal(captions.importCaptionCues(project, cues, 'append', style).captions.length, 4);
   assert.throws(() => captions.importCaptionCues({ ...project, locks: { caption: true } }, cues, 'append', style), /鎖定/);
 });
+
+test('ASS：顏色轉成 BGR、時間用百分之一秒、帶上位置與樣式、雙語字幕第二行縮小', () => {
+  assert.equal(captions.assColor('#ff8800'), '&H000088FF');
+  assert.equal(captions.assColor('#123456', 0x40), '&H40563412');
+  assert.equal(captions.assColor('bad', 0, '#000000'), '&H00000000');
+  assert.equal(captions.assTime(3725.456), '1:02:05.46');
+  assert.equal(captions.assTime(0), '0:00:00.00');
+  const text = captions.serializeAss(
+    [cap('a', 1, 3, '你好{台北}', { translation: 'Hello' }), cap('b', 3.5, 5, '第二句', { style: { ...style, size: 60, background: '#202020', x: 0.3 } })],
+    1080,
+    1920,
+  );
+  assert.match(text, /PlayResX: 1080\nPlayResY: 1920/);
+  // 兩種不同的樣式各一行；有底色的用方框（BorderStyle 3）
+  assert.equal((text.match(/^Style: /gm) ?? []).length, 2);
+  assert.match(text, /^Style: S1,Arial,80,&H00FFFFFF.*,-1,0,0,0,100,100,0,0,1,/m);
+  assert.match(text, /^Style: S2,Arial,60,.*,3,6,/m);
+  assert.match(text, /Dialogue: 0,0:00:01.00,0:00:03.00,S1,,0,0,0,,\{\\an5\\pos\(540,1536\)\}你好\(台北\)\\N\{\\fs58\}Hello/);
+  assert.match(text, /Dialogue: 0,0:00:03.50,0:00:05.00,S2,,0,0,0,,\{\\an5\\pos\(324,1536\)\}第二句/);
+  assert.throws(() => captions.serializeAss([], 1080, 1920), /沒有可匯出/);
+  assert.throws(() => captions.serializeAss([cap('x', 2, 2, 'a')], 1080, 1920), /時間無效/);
+});
+
+test('逐字稿：可選要不要時間，空句略過，翻譯接在下一行', () => {
+  const list = [cap('b', 65, 70, '第二句\n換行', { translation: 'Second' }), cap('a', 3, 5, '第一句'), cap('e', 8, 9, '   ')];
+  assert.equal(captions.serializeTranscript(list, false), '第一句\n第二句 換行\nSecond\n');
+  assert.equal(captions.serializeTranscript(list, true), '[00:00:03] 第一句\n[00:01:05] 第二句 換行\n           Second\n');
+  assert.throws(() => captions.serializeTranscript([], true), /沒有可匯出/);
+});

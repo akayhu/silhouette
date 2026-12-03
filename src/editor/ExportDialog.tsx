@@ -494,6 +494,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               <p className="mt-1.5 text-[11px] text-ink-mute">這台裝置會保留每個專案最近一次的匯出；存到帳戶的會保留最近 3 支，換裝置也能下載。</p>
             </section>
           )}
+          {(fullData.hidden?.caption || fullData.hidden?.sticker || fullData.hidden?.overlay) && (
+            <p role="status" className="mt-5 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+              有隱藏的軌道（{[fullData.hidden?.caption && '字幕', fullData.hidden?.sticker && '貼紙', fullData.hidden?.overlay && '疊加'].filter(Boolean).join('、')}），匯出的影片不會有這些內容。要放進影片請先到時間軸點眼睛圖示顯示。
+            </p>
+          )}
           {range && (
             <label className="mt-5 flex items-start gap-2 rounded-xl border border-line px-3 py-2 text-xs">
               <input type="checkbox" className="mt-0.5 accent-brand" checked={onlyRange} onChange={(e) => setOnlyRange(e.target.checked)} />

@@ -4,6 +4,7 @@ import { normalizeCurves } from './colorCurves.ts';
 import { normalizeHsl } from './colorBands.ts';
 import { normalizeWheels } from './colorWheels.ts';
 import { normalizeEq } from './eq.ts';
+import { normalizeComp } from './compressor.ts';
 import { normalizeTrack } from './tracking.ts';
 import type { ProjectData } from './types';
 
@@ -81,6 +82,11 @@ export function cleanData(raw: unknown): ProjectData {
   const cleanFilter = (c: Record<string, unknown>) => {
     const out = { ...cleanEnv(cleanFix(cleanStab(c))) };
     if (out.group !== undefined && typeof out.group !== 'string') delete out.group;
+    if (out.cutoutBlur !== undefined) {
+      const v = typeof out.cutoutBlur === 'number' && Number.isFinite(out.cutoutBlur) ? Math.round(Math.min(100, Math.max(0, out.cutoutBlur))) : 0;
+      if (v) out.cutoutBlur = v;
+      else delete out.cutoutBlur;
+    }
     let f = out.filter;
     if (isObject(f) && (f.curves !== undefined || f.hsl !== undefined || f.wheels !== undefined || f.intensityEnv !== undefined || f.sharpen !== undefined)) {
       const { curves, hsl, wheels, intensityEnv, sharpen, ...others } = f;
@@ -124,11 +130,12 @@ export function cleanData(raw: unknown): ProjectData {
 
 /** 去背修飾的筆劃：數字收斂到合理範圍，格式不對就丟掉 */
 function cleanEnv(c: Record<string, unknown>): Record<string, unknown> {
-  if (c.volEnv === undefined && c.eq === undefined) return c;
+  if (c.volEnv === undefined && c.eq === undefined && c.comp === undefined) return c;
   const env = normalizeEnv(c.volEnv);
   const eq = normalizeEq(c.eq);
-  const { volEnv: _drop, eq: _eq, ...rest } = c;
-  return { ...rest, ...(env ? { volEnv: env } : {}), ...(eq ? { eq } : {}) };
+  const comp = normalizeComp(c.comp);
+  const { volEnv: _drop, eq: _eq, comp: _comp, ...rest } = c;
+  return { ...rest, ...(env ? { volEnv: env } : {}), ...(eq ? { eq } : {}), ...(comp ? { comp } : {}) };
 }
 
 function cleanFix(c: Record<string, unknown>): Record<string, unknown> {

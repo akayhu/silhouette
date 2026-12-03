@@ -24,6 +24,7 @@ export type ExportStep = 'prepare' | 'audio' | 'frames' | 'record' | 'finish';
 
 import { rampSamples, volumeAt } from './volumeEnv';
 import { createEqChain, normalizeEq, type Eq } from './eq';
+import { createCompChain, normalizeComp } from './compressor';
 import { exportCheckpoints, fromStored, MAX_CHECKPOINT_BYTES, toStored, type StoredChunk } from './exportCheckpoint';
 
 export interface ExportReporter {
@@ -157,7 +158,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
   limiter.attack.value = 0.003;
   limiter.release.value = 0.12;
   limiter.connect(ctx.destination);
-  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoiseStrength = 0, deEss = false, voice?: VoiceEffect, eq?: Eq) => {
+  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoiseStrength = 0, deEss = false, voice?: VoiceEffect, eq?: Eq, comp?: number) => {
     if (length <= 0 || at >= duration) return;
     const src = ctx.createBufferSource();
     // 變速要保持音高（和預覽一致）：先把用到的那段拉長或縮短，再用原速播放
@@ -191,6 +192,13 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
     if (eqSet) {
       const chain = createEqChain(ctx);
       chain.set(eqSet);
+      tail.connect(chain.input);
+      tail = chain.output;
+    }
+    const compSet = normalizeComp(comp);
+    if (compSet) {
+      const chain = createCompChain(ctx);
+      chain.set(compSet);
       tail.connect(chain.input);
       tail = chain.output;
     }
@@ -236,6 +244,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
       false,
       c.voice,
       c.eq,
+      c.comp,
     );
   }
   for (const o of data.overlays) {
@@ -280,7 +289,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
           g.linearRampToValueAtTime(0, a.start + len);
         }
       }
-    }, a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq);
+    }, a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq, a.comp);
   }
   signal.throwIfAborted();
   return ctx.startRendering();

@@ -261,3 +261,90 @@ export function serializeSubtitles(captions: Caption[], format: 'srt' | 'vtt') {
   });
   return (format === 'vtt' ? 'WEBVTT\n\n' : '') + lines.join('\n\n') + '\n';
 }
+
+// ---------- ASS（保留樣式的字幕檔）與逐字稿 ----------
+
+/** '#rrggbb' 轉成 ASS 的顏色寫法 &HAABBGGRR（AA 是透明度，00＝不透明） */
+export function assColor(hex: string | null | undefined, alpha = 0, fallback = '#ffffff'): string {
+  const m = /^#?([0-9a-f]{6})/i.exec(hex ?? '') ?? /^#?([0-9a-f]{6})/i.exec(fallback)!;
+  const [r, g, b] = [m[1].slice(0, 2), m[1].slice(2, 4), m[1].slice(4, 6)];
+  return `&H${alpha.toString(16).toUpperCase().padStart(2, '0')}${b}${g}${r}`.toUpperCase();
+}
+
+/** ASS 的時間：H:MM:SS.cc（百分之一秒） */
+export function assTime(t: number): string {
+  const cs = Math.max(0, Math.round(t * 100));
+  const h = Math.floor(cs / 360000);
+  const m = Math.floor(cs / 6000) % 60;
+  const s = Math.floor(cs / 100) % 60;
+  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
+}
+
+const assText = (s: string) => s.replace(/\r\n?/g, '\n').replace(/\{/g, '(').replace(/\}/g, ')').replace(/\n+/g, '\\N');
+
+/**
+ * 匯成 ASS：字型、大小、顏色、描邊、底色、位置都會帶上，剪映、Aegisub、VLC 等能直接讀。
+ * 動畫（打字機、卡拉 OK 等）和花字特效不會帶；width、height 是畫面尺寸（短邊 1080）。
+ */
+export function serializeAss(captions: Caption[], width: number, height: number): string {
+  if (!captions.length) throw new Error('目前範圍沒有可匯出的字幕。');
+  const list = orderedCaptions(captions);
+  const styles = new Map<string, { name: string; s: CaptionStyle }>();
+  const nameOf = (s: CaptionStyle) => {
+    const key = JSON.stringify([s.font, s.size, s.color, s.stroke, s.background, s.bold, !!s.shadow]);
+    let hit = styles.get(key);
+    if (!hit) styles.set(key, (hit = { name: `S${styles.size + 1}`, s }));
+    return hit.name;
+  };
+  const events = list.map((c, i) => {
+    if (!Number.isFinite(c.start) || !Number.isFinite(c.end) || c.end <= c.start) throw new Error(`第 ${i + 1} 句的時間無效，請調整後再匯出。`);
+    if (!c.text.trim()) throw new Error(`第 ${i + 1} 句沒有文字，請修改或刪除後再匯出。`);
+    const style = nameOf(c.style);
+    const x = Math.round((c.style.x ?? 0.5) * width);
+    const y = Math.round(c.style.y * height);
+    const second = c.translation?.trim() ? `\\N{\\fs${Math.round(c.style.size * 0.72)}}${assText(c.translation.trim())}` : '';
+    return `Dialogue: 0,${assTime(c.start)},${assTime(c.end)},${style},,0,0,0,,{\\an5\\pos(${x},${y})}${assText(c.text.trim())}${second}`;
+  });
+  const styleLines = [...styles.values()].map(({ name, s }) => {
+    const outline = Math.min(8, Math.max(1, Math.round(s.size * 0.07)));
+    const box = !!s.background;
+    // 有底色用「不透明方框」，沒有就用描邊
+    return `Style: ${name},${s.font},${Math.round(s.size)},${assColor(s.color)},${assColor(s.color)},${assColor(box ? s.background : s.stroke, 0, '#000000')},${assColor(box ? s.background : '#000000', box ? 0x40 : 0x80, '#000000')},${s.bold ? -1 : 0},0,0,0,100,100,0,0,${box ? 3 : 1},${box ? 6 : outline},${s.shadow ? 2 : 0},5,20,20,20,1`;
+  });
+  return [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    `PlayResX: ${width}`,
+    `PlayResY: ${height}`,
+    'WrapStyle: 0',
+    'ScaledBorderAndShadow: yes',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    ...styleLines,
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ...events,
+    '',
+  ].join('\n');
+}
+
+/** 逐字稿純文字：一句一行；withTime 時每行前面加 [時:分:秒]，有翻譯的接在下一行 */
+export function serializeTranscript(captions: Caption[], withTime: boolean): string {
+  if (!captions.length) throw new Error('目前範圍沒有可匯出的字幕。');
+  const stamp = (t: number) => {
+    const s = Math.max(0, Math.floor(t));
+    return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  };
+  return (
+    orderedCaptions(captions)
+      .filter((c) => c.text.trim())
+      .map((c) => {
+        const line = c.text.trim().replace(/\s*\n+\s*/g, ' ');
+        const tr = c.translation?.trim() ? `\n${withTime ? '           ' : ''}${c.translation.trim().replace(/\s*\n+\s*/g, ' ')}` : '';
+        return `${withTime ? `[${stamp(c.start)}] ` : ''}${line}${tr}`;
+      })
+      .join('\n') + '\n'
+  );
+}

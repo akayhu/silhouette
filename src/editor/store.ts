@@ -50,6 +50,9 @@ interface EditorState {
   setLoop: (on: boolean) => void;
   setPlaying: (p: boolean) => void;
   setZoom: (z: number) => void;
+  /** 要求時間軸縮放到看得到整支影片（時間軸收到變化後執行） */
+  fitTick: number;
+  requestFit: () => void;
   setName: (n: string) => void;
   setSave: (s: SaveState) => void;
 }
@@ -72,6 +75,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   baseDuration: 0,
   playing: false,
   zoom: 60,
+  fitTick: 0,
+  requestFit: () => set({ fitTick: get().fitTick + 1 }),
   past: [],
   future: [],
   save: 'saved',

@@ -304,10 +304,12 @@ export const strip = (p: PlacedClip): VideoClip => ({
   mask: p.mask,
   stab: p.stab,
   cutoutFix: p.cutoutFix,
+  cutoutBlur: p.cutoutBlur,
   volEnv: p.volEnv,
   timelapse: p.timelapse,
   group: p.group,
   eq: p.eq,
+  comp: p.comp,
 });
 
 type Range = [number, number];
@@ -395,6 +397,9 @@ export function removeMainClip(d: ProjectData, id: string): ProjectData {
   const p = layoutMain(d.clips).find((c) => c.id === id);
   return p ? rippleRemove(d, [[p.start, p.end]]) : d;
 }
+
+/** 主軌要插在哪一個位置：中心點比 at 早的片段有幾段，就插在它們後面（拖素材到時間軸用） */
+export const mainInsertIndex = (clips: VideoClip[], at: number) => layoutMain(clips).filter((c) => (c.start + c.end) / 2 < at).length;
 
 export function moveMainClip(d: ProjectData, from: number, to: number): ProjectData {
   if (from === to) return d;

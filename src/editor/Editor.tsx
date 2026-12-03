@@ -48,6 +48,7 @@ import { Guide, guideEnabled } from './Guide';
 import { CoverDialog } from './CoverDialog';
 import { ShotTable } from './ShotTable';
 import { HistoryDialog } from './HistoryDialog';
+import { addToTimeline, importMediaFile } from './panels/MediaPanel';
 import { usePreviewQuality } from './previewQuality';
 import { snapshotNow } from './snapshot';
 import { AutoEditDialog } from './AutoEditDialog';
@@ -87,6 +88,29 @@ export default function Editor() {
   const [coverOpen, setCoverOpen] = useState(false);
   const [shotTableOpen, setShotTableOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // 貼上圖片：從別處複製的圖片直接 Ctrl／⌘+V 貼進來，加進素材庫並接在主軌最後
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('[role="dialog"]')) return;
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => /^(image|video)\//.test(f.type));
+      if (!files.length) return;
+      e.preventDefault();
+      void (async () => {
+        for (const file of files) {
+          try {
+            const m = await importMediaFile(file.name ? file : new File([file], `貼上的圖片.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: file.type }));
+            addToTimeline(m);
+          } catch (error) {
+            notify((error as Error).message, 'error');
+          }
+        }
+        notify(`已貼上 ${files.length} 個素材，放在主軌最後面`, 'success');
+      })();
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
   const previewSide = usePreviewQuality((s) => s.side);
   // 循環播放：播到出點就跳回入點
   useEffect(
@@ -393,6 +417,9 @@ export default function Editor() {
             break;
           case 'duplicate':
             duplicate();
+            break;
+          case 'fit':
+            useEditor.getState().requestFit();
             break;
         }
         return;

@@ -1,5 +1,6 @@
 import { uid } from '../lib/format';
 import { DEFAULT_VIZ, VIZ_STYLES, type VizStyle } from '../lib/visualizer';
+import { DEFAULT_METERS, type MeterKind } from '../lib/meter';
 import { SCREEN_EFFECTS } from '../lib/screenFx';
 import { canToggleFill, isFilled, newShape, SHAPES } from '../lib/shapes';
 import type { ScreenEffectKind, ShapeKind, StickerItem, StickerShape } from '../lib/types';
@@ -76,6 +77,33 @@ export function ShapeFields({ shape, onChange, onStart }: { shape: StickerShape;
 }
 
 /** 畫面特效：放在貼紙軌上，可以拖曳調整出現的時間和長度 */
+/** 進度條與倒數計時：依貼紙的時間長度走完 */
+function MeterButtons() {
+  const add = (kind: MeterKind) => {
+    if (!ensureUnlocked('sticker')) return;
+    const { time, data, commit, select } = useEditor.getState();
+    // 進度條預設走到影片結尾；倒數預設 5 秒
+    const end = kind === 'progress' ? Math.max(time + 2, data.duration || time + 10) : time + 5;
+    const item: StickerItem = { id: uid(), stickerId: `meter:${kind}`, meter: { ...DEFAULT_METERS[kind] }, start: time, end, x: 0.5, y: kind === 'progress' ? 0.05 : 0.14, scale: kind === 'progress' ? 0.9 : 0.5, rotation: 0, opacity: 1, animation: 'none' };
+    commit((d) => ({ ...d, stickers: [...d.stickers, item] }));
+    select({ type: 'sticker', id: item.id });
+  };
+  return (
+    <div className="mt-5">
+      <div className="text-xs font-extrabold text-ink-soft">進度條與倒數計時</div>
+      <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">進度條會隨影片慢慢走滿（短影音常放在最上方）；倒數計時是一個圈慢慢縮短、中間顯示剩幾秒，適合「限時優惠」「倒數 5 秒」這類畫面。在時間軸拖曳貼紙的長短，就是走完的時間。</p>
+      <div className="mt-2 grid grid-cols-2 gap-1.5">
+        <button className="rounded-xl border border-line py-2 text-[11px] font-bold text-ink-soft hover:border-brand/40 hover:text-brand" onClick={() => add('progress')}>
+          進度條
+        </button>
+        <button className="rounded-xl border border-line py-2 text-[11px] font-bold text-ink-soft hover:border-brand/40 hover:text-brand" onClick={() => add('countdown')}>
+          倒數計時
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** 音樂波形：跟著聲音跳動的長條（用目前專案裡的音樂、人聲和影片原聲） */
 function VisualizerButtons() {
   const add = (style: VizStyle) => {
@@ -119,6 +147,7 @@ export function EffectButtons() {
         ))}
       </div>
       <VisualizerButtons />
+      <MeterButtons />
     </div>
   );
 }

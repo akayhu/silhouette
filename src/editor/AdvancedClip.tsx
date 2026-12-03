@@ -290,6 +290,20 @@ export function CutoutSection({ kind, id }: { kind: Kind; id: string }) {
         AI 在你的瀏覽器裡逐格處理，不需要綠幕。頭髮邊緣較粗，角落偶爾有殘影（可用「裁切」去掉）；播放時邊緣可能慢一格。
       </p>
       {kind === 'clip' && item.cutout && <BackdropLink />}
+      {kind === 'clip' && item.cutout && (
+        <div className="mt-3">
+          <Slider
+            label="背景虛化（人像模式）"
+            value={(item as { cutoutBlur?: number }).cutoutBlur ?? 0}
+            min={0}
+            max={100}
+            format={(v) => (v ? `${v}%` : '關')}
+            onStart={() => useEditor.getState().checkpoint()}
+            onChange={(v) => useEditor.getState().live(patchItem(kind, id, (c) => ({ ...c, cutoutBlur: v || undefined })))}
+          />
+          <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">不是換底色，而是把原本的背景模糊掉、人留清楚，像相機的人像模式。開了之後會取代上面選的背景。</p>
+        </div>
+      )}
       {item.cutout && <CutoutBrush kind={kind} id={id} />}
     </Section>
   );

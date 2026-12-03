@@ -199,6 +199,8 @@ export interface VideoClip {
   cutout?: boolean;
   /** 去背邊緣修飾的筆劃 */
   cutoutFix?: import('./cutoutFix').CutoutFix;
+  /** 人像背景虛化 0～100：去背時，背景改成同一畫面模糊（只有主軌片段） */
+  cutoutBlur?: number;
   /** 曲線變速：同一組的幾小段，speed 是套用前的倍速 */
   curve?: { id: string; speed: number; preset: string };
   /** 倒放中：原本的素材和範圍 */
@@ -213,6 +215,8 @@ export interface VideoClip {
   timelapse?: { volume: number };
   /** 等化器（低音、中音、高音） */
   eq?: import('./eq').Eq;
+  /** 人聲壓縮器強度 0～100 */
+  comp?: number;
   /** 複合片段：相鄰、group 相同的主軌片段視為一組 */
   group?: string;
 }
@@ -242,6 +246,8 @@ export interface AudioClip {
   volEnv?: import('./volumeEnv').VolPoint[];
   /** 等化器（低音、中音、高音） */
   eq?: import('./eq').Eq;
+  /** 人聲壓縮器強度 0～100 */
+  comp?: number;
 }
 
 export type CaptionAnimation = 'none' | 'fade' | 'pop' | 'typewriter' | 'slide' | 'karaoke';
@@ -380,6 +386,8 @@ export interface StickerItem {
   effect?: ScreenEffect;
   /** 有值就是音樂波形：跟著聲音跳動的長條 */
   viz?: import('./visualizer').Viz;
+  /** 有值就是進度條或倒數計時 */
+  meter?: import('./meter').Meter;
   /** 物體追蹤的結果：貼紙會跟著畫面裡的物體移動（x、y 變成微調的偏移） */
   track?: import('./tracking').Track;
   start: number;
@@ -435,6 +443,8 @@ export interface Backdrop {
 }
 
 export interface ProjectData {
+  /** 隱藏的軌道：預覽和匯出都不畫（只有字幕、貼紙、疊加能隱藏） */
+  hidden?: Partial<Record<'caption' | 'sticker' | 'overlay', boolean>>;
   /** 複合片段的名稱（key 是 group id） */
   groupNames?: Record<string, string>;
   /** 配樂閃避設定；沒設定 = 開啟，壓到原音量的 35% */

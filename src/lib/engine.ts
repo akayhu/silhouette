@@ -15,8 +15,10 @@ import { volumeAt } from './volumeEnv';
 import { gradeLut } from './colorCurves';
 import { filterAt } from './filterEnv';
 import { trackedAt } from './tracking';
+import { countdownNumber, drawMeter, normalizeMeter, progressOf } from './meter';
 import { decodeAudio } from './media';
 import { createEqChain, type EqChain } from './eq';
+import { createCompChain, type CompChain } from './compressor';
 import { drawVisualizer, levelsAt, normalizeViz, type Pcm, type VizSource } from './visualizer';
 import { IDENTITY_LUT } from './lutCore';
 import type { Eq } from './eq';
@@ -39,6 +41,7 @@ interface MediaNode {
   denoise?: DenoiseChain;
   voice?: VoiceChain;
   eq?: EqChain;
+  comp?: CompChain;
 }
 
 export interface EngineOptions {
@@ -76,6 +79,8 @@ export class Engine {
   /** 疊加軌每個片段各自一個播放器（同一支影片可以在不同時間同時出現） */
   private overlayNodes = new Map<string, MediaNode>();
   private images = new Map<string, HTMLImageElement>();
+  /** 人像背景虛化時暫放去背後前景的畫布 */
+  private bokehFg?: HTMLCanvasElement;
   /** 影片背景用的播放器（沒有聲音、循環播放） */
   private bgNodes = new Map<string, MediaNode>();
   private mediaById = new Map<string, MediaItem>();
@@ -247,16 +252,19 @@ export class Engine {
       Promise.all([createDenoiseChain(this.audioCtx), createVoiceChain(this.audioCtx)])
         .then(([chain, voice]) => {
           if (this.destroyed) return;
-          // 聲音依序經過：降噪 → 變聲 → 等化器 → 音量
+          // 聲音依序經過：降噪 → 變聲 → 等化器 → 壓縮器 → 音量
           const eq = createEqChain(this.audioCtx);
+          const comp = createCompChain(this.audioCtx);
           source.disconnect(gain);
           source.connect(chain.input);
           chain.output.connect(voice.input);
           voice.output.connect(eq.input);
-          eq.output.connect(gain);
+          eq.output.connect(comp.input);
+          comp.output.connect(gain);
           node.denoise = chain;
           node.voice = voice;
           node.eq = eq;
+          node.comp = comp;
         })
         .catch(() => {});
     }
@@ -327,7 +335,7 @@ export class Engine {
     };
     const images = [...this.images.values()];
     await Promise.all([
-      prepareStickers(this.data.stickers.filter((s) => !s.shape && !s.effect && !s.viz).map((s) => s.stickerId), signal),
+      prepareStickers(this.data.stickers.filter((s) => !s.shape && !s.effect && !s.viz && !s.meter).map((s) => s.stickerId), signal),
       preloadLuts(lutIdsIn(this.data)),
       this.preloadPcm(),
       ...nodes.map(mediaWait),
@@ -422,12 +430,13 @@ export class Engine {
     this.onError(error);
   }
 
-  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0, deEss = false, voice?: VoiceEffect, eq?: Eq) {
+  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0, deEss = false, voice?: VoiceEffect, eq?: Eq, comp?: number) {
     const { el } = node;
     node.gain.gain.value = this.muted ? 0 : volume;
     node.denoise?.setStrength(denoise, deEss);
     node.voice?.set(voice);
     node.eq?.set(eq);
+    node.comp?.set(comp);
     if (el.playbackRate !== rate) el.playbackRate = rate;
     const drift = Math.abs(el.currentTime - target);
     if (this.playing) {
@@ -462,9 +471,9 @@ export class Engine {
       const source = c.in + (t - c.start) * c.speed;
       const stem = this.stems.get(slotKey(c));
       const env = volumeAt(c.volEnv, source);
-      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq);
+      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq, c.comp);
       if (stem) {
-        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq);
+        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq, c.comp);
         playingStems.add(stem);
       }
       used.add(slotKey(c));
@@ -503,7 +512,7 @@ export class Engine {
         const fade = Math.min(1, a.fadeIn ? local / a.fadeIn : 1, a.fadeOut ? (len - local) / a.fadeOut : 1);
         const isMusic = audioCategoryOf(this.mediaById.get(a.mediaId)) === 'music';
         const duck = isMusic ? duckGainAt(this.voiceRanges, t, duckAmountOf(this.data)) : 1;
-        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq);
+        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq, a.comp);
       } else if (!node.el.paused) node.el.pause();
     }
   }
@@ -552,10 +561,11 @@ export class Engine {
     }
 
     // 疊加軌：依層級由下往上畫在主軌之上
-    overlays.forEach((o, i) => this.drawOverlay(ctx, o, overlaySources[i]!, W, H));
+    const hidden = this.data.hidden ?? {};
+    if (!hidden.overlay) overlays.forEach((o, i) => this.drawOverlay(ctx, o, overlaySources[i]!, W, H));
 
     // 畫面特效只作用在影像上，之後畫的貼紙和字幕不受影響
-    for (const fx of this.data.stickers ?? []) {
+    for (const fx of hidden.sticker ? [] : this.data.stickers ?? []) {
       if (!fx.effect || this.time < fx.start || this.time >= fx.end) continue;
       drawScreenEffect(ctx, fx.effect, this.time - fx.start, W, H, () => {
         this.fxCanvas ??= document.createElement('canvas');
@@ -566,11 +576,12 @@ export class Engine {
     }
 
     // 貼紙在影像之上、字幕之下
-    for (const st of this.data.stickers ?? []) {
+    for (const st of hidden.sticker ? [] : this.data.stickers ?? []) {
       if (st.effect || this.time < st.start || this.time >= st.end) continue;
       const viz = normalizeViz(st.viz);
-      const img = st.shape || viz ? null : stickerImage(st.stickerId, () => !this.destroyed && !this.playing && this.render());
-      if (!img && !st.shape && !viz) continue;
+      const meter = normalizeMeter(st.meter);
+      const img = st.shape || viz || meter ? null : stickerImage(st.stickerId, () => !this.destroyed && !this.playing && this.render());
+      if (!img && !st.shape && !viz && !meter) continue;
       const pose = stickerPose(st, this.time, W, H, this.playing || this.offline);
       ctx.save();
       const an = this.playing || this.offline ? animPose(st.anim, this.time - st.start, st.end - st.start) : STILL;
@@ -578,13 +589,16 @@ export class Engine {
       ctx.translate(pose.cx + an.dx * W, pose.cy + an.dy * H);
       ctx.rotate(((pose.rotation + an.rotation) * Math.PI) / 180);
       ctx.scale(an.scale, an.scale);
-      if (viz) drawVisualizer(ctx, viz, levelsAt(this.vizSources(this.time), viz.count), pose.size);
+      if (meter) {
+        const length = st.end - st.start;
+        drawMeter(ctx, meter, progressOf(this.time - st.start, length), countdownNumber(this.time - st.start, length), pose.size);
+      } else if (viz) drawVisualizer(ctx, viz, levelsAt(this.vizSources(this.time), viz.count), pose.size);
       else if (st.shape) drawShape(ctx, st.shape, pose.size);
       else ctx.drawImage(img!, -pose.size / 2, -pose.size / 2, pose.size, pose.size);
       ctx.restore();
     }
 
-    const activeCaptions = this.data.captions.filter((c) => this.time >= c.start && this.time < c.end);
+    const activeCaptions = hidden.caption ? [] : this.data.captions.filter((c) => this.time >= c.start && this.time < c.end);
     const yOffsets = activeCaptions.length > 1 ? resolveCaptionOverlap(activeCaptions, W, H) : null;
     for (const c of activeCaptions) {
       drawCaption(ctx, c, this.time, W, H, this.playing || this.offline, yOffsets?.get(c.id) ?? 0);
@@ -678,6 +692,17 @@ export class Engine {
     if (clip.cutout) el = this.cutouts.apply(clip.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), normalizeFix(clip.cutoutFix));
     const flt = filterAt(clip.filter, clip.in + (this.time - clip.start) * clip.speed);
     el = this.graded(el, flt, sw, sh, fullW, fullH);
+    // 人像背景虛化：先把去背後的前景複製一份（調色用的共用畫布馬上會被下一次調色蓋掉），再另外算一份調過色的原始畫面當背景
+    let bokeh: CanvasImageSource | null = null;
+    const blurAmount = clip.cutout && clip.cutoutBlur ? Math.min(100, Math.max(0, clip.cutoutBlur)) : 0;
+    if (blurAmount > 0 && (el as HTMLCanvasElement).width) {
+      const fg = (this.bokehFg ??= document.createElement('canvas'));
+      fg.width = (el as HTMLCanvasElement).width;
+      fg.height = (el as HTMLCanvasElement).height;
+      fg.getContext('2d')!.drawImage(el, 0, 0);
+      bokeh = this.graded(source.el, flt, sw, sh, fullW, fullH);
+      el = fg;
+    }
     const from = sourceRect(el, tf.crop);
     // 濾鏡：CSS 濾鏡處理亮度／對比／飽和等，其餘用疊加層
     const fp = resolveFilter(flt);
@@ -718,6 +743,13 @@ export class Engine {
     if (st) {
       ctx.scale(st.zoom, st.zoom);
       ctx.translate(st.dx * dw, st.dy * dh);
+    }
+    if (bokeh) {
+      // 背景：同一畫面放大一點（避免邊緣露出）再模糊，位置和前景完全對齊
+      ctx.save();
+      ctx.filter = `blur(${Math.max(1, Math.round((blurAmount / 100) * dw * 0.03))}px) ${css}`.trim();
+      ctx.drawImage(bokeh, ...sourceRect(bokeh, tf.crop), -dw * 0.52, -dh * 0.52, dw * 1.04, dh * 1.04);
+      ctx.restore();
     }
     if (mask) ctx.drawImage(maskedLayer(el, from, dw, dh, mask), -dw / 2, -dh / 2, dw, dh);
     else ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);

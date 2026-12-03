@@ -23,7 +23,7 @@ import { FontSelect } from './FontSelect';
 import { AnimationSection } from './AnimationSection';
 import { VoiceEffectPicker } from './VoiceEffectPicker';
 import { VolumeEnvelope } from './VolumeEnvelope';
-import { EqSection } from './EqSection';
+import { CompSection, EqSection } from './EqSection';
 import { TrackSection } from './TrackSection';
 import { MarkerInspector } from './MarkerInspector';
 import { VIZ_MAX, VIZ_MIN, VIZ_STYLES } from '../lib/visualizer';
@@ -289,6 +289,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
             </Section>
             <VolumeEnvelope kind="clip" id={clip.id} />
             <EqSection kind="clip" id={clip.id} />
+            <CompSection kind="clip" id={clip.id} />
             <VocalsSection key={clip.id} clip={clip} media={m} />
           </>
         )}
@@ -343,6 +344,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
         </Section>
         <VolumeEnvelope kind="audio" id={a.id} />
         <EqSection kind="audio" id={a.id} />
+        <CompSection kind="audio" id={a.id} />
         <AudioExtras key={a.id} clip={a} media={m} />
         <Section title="淡入淡出">
           <div className="space-y-3">
@@ -888,6 +890,29 @@ function StickerInspector({ id }: { id: string }) {
         <div className="p-4">
           <Button variant="danger" className="w-full" onClick={() => (commit((d) => ({ ...d, stickers: d.stickers.filter((x) => x.id !== id) })), select(null))}>
             <Trash2 className="size-4" /> 刪除特效
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (st.meter) {
+    const meter = st.meter;
+    return (
+      <div>
+        <Section title={meter.kind === 'progress' ? '進度條' : '倒數計時'} aside={<span className="text-[11px] text-ink-mute">{formatTime(st.start, true)} – {formatTime(st.end, true)}</span>}>
+          <div className="space-y-3">
+            <Slider label="大小" value={Math.round(st.scale * 100)} min={20} max={300} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ scale: v / 100 })} />
+            <Slider label="透明度" value={Math.round(st.opacity * 100)} min={10} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />
+            <Slider label="水平位置" value={Math.round(st.x * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ x: v / 100 })} />
+            <Slider label="垂直位置" value={Math.round(st.y * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ y: v / 100 })} />
+            <ColorRow label={meter.kind === 'progress' ? '進度條顏色' : '倒數顏色'} value={meter.color} onStart={checkpoint} onChange={(color, record) => set({ meter: { ...meter, color } }, record)} />
+            <ColorRow label="底色" value={meter.track} onStart={checkpoint} onChange={(track, record) => set({ meter: { ...meter, track } }, record)} />
+          </div>
+          <p className="mt-3 text-[11px] leading-relaxed text-ink-mute">在時間軸的貼紙軌拖曳調整出現的時間，走完的時間就是這個貼紙的長度。按播放看效果。</p>
+        </Section>
+        <div className="p-4">
+          <Button variant="danger" className="w-full" onClick={() => (commit((d) => ({ ...d, stickers: d.stickers.filter((x) => x.id !== id) })), select(null))}>
+            <Trash2 className="size-4" /> 刪除
           </Button>
         </div>
       </div>

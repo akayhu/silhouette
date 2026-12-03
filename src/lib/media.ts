@@ -21,7 +21,17 @@ export function probe(src: string, kind: MediaKind): Promise<{ duration: number;
     el.preload = 'metadata';
     el.onloadedmetadata = () => {
       const v = el as HTMLVideoElement;
-      resolve({ duration: el.duration, width: v.videoWidth || undefined, height: v.videoHeight || undefined });
+      const done = () => resolve({ duration: el.duration, width: v.videoWidth || undefined, height: v.videoHeight || undefined });
+      if (Number.isFinite(el.duration)) return done();
+      // 瀏覽器錄出來的 WebM 沒寫長度（顯示成無限大）：跳到很後面，瀏覽器就會算出真正的長度
+      const timer = setTimeout(done, 4000);
+      el.ontimeupdate = () => {
+        if (!Number.isFinite(el.duration)) return;
+        clearTimeout(timer);
+        el.ontimeupdate = null;
+        done();
+      };
+      el.currentTime = 1e9;
     };
     el.onerror = () => reject(new Error('這個檔案格式瀏覽器無法播放'));
     el.src = src;

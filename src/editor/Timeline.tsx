@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type ReactNode, useCallback } from 'react';
-import { AudioLines, Film, Flag, ImageIcon, Layers, Lock, LockOpen, Redo2, Smile, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut, Pause, Play, Camera, Copy, Snowflake } from 'lucide-react';
+import { AudioLines, Eye, EyeOff, Film, Flag, Maximize2, ImageIcon, Layers, Lock, LockOpen, Redo2, Smile, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut, Pause, Play, Camera, Copy, Snowflake } from 'lucide-react';
 import type { TrimSide } from '../lib/timeline';
 import { BeatTicks } from './FadeHandles';
 import { projectBeatTimes } from '../lib/beats';
@@ -15,6 +15,7 @@ import { copyStyle, pasteStyle, type CopiedStyle } from '../lib/clipStyle';
 import { groupRuns, moveGroup, runOf, wholeRun } from '../lib/clipGroup';
 import { relinkAfterReorder } from '../lib/relink';
 import { clearRange, deleteRange, setIn, setOut } from './rangeActions';
+import { addToOverlay, addToTimeline, MEDIA_DRAG_TYPE } from './panels/MediaPanel';
 import { rangeLength, type TimeRange } from '../lib/range';
 import { groupSelection, ungroupSelection } from './groupActions';
 import { useToast } from '../components/ui';
@@ -102,6 +103,16 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     locked(t) ? 'bg-[repeating-linear-gradient(135deg,rgb(31_29_43/0.05)_0_6px,transparent_6px_12px)] [&>*]:opacity-55 [&>*]:cursor-not-allowed' : '';
   const { setZoom, select, live, setSelected, toggleSelect } = useEditor.getState();
   const scrollRef = useRef<HTMLDivElement>(null);
+  // 縮放到全部：讓整支影片剛好填滿時間軸的寬度（右邊留一點空間）
+  const fitTick = useEditor((s) => s.fitTick);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!fitTick || !el) return;
+    const total = Math.max(1, useEditor.getState().data.duration);
+    setZoom((el.clientWidth - PAD * 2 - 24) / total);
+    el.scrollLeft = 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitTick]);
   const labelsRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
   const drag = useDrag();
@@ -509,6 +520,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     setMenu({ x: e.clientX, y: e.clientY, item });
   };
   const toast = useToast();
+  const toggleHidden = (key: 'caption' | 'sticker' | 'overlay') => useEditor.getState().commit((d) => ({ ...d, hidden: { ...d.hidden, [key]: !d.hidden?.[key] || undefined } }));
   const selectedClipIds = () => useEditor.getState().selected.filter((s) => s.type === 'clip').map((s) => s.id);
   const copyLook = (item: SelItem) => {
     const style = copyStyle(useEditor.getState().data, item);
@@ -678,6 +690,9 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
           <IconBtn label="放大" onClick={() => setZoom(zoom * 1.4)}>
             <ZoomIn className="size-4" />
           </IconBtn>
+          <IconBtn label="縮放到看得到整支影片（Shift+Z）" onClick={() => useEditor.getState().requestFit()}>
+            <Maximize2 className="size-4" />
+          </IconBtn>
         </div>
       </div>
       <div className="flex min-h-0 flex-1">
@@ -692,10 +707,12 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
               locked={locked(captionTrackKey(lane))}
               icon={<Type className="size-3.5" />}
               label={`字幕${capLaneCount > 1 ? lane + 1 : ''}`}
+              hidden={lane === 0 ? !!data.hidden?.caption : undefined}
+              onToggleHidden={lane === 0 ? () => toggleHidden('caption') : undefined}
               h="h-10"
             />
           ))}
-          <TrackLabel track="sticker" locked={locked('sticker')} icon={<Smile className="size-3.5" />} label="貼紙" h="h-10" />
+          <TrackLabel track="sticker" locked={locked('sticker')} icon={<Smile className="size-3.5" />} label="貼紙" h="h-10" hidden={!!data.hidden?.sticker} onToggleHidden={() => toggleHidden('sticker')} />
           {Array.from({ length: ovLanes }, (_, i) => ovLanes - i).map((n) => (
             <TrackLabel
               key={n}
@@ -703,6 +720,8 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
               locked={locked('overlay')}
               icon={<Layers className="size-3.5" />}
               label={`疊加${ovLanes > 1 ? n : ''}`}
+              hidden={n === 1 ? !!data.hidden?.overlay : undefined}
+              onToggleHidden={n === 1 ? () => toggleHidden('overlay') : undefined}
               h="h-12"
               muted={overlayMuted}
               onToggleMute={overlayVideoClips().length ? toggleOverlayMute : undefined}
@@ -778,7 +797,28 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                 select(null);
               }}
             />
-            <div ref={tracksRef} className="relative" onPointerDown={onBackground} onContextMenu={openMenu}>
+            <div
+              ref={tracksRef}
+              className="relative"
+              onPointerDown={onBackground}
+              onContextMenu={openMenu}
+              onDragOver={(e) => {
+                if (!e.dataTransfer.types.includes(MEDIA_DRAG_TYPE)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+              }}
+              onDrop={(e) => {
+                const id = e.dataTransfer.getData(MEDIA_DRAG_TYPE);
+                const m = id ? data.media.find((x) => x.id === id) : undefined;
+                if (!m) return;
+                e.preventDefault();
+                const at = Math.max(0, (e.clientX - e.currentTarget.getBoundingClientRect().left - PAD) / zoom);
+                const row = (e.target as HTMLElement).closest('[data-drop]')?.getAttribute('data-drop');
+                if (m.kind === 'audio') addToTimeline(m, at);
+                else if (row === 'overlay') addToOverlay(m, at);
+                else addToTimeline(m, at);
+              }}
+            >
               {range && <div className="pointer-events-none absolute inset-y-0 z-[5] border-x border-brand/50 bg-brand/5" style={{ left: x(range.start), width: (range.end - range.start) * zoom }} />}
               {/* 字幕軌：重疊的字幕（含花字）會自動分到不同列，每一列可以各自鎖定 */}
               {Array.from({ length: capLaneCount }, (_, lane) => (
@@ -816,13 +856,13 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                       onDown={(e, mode) => startSpan(e, 'sticker', st.id, mode)}
                     >
                       {def && <img src={stickerUrl(def)} alt="" className="mr-1 size-5 shrink-0" draggable={false} />}
-                      <span className="truncate text-[11px] font-bold text-[#8a6100]">{st.effect ? `✦ ${screenEffectName(st.effect.kind)}` : st.viz ? '♪ 音樂波形' : st.shape ? shapeName(st.shape.kind) : (def?.name ?? '貼紙')}</span>
+                      <span className="truncate text-[11px] font-bold text-[#8a6100]">{st.effect ? `✦ ${screenEffectName(st.effect.kind)}` : st.viz ? '♪ 音樂波形' : st.meter ? (st.meter.kind === 'progress' ? '▬ 進度條' : '⏱ 倒數計時') : st.shape ? shapeName(st.shape.kind) : (def?.name ?? '貼紙')}</span>
                     </Block>
                   );
                 })}
               </div>
               {/* 疊加軌：最上面一列是最高層 */}
-              <div className={`relative border-b border-line/60 ${lockedRow('overlay')}`} style={{ height: ovLanes * OV_ROW }}>
+              <div data-drop="overlay" className={`relative border-b border-line/60 ${lockedRow('overlay')}`} style={{ height: ovLanes * OV_ROW }}>
                 {data.overlays.length === 0 && (
                   <div className="absolute inset-y-1.5 left-4 grid w-80 place-items-center rounded-xl border-2 border-dashed border-line text-xs font-semibold text-ink-mute">
                     在素材按「疊加」，影片就會疊在主軌上方
@@ -1005,7 +1045,11 @@ function TrackLabel({
   style,
   muted,
   onToggleMute,
+  hidden,
+  onToggleHidden,
 }: {
+  hidden?: boolean;
+  onToggleHidden?: () => void;
   track: TrackKey;
   locked: boolean;
   icon: ReactNode;
@@ -1021,6 +1065,18 @@ function TrackLabel({
       className={`group/track flex items-center gap-1 border-b border-line/60 pr-1 pl-2 ${h} ${locked ? 'text-ink-mute' : ''}`} style={style}>
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
+      {onToggleHidden && (
+        <button
+          onClick={onToggleHidden}
+          title={hidden ? `顯示：${name}（預覽和匯出都會出現）` : `隱藏：${name}（預覽和匯出都不會出現）`}
+          aria-label={hidden ? `顯示：${name}` : `隱藏：${name}`}
+          aria-pressed={!!hidden}
+          data-testid={`hide-${track}`}
+          className={`grid size-6 shrink-0 place-items-center rounded-md transition ${hidden ? 'bg-brand-soft text-brand' : 'text-ink-mute hover:bg-sunken hover:text-ink'}`}
+        >
+          {hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+        </button>
+      )}
       {onToggleMute && (
         <button
           onClick={onToggleMute}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Grid3x3, Loader2, Maximize2, Pause, Play, SeparatorHorizontal, SeparatorVertical, SkipBack, ZoomIn, ZoomOut } from 'lucide-react';
+import { BarChart3, Grid3x3, Loader2, Maximize2, Pause, Play, SeparatorHorizontal, SeparatorVertical, SkipBack, ZoomIn, ZoomOut } from 'lucide-react';
 import { formatTime } from '../lib/format';
 import { captionLocked, clipAt, layoutMain, overlayEnd, overlayTransform, transformOf } from '../lib/timeline';
 import { CenterLine, GuidesOverlay, usePreviewGuides } from './PreviewGuides';
@@ -11,6 +11,7 @@ import { captionBox, drawnRect, stickerPose } from '../lib/engine';
 import { useEditor } from './store';
 import { IconBtn } from './Editor';
 import { nextSide, PREVIEW_SIDES, usePreviewQuality } from './previewQuality';
+import { ScopesPanel } from './ScopesPanel';
 
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 3;
@@ -45,7 +46,7 @@ export function Preview({
     e.preventDefault();
     setZoom((z) => clampZoom(z * (e.deltaY < 0 ? 1.08 : 1 / 1.08)));
   };
-  const { showGuides, setShowGuides, showVertical, setShowVertical, showHorizontal, setShowHorizontal } = usePreviewGuides();
+  const { showGuides, setShowGuides, showVertical, setShowVertical, showHorizontal, setShowHorizontal, showScopes, setShowScopes } = usePreviewGuides();
 
   // 讓畫布在可用空間內等比例縮放
   useEffect(() => {
@@ -270,6 +271,7 @@ export function Preview({
             { on: showGuides, set: setShowGuides, label: '參考線', title: '顯示短影音安全框', Icon: Grid3x3 },
             { on: showVertical, set: setShowVertical, label: '垂直線', title: '顯示畫面正中央的垂直線', Icon: SeparatorVertical },
             { on: showHorizontal, set: setShowHorizontal, label: '水平線', title: '顯示畫面正中央的水平線', Icon: SeparatorHorizontal },
+            { on: showScopes, set: setShowScopes, label: '分析', title: '顯示直方圖和亮度波形（調色時看過曝、死黑）', Icon: BarChart3 },
           ].map(({ on, set, label, title, Icon }) => (
             <button
               key={label}
@@ -286,6 +288,7 @@ export function Preview({
         </div>
       </div>
       <div ref={stageRef} className="relative m-4 mt-2 mb-2 flex-1 overflow-auto" onWheel={onStageWheel}>
+        {showScopes && <ScopesPanel canvasRef={canvasRef} />}
         <div
           className="flex items-center justify-center"
           // 縮放超過容器時，這層要跟著畫面一樣大，置中才不會把超出的部分卡住、滾不到

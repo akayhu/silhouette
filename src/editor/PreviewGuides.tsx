@@ -29,7 +29,8 @@ export function usePreviewGuides() {
   const [showGuides, setShowGuides] = useStoredToggle('pianke.preview.guides');
   const [showVertical, setShowVertical] = useStoredToggle('pianke.preview.vertical');
   const [showHorizontal, setShowHorizontal] = useStoredToggle('pianke.preview.horizontal');
-  return { showGuides, setShowGuides, showVertical, setShowVertical, showHorizontal, setShowHorizontal };
+  const [showScopes, setShowScopes] = useStoredToggle('pianke.preview.scopes');
+  return { showGuides, setShowGuides, showVertical, setShowVertical, showHorizontal, setShowHorizontal, showScopes, setShowScopes };
 }
 
 const LINE = '[filter:drop-shadow(0_0_1px_rgb(0_0_0/0.55))]';

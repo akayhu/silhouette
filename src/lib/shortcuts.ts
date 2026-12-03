@@ -10,7 +10,7 @@ export interface Combo {
   shift?: boolean;
 }
 
-export type ActionId = 'play' | 'play2' | 'back' | 'forward' | 'split' | 'trimLeft' | 'trimRight' | 'marker' | 'setIn' | 'setOut' | 'group' | 'ungroup' | 'duplicate';
+export type ActionId = 'play' | 'play2' | 'back' | 'forward' | 'split' | 'trimLeft' | 'trimRight' | 'marker' | 'setIn' | 'setOut' | 'group' | 'ungroup' | 'duplicate' | 'fit';
 
 export interface ActionDef {
   id: ActionId;
@@ -34,6 +34,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'group', label: '組成複合片段', combo: { code: 'KeyG', mod: true, shift: false } },
   { id: 'ungroup', label: '解散複合片段', combo: { code: 'KeyG', mod: true, shift: true } },
   { id: 'duplicate', label: '重複選取的項目', combo: { code: 'KeyD', mod: true } },
+  { id: 'fit', label: '時間軸縮放到整支影片', combo: { code: 'KeyZ', shift: true } },
 ];
 
 /** 固定不能改、也不能被別的功能佔用的按鍵 */

@@ -86,3 +86,13 @@ test('只匯出範圍：貼紙開始被裁掉一段時，追蹤的時間跟著�
   const same = trimToRange(d, { start: 0, end: 8 }).stickers[0];
   assert.deepEqual(same.track.points.map((p) => p.t), [0, 4, 8]);
 });
+
+test('拖素材到主軌：依丟下的時間算插入位置（比中心點早才排在前面）', async () => {
+  const { mainInsertIndex } = await import(timeline);
+  const clips = [clip('a'), clip('b'), clip('c')]; // 0–4、4–8、8–12，中心 2、6、10
+  assert.equal(mainInsertIndex(clips, 0), 0);
+  assert.equal(mainInsertIndex(clips, 3), 1);
+  assert.equal(mainInsertIndex(clips, 7), 2);
+  assert.equal(mainInsertIndex(clips, 99), 3);
+  assert.equal(mainInsertIndex([], 5), 0);
+});

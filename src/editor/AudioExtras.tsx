@@ -1,3 +1,5 @@
+import { WaveZoom } from './WaveZoom';
+import { AudioTools } from './AudioTools';
 import { useState } from 'react';
 import { Loader2, Sparkles } from 'lucide-react';
 import { beatTimes, detectBeats } from '../lib/beats';
@@ -114,9 +116,10 @@ export function AudioExtras({ clip, media }: { clip: AudioClip; media: MediaItem
   const category = audioCategoryOf(media);
   const canClean = category === 'voice' || (category === 'music' && media.origin === 'upload');
   const canBeat = category === 'music';
-  if (!canClean && !canBeat) return null;
   return (
     <div className="space-y-4 border-b border-line p-4">
+      <AudioTools clip={clip} media={media} />
+      <WaveZoom clip={clip} media={media} />
       {canBeat && <Beats clip={clip} media={media} />}
       {canClean && <div><VoiceClean clip={clip} media={media} /></div>}
     </div>

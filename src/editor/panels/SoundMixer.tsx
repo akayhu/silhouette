@@ -4,6 +4,8 @@ import type { AudioClip, MediaItem, ProjectData, TrackKey } from '../../lib/type
 import { audioCategoryOf, DUCK_AMOUNT } from '../../lib/timeline';
 import { applyLevelMatch, matchVoiceLevels } from '../../lib/levelMatch';
 import { Button, useToast } from '../../components/ui';
+import { applyMixPreset, MIX_PRESETS } from '../../lib/mixPresets';
+import { SEAM_MAX } from '../../lib/seam';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
 
@@ -159,6 +161,28 @@ export function SoundMixer() {
   return (
     <section className="mt-4 rounded-2xl border border-line p-3" aria-label="聲音大小">
       <h3 className="text-xs font-extrabold">聲音大小</h3>
+      <div className="mt-3" data-testid="mix-presets">
+        <div className="mb-1.5 text-[11px] font-bold text-ink-soft">混音場景（一鍵套用）</div>
+        <div className="flex flex-wrap gap-1.5">
+          {MIX_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              title={p.hint}
+              data-testid={`mix-preset-${p.id}`}
+              className="rounded-lg border border-line px-2.5 py-1 text-xs font-semibold hover:border-brand"
+              onClick={() => {
+                if (!ensureUnlocked('main', 'audio-music', 'audio-voice', 'audio-sfx')) return;
+                const r = applyMixPreset(useEditor.getState().data, p, (id) => audioCategoryOf(media.get(id)));
+                useEditor.getState().commit(() => r.data);
+                toast(`已套用「${p.label}」：${p.hint}。不滿意可以按復原`, 'success');
+              }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="mt-3 space-y-4">
         {groups.map((g) => (
           <VolumeRow
@@ -206,6 +230,28 @@ export function SoundMixer() {
           )}
         </div>
       )}
+      <div className="mt-4 border-t border-line pt-3">
+        <label className="block text-[11px] text-ink-mute">
+          <span className="flex justify-between">
+            <span className="font-bold text-ink">剪接點音訊淡化（消除啪聲）</span>
+            <span className="font-semibold tabular-nums">{data.seam ? `${Math.round(data.seam * 1000)} 毫秒` : '關'}</span>
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={Math.round(SEAM_MAX * 100)}
+            step={1}
+            aria-label="剪接點音訊淡化"
+            data-testid="seam-slider"
+            className="mt-1 w-full accent-brand"
+            value={Math.round((data.seam ?? 0) * 100)}
+            onPointerDown={checkpoint}
+            onKeyDown={checkpoint}
+            onChange={(e) => live((d) => ({ ...d, seam: Number(e.target.value) / 100 || undefined }))}
+          />
+          <span className="block leading-relaxed">主軌片段接在一起的地方，聲音在切點前後各淡出、淡入一小段，切點的「啪」聲會消失。設太大切點會有一小段變小聲，一般 20～50 毫秒就夠；有轉場的地方不受影響。</span>
+        </label>
+      </div>
       {voiceCount > 1 && (
         <Button variant="secondary" size="sm" className="mt-3 w-full" disabled={leveling} onClick={levelMatchVoices}>
           {leveling ? <Loader2 className="size-3.5 animate-spin" /> : <Scale className="size-3.5" />}

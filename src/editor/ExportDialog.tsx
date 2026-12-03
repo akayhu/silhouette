@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth';
 import { exportModeFor, exportVideo, type ExportMode, type ExportStep } from '../lib/exportVideo';
 import { supportedExportMimes } from '../lib/exportSupport';
 import { formatTime } from '../lib/format';
+import { gainToTarget, LOUDNESS_TARGETS } from '../lib/lufs';
 import { analyzeMixLoudness, applyMixGain, type MixLoudnessResult } from '../lib/mixLoudness';
 import { checkExportOutput, type ExportCheck } from '../lib/exportCheck';
 import { exportCheckpoints, type CheckpointInfo } from '../lib/exportCheckpoint';
@@ -295,6 +296,15 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     const gain = mixLoudness.suggestedGain;
     useEditor.getState().commit((d) => applyMixGain(d, gain));
     toast(gain > 1 ? '已調大整體音量' : '已調小整體音量', 'success');
+  };
+  const [lufsTarget, setLufsTarget] = useState<number>(LOUDNESS_TARGETS[0].lufs);
+  const normalizeLoudness = () => {
+    if (mixLoudness?.lufs == null) return;
+    if (!ensureUnlocked('main', 'overlay', 'audio-music', 'audio-voice', 'audio-sfx')) return;
+    const gain = gainToTarget(mixLoudness.lufs, lufsTarget);
+    if (Math.abs(gain - 1) < 0.02) return toast('已經很接近目標響度了', 'info');
+    useEditor.getState().commit((d) => applyMixGain(d, gain));
+    toast(`已把整體音量調到約 ${lufsTarget} LUFS；音量欄位最高 200%，太小聲的專案可能調不到，請再檢查一次`, 'success');
   };
   // undefined＝還在檢查；null＝這個瀏覽器兩種方式都不支援
   const [mode, setMode] = useState<ExportMode | null | undefined>(undefined);
@@ -603,6 +613,20 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               >
                 一鍵修正
               </button>
+            </div>
+          )}
+          {mixLoudness?.lufs != null && (
+            <div className="mt-3 rounded-xl border border-line px-3 py-2 text-xs" data-testid="lufs-card">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold">整體響度 約 {mixLoudness.lufs.toFixed(1)} LUFS</span>
+                <select aria-label="目標響度" value={lufsTarget} onChange={(e) => setLufsTarget(Number(e.target.value))} className="rounded-lg border border-line bg-surface px-1.5 py-1">
+                  {LOUDNESS_TARGETS.map((t) => (
+                    <option key={t.lufs} value={t.lufs}>{t.label}</option>
+                  ))}
+                </select>
+                <button className="shrink-0 rounded-lg px-2 py-1 font-bold text-brand hover:bg-brand-soft" onClick={normalizeLoudness} data-testid="lufs-apply">調到目標</button>
+              </div>
+              <div className="mt-1 text-ink-mute">各平台會把太大聲的影片自動壓小聲，太小聲則聽起來不夠力；一般短影音抓 −14 左右。</div>
             </div>
           )}
           {mixLoudness && mixLoudness.suggestedGain !== 1 && (

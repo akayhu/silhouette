@@ -26,7 +26,7 @@ import { FontSelect } from './FontSelect';
 import { AnimationSection } from './AnimationSection';
 import { VoiceEffectPicker } from './VoiceEffectPicker';
 import { VolumeEnvelope } from './VolumeEnvelope';
-import { CompSection, EqSection } from './EqSection';
+import { CompSection, EqSection, ToneSection } from './EqSection';
 import { TrackSection } from './TrackSection';
 import { MarkerInspector } from './MarkerInspector';
 import { VIZ_MAX, VIZ_MIN, VIZ_STYLES } from '../lib/visualizer';
@@ -293,6 +293,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
             <VolumeEnvelope kind="clip" id={clip.id} />
             <EqSection kind="clip" id={clip.id} />
             <CompSection kind="clip" id={clip.id} />
+            <ToneSection kind="clip" id={clip.id} />
             <VocalsSection key={clip.id} clip={clip} media={m} />
           </>
         )}
@@ -348,6 +349,7 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
         <VolumeEnvelope kind="audio" id={a.id} />
         <EqSection kind="audio" id={a.id} />
         <CompSection kind="audio" id={a.id} />
+        <ToneSection kind="audio" id={a.id} />
         <AudioExtras key={a.id} clip={a} media={m} />
         <Section title="淡入淡出">
           <div className="space-y-3">

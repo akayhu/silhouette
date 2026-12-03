@@ -1,3 +1,5 @@
+import { seamGain } from './seam';
+import { createToneChain, normalizeTone, type Tone } from './tone';
 import { fadeGain } from './fade';
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { COVER_IN_VIDEO_SECONDS } from './cover';
@@ -159,7 +161,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
   limiter.attack.value = 0.003;
   limiter.release.value = 0.12;
   limiter.connect(ctx.destination);
-  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoiseStrength = 0, deEss = false, voice?: VoiceEffect, eq?: Eq, comp?: number) => {
+  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoiseStrength = 0, deEss = false, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone) => {
     if (length <= 0 || at >= duration) return;
     const src = ctx.createBufferSource();
     // 變速要保持音高（和預覽一致）：先把用到的那段拉長或縮短，再用原速播放
@@ -203,6 +205,16 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
       tail.connect(chain.input);
       tail = chain.output;
     }
+    const toneSet = normalizeTone(tone);
+    if (toneSet) {
+      // 預覽用同一個變調處理；聲像若有滑動，就在這段播放期間線性滑過去
+      const chain = await createToneChain(ctx);
+      chain.set({ pitch: toneSet.pitch }, 0);
+      chain.panParam.setValueAtTime(toneSet.pan ?? 0, at);
+      if (toneSet.panTo !== undefined) chain.panParam.linearRampToValueAtTime(toneSet.panTo, at + length);
+      tail.connect(chain.input);
+      tail = chain.output;
+    }
     tail.connect(gain).connect(limiter);
     src.start(at, offset, length);
   };
@@ -225,12 +237,14 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
       (c.end - c.start) * c.speed,
       c.speed,
       (g) => {
-        if (c.volEnv) {
+        const seam = data.seam ?? 0;
+        if (c.volEnv || seam > 0) {
           const len = c.end - c.start;
           rampSamples(g, c.start, len, (local) => {
             const fi = fadeIn > 0 ? Math.min(1, local / fadeIn) : 1;
             const fo = fadeOut > 0 ? Math.min(1, (len - local) / fadeOut) : 1;
-            return c.volume * Math.max(0, Math.min(fi, fo)) * volumeAt(c.volEnv, (stem ? Math.max(0, c.in - c.vocals!.from) : c.in) + local * c.speed);
+            const sm = seamGain(local, len, seam, i > 0 && c.overlap === 0, !!placed[i + 1] && placed[i + 1].overlap === 0);
+            return c.volume * Math.max(0, Math.min(fi, fo)) * sm * volumeAt(c.volEnv, (stem ? Math.max(0, c.in - c.vocals!.from) : c.in) + local * c.speed);
           });
           return;
         }
@@ -246,6 +260,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
       c.voice,
       c.eq,
       c.comp,
+      c.tone,
     );
   }
   for (const o of data.overlays) {
@@ -290,7 +305,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
           g.linearRampToValueAtTime(0, a.start + len);
         }
       }
-    }, a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq, a.comp);
+    }, a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq, a.comp, a.tone);
   }
   signal.throwIfAborted();
   return ctx.startRendering();

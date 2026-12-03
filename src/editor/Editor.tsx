@@ -215,6 +215,15 @@ export default function Editor() {
   }, [exporting]);
 
   const seek = useCallback((t: number) => engineRef.current?.seek(t), []);
+  // 屬性面板裡的小工具（例如波形放大）請編輯器移動播放頭
+  useEffect(() => {
+    const onSeek = (e: Event) => {
+      const t = (e as CustomEvent<number>).detail;
+      if (typeof t === 'number' && Number.isFinite(t)) seek(Math.max(0, t));
+    };
+    window.addEventListener('silhouette:seek', onSeek);
+    return () => window.removeEventListener('silhouette:seek', onSeek);
+  }, [seek]);
 
   // 試聽選取：依序播放幾段時間，播完停下；使用者自己暫停或拖到別處就不再接手
   const previewStop = useRef<(() => void) | null>(null);

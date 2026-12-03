@@ -45,6 +45,7 @@ export function captionTrackKeys(captions: Caption[]): TrackKey[] {
 
 /** 音訊依素材判斷屬於哪一類：朗讀配音、音效庫的音效，其餘都算背景音樂 */
 export const audioCategoryOf = (m: MediaItem | undefined): 'music' | 'voice' | 'sfx' => {
+  if (m?.cat) return m.cat;
   if (m?.origin === 'tts' || m?.origin === 'record') return 'voice';
   if (m && /\/music\/sfx-/.test(m.url)) return 'sfx';
   return 'music';

@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { saveLocalFile } from '../../lib/localMedia';
-import { Check, Loader2, Music2, Pause, Play, Plus, Search, Trash2, UploadCloud } from 'lucide-react';
+import { Check, Loader2, Music2, Pause, Play, Plus, Search, Star, Trash2, UploadCloud } from 'lucide-react';
+import { applyAutoSfx, removeAutoSfx } from '../../lib/autoSfx';
+import { layoutMain } from '../../lib/timeline';
+import { loadPrefs, pushRecent, savePrefs, toggleFav } from '../../lib/soundPrefs';
 import { api } from '../../lib/api';
 import { formatTime, uid } from '../../lib/format';
 import { audioPeaks, probe } from '../../lib/media';
@@ -29,6 +32,9 @@ function coverFor(id: string) {
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
   return COVERS[h % COVERS.length];
 }
+
+const FAV = '★ 收藏';
+const RECENT = '最近使用';
 
 type Tab = 'music' | 'sfx' | 'mine' | 'mixer';
 const TABS: { id: Tab; label: string }[] = [
@@ -80,6 +86,11 @@ export function MusicPanel() {
   const [playing, setPlaying] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [added, setAdded] = useState<string | null>(null);
+  const [prefs, setPrefs] = useState(() => loadPrefs());
+  const updatePrefs = (next: typeof prefs) => {
+    setPrefs(next);
+    savePrefs(next);
+  };
   const audio = useRef<HTMLAudioElement | null>(null);
   const projectId = useEditor((s) => s.projectId);
   const allMedia = useEditor((s) => s.data.media);
@@ -109,8 +120,11 @@ export function MusicPanel() {
     [tab, captions, videoClips, items],
   );
   const inTab = useMemo(() => (items ?? []).filter((t) => t.category === tab), [items, tab]);
-  const moods = useMemo(() => ['全部', ...new Set(inTab.map((t) => t.mood))], [inTab]);
-  const list = inTab.filter((t) => (mood === '全部' || t.mood === mood) && (!query || `${t.title}${t.desc}${t.mood}`.includes(query)));
+  const moods = useMemo(() => ['全部', FAV, RECENT, ...new Set(inTab.map((t) => t.mood))], [inTab]);
+  const matchesMood = (t: LibraryTrack) => (mood === '全部' ? true : mood === FAV ? prefs.favs.includes(t.id) : mood === RECENT ? prefs.recent.includes(t.id) : t.mood === mood);
+  const list = inTab
+    .filter((t) => matchesMood(t) && (!query || `${t.title}${t.desc}${t.mood}`.includes(query)))
+    .sort((a, b) => (mood === RECENT ? prefs.recent.indexOf(a.id) - prefs.recent.indexOf(b.id) : 0));
 
   const toggle = (t: { id: string; url: string; duration: number }) => {
     if (playing === t.id) {
@@ -133,7 +147,23 @@ export function MusicPanel() {
     setAdded(id);
     setTimeout(() => setAdded((x) => (x === id ? null : x)), 1500);
   };
-  const add = (t: LibraryTrack) => addTrack(t) !== false && flash(t.id);
+  const [autoT, setAutoT] = useState(true);
+  const [autoS, setAutoS] = useState(true);
+  const hasAuto = audioClips.some((a) => a.role === 'auto');
+  const runAutoSfx = () => {
+    if (!items || !ensureUnlocked('audio-sfx')) return;
+    const st = useEditor.getState();
+    const junctions = layoutMain(st.data.clips).filter((c) => c.transition && c.index > 0).map((c) => ({ time: c.start, type: c.transition!.type }));
+    const r = applyAutoSfx(st.data, items, { transitions: autoT, stickers: autoS }, junctions);
+    if (!r.added) return toast('沒有找到可以配音效的轉場或貼紙', 'info');
+    st.commit(() => r.data);
+    toast(`已加入 ${r.added} 個音效，不滿意可以按復原，或按「移除自動音效」`, 'success');
+  };
+  const add = (t: LibraryTrack) => {
+    if (addTrack(t) === false) return;
+    flash(t.id);
+    updatePrefs(pushRecent(prefs, t.id));
+  };
   const addMine = (m: MediaItem) => placeAudio(m, true) !== false && flash(m.id);
 
   // 上傳自己的音樂：存成這個專案的音訊素材，並先算好波形
@@ -288,6 +318,20 @@ export function MusicPanel() {
               </ul>
             </div>
           )}
+          {tab === 'sfx' && (
+            <div className="mt-3 rounded-xl bg-sunken p-3" data-testid="auto-sfx">
+              <div className="text-xs font-extrabold text-ink-soft">一鍵配音效</div>
+              <div className="mt-2 flex gap-4 text-xs font-semibold">
+                <label className="flex items-center gap-1.5"><input type="checkbox" className="accent-brand" checked={autoT} onChange={(e) => setAutoT(e.target.checked)} />轉場</label>
+                <label className="flex items-center gap-1.5"><input type="checkbox" className="accent-brand" checked={autoS} onChange={(e) => setAutoS(e.target.checked)} />貼紙</label>
+              </div>
+              <div className="mt-2 flex gap-1.5">
+                <button type="button" onClick={runAutoSfx} disabled={!items || (!autoT && !autoS)} data-testid="auto-sfx-run" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">為轉場與貼紙配音效</button>
+                {hasAuto && <button type="button" onClick={() => useEditor.getState().commit((d) => removeAutoSfx(d))} className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:border-brand">移除自動音效</button>}
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-ink-mute">依轉場種類挑音效（滑動配咻、故障配電流聲…），貼紙出現時配「啵」；太近的只留一個。重按會先清掉上次自動加的。</p>
+            </div>
+          )}
           <label className="mt-3 flex h-9 items-center gap-2 rounded-xl border border-line bg-surface px-3 focus-within:border-brand">
             <Search className="size-4 text-ink-mute" />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜尋名稱或風格" className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
@@ -324,6 +368,27 @@ export function MusicPanel() {
                         <Music2 className="absolute top-1/2 left-1/2 size-9 -translate-x-1/2 -translate-y-1/2 text-white/55" strokeWidth={1.5} />
                       </>
                     )}
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      aria-label={prefs.favs.includes(t.id) ? `取消收藏 ${t.title}` : `收藏 ${t.title}`}
+                      aria-pressed={prefs.favs.includes(t.id)}
+                      data-testid={`fav-${t.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        updatePrefs(toggleFav(prefs, t.id));
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          updatePrefs(toggleFav(prefs, t.id));
+                        }
+                      }}
+                      className={`absolute top-1.5 right-1.5 z-10 grid size-6 place-items-center rounded-full bg-black/35 transition hover:bg-black/55 ${prefs.favs.includes(t.id) ? 'text-sun' : 'text-white/80'}`}
+                    >
+                      <Star className="size-3.5" fill={prefs.favs.includes(t.id) ? 'currentColor' : 'none'} />
+                    </span>
                     <div className={`absolute inset-0 grid place-items-center bg-black/35 opacity-0 transition group-hover:opacity-100 ${active ? '!opacity-100' : ''}`}>
                       <span className="grid size-10 place-items-center rounded-full bg-white/95 text-[#16171b] shadow-card">
                         {active ? <Pause className="size-5" fill="currentColor" /> : <Play className="ml-0.5 size-5" fill="currentColor" />}

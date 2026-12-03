@@ -1,3 +1,5 @@
+import { seamGain } from './seam';
+import { createToneChain, type Tone, type ToneChain } from './tone';
 import { lineOffsets, runsForLine } from './captionSpans';
 import { fadeGain } from './fade';
 import { frameMetrics, normalizeFrame } from './overlayFrame';
@@ -45,6 +47,7 @@ interface MediaNode {
   voice?: VoiceChain;
   eq?: EqChain;
   comp?: CompChain;
+  tone?: ToneChain;
 }
 
 export interface EngineOptions {
@@ -252,8 +255,8 @@ export class Engine {
     const node: MediaNode = { el, gain };
     if (withDenoise) {
       // 聲音依序經過：降噪 → 變聲 → 音量
-      Promise.all([createDenoiseChain(this.audioCtx), createVoiceChain(this.audioCtx)])
-        .then(([chain, voice]) => {
+      Promise.all([createDenoiseChain(this.audioCtx), createVoiceChain(this.audioCtx), createToneChain(this.audioCtx)])
+        .then(([chain, voice, tone]) => {
           if (this.destroyed) return;
           // 聲音依序經過：降噪 → 變聲 → 等化器 → 壓縮器 → 音量
           const eq = createEqChain(this.audioCtx);
@@ -263,7 +266,9 @@ export class Engine {
           chain.output.connect(voice.input);
           voice.output.connect(eq.input);
           eq.output.connect(comp.input);
-          comp.output.connect(gain);
+          comp.output.connect(tone.input);
+          tone.output.connect(gain);
+          node.tone = tone;
           node.denoise = chain;
           node.voice = voice;
           node.eq = eq;
@@ -433,13 +438,14 @@ export class Engine {
     this.onError(error);
   }
 
-  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0, deEss = false, voice?: VoiceEffect, eq?: Eq, comp?: number) {
+  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0, deEss = false, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone, progress = 0) {
     const { el } = node;
     node.gain.gain.value = this.muted ? 0 : volume;
     node.denoise?.setStrength(denoise, deEss);
     node.voice?.set(voice);
     node.eq?.set(eq);
     node.comp?.set(comp);
+    node.tone?.set(tone, progress);
     if (el.playbackRate !== rate) el.playbackRate = rate;
     const drift = Math.abs(el.currentTime - target);
     if (this.playing) {
@@ -470,13 +476,14 @@ export class Engine {
       const node = this.videos.get(slotKey(c));
       if (!node) return;
       // 轉場中聲音交叉淡化
-      const fade = active.length === 2 ? (i === 0 ? 1 - p : p) : 1;
+      const seamMul = this.data.seam ? seamGain(t - c.start, c.end - c.start, this.data.seam, c.index > 0 && c.overlap === 0, !!this.placed[c.index + 1] && this.placed[c.index + 1].overlap === 0) : 1;
+      const fade = (active.length === 2 ? (i === 0 ? 1 - p : p) : 1) * seamMul;
       const source = c.in + (t - c.start) * c.speed;
       const stem = this.stems.get(slotKey(c));
       const env = volumeAt(c.volEnv, source);
-      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq, c.comp);
+      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
       if (stem) {
-        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq, c.comp);
+        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
         playingStems.add(stem);
       }
       used.add(slotKey(c));
@@ -515,7 +522,7 @@ export class Engine {
         const fade = fadeGain(a, local, len);
         const isMusic = audioCategoryOf(this.mediaById.get(a.mediaId)) === 'music';
         const duck = isMusic ? duckGainAt(this.voiceRanges, t, duckAmountOf(this.data)) : 1;
-        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq, a.comp);
+        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq, a.comp, a.tone, local / Math.max(0.001, len));
       } else if (!node.el.paused) node.el.pause();
     }
   }

@@ -76,6 +76,10 @@ export interface MediaItem {
   proxy?: string;
   /** 自己下的標籤，素材庫搜尋和篩選用 */
   tags?: string[];
+  /** 音訊倒放檔：原本的素材 id（再倒放一次就換回去） */
+  reverseOf?: string;
+  /** 音訊歸類（配樂／音效／人聲）；沒有設定時依來源判斷。倒放檔沿用原本的歸類 */
+  cat?: 'music' | 'voice' | 'sfx';
 }
 
 export type EraseMode = 'fill' | 'blur' | 'mosaic';
@@ -217,6 +221,8 @@ export interface VideoClip {
   eq?: import('./eq').Eq;
   /** 人聲壓縮器強度 0～100 */
   comp?: number;
+  /** 變調與聲像 */
+  tone?: import('./tone').Tone;
   /** 複合片段：相鄰、group 相同的主軌片段視為一組 */
   group?: string;
 }
@@ -241,7 +247,7 @@ export interface AudioClip {
   /** 在時間軸上標出節拍，裁剪時吸附（卡點） */
   beats?: boolean;
   /** 智能剪輯模板加的配樂／音效（重新套用模板時會先移除） */
-  role?: 'template';
+  role?: 'template' | 'auto';
   /** 變聲效果 */
   voice?: VoiceEffect;
   /** 音量關鍵影格（時間是素材秒數） */
@@ -250,6 +256,8 @@ export interface AudioClip {
   eq?: import('./eq').Eq;
   /** 人聲壓縮器強度 0～100 */
   comp?: number;
+  /** 變調與聲像 */
+  tone?: import('./tone').Tone;
 }
 
 export type CaptionAnimation = 'none' | 'fade' | 'pop' | 'typewriter' | 'slide' | 'karaoke';
@@ -459,6 +467,8 @@ export interface ProjectData {
   groupNames?: Record<string, string>;
   /** 配樂閃避設定；沒設定 = 開啟，壓到原音量的 35% */
   duck?: { off?: boolean; amount?: number };
+  /** 剪接點音訊淡化秒數（0.01～0.3）；沒有設定 = 不處理 */
+  seam?: number;
   /** 沒有設定 = 同一畫面模糊放大 */
   backdrop?: Backdrop;
   /** 影片封面 */

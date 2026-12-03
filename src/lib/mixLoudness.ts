@@ -1,4 +1,5 @@
 import { mixAudio } from './offlineExport';
+import { integratedLoudness } from './lufs';
 import type { ProjectData } from './types';
 
 /**
@@ -21,6 +22,8 @@ export interface MixLoudnessResult {
   rmsDb: number;
   /** 建議的整體音量倍率；落在合理範圍內時為 1（不需要調整） */
   suggestedGain: number;
+  /** 整軌的綜合響度（LUFS）；太短或太安靜量不出來是 null */
+  lufs: number | null;
 }
 
 /** 混出整條時間軸的最終音軌，量 RMS 跟目標音量比對；時間軸太短或完全沒聲音回傳 null */
@@ -38,9 +41,10 @@ export async function analyzeMixLoudness(data: ProjectData, duration: number, si
   const rms = Math.sqrt(sum / count);
   if (rms <= 0) return null;
   const rmsDb = 20 * Math.log10(rms);
-  if (Math.abs(rmsDb - TARGET_RMS_DB) < FLAG_THRESHOLD_DB) return { rmsDb, suggestedGain: 1 };
+  const lufs = integratedLoudness(Array.from({ length: buffer.numberOfChannels }, (_, ch) => buffer.getChannelData(ch)), buffer.sampleRate);
+  if (Math.abs(rmsDb - TARGET_RMS_DB) < FLAG_THRESHOLD_DB) return { rmsDb, suggestedGain: 1, lufs };
   const gain = Math.pow(10, (TARGET_RMS_DB - rmsDb) / 20);
-  return { rmsDb, suggestedGain: Math.max(MIN_GAIN, Math.min(MAX_GAIN, gain)) };
+  return { rmsDb, suggestedGain: Math.max(MIN_GAIN, Math.min(MAX_GAIN, gain)), lufs };
 }
 
 /** 套用建議：等比例調整所有有聲音的片段（主軌片段原音、配樂/口白/音效、疊加片段）的音量 */

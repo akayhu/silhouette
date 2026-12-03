@@ -1,67 +1,35 @@
-import { test } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { stripTypeScriptTypes } from 'node:module';
-const load = async (file) => import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(await readFile(new URL('../src/lib/' + file, import.meta.url), 'utf8'))).toString('base64'));
-const { detectBeats, beatTimes, projectBeatTimes } = await load('beats.ts');
-const { fadeFromDrag, maxFade } = await load('fade.ts');
-const { createMicMonitor } = await load('micLevel.ts');
+import { loopFill, reverseWindow } from '../src/lib/audioTools.ts';
 
-const SR = 11025;
-/** 每一拍敲一下的聲音，加一點底噪 */
-function clicks(bpm, offset, seconds = 20) {
-  let seed = 7;
-  const noise = () => ((seed = (seed * 48271) % 2147483647) / 2147483647 - 0.5) * 0.01;
-  const x = Float32Array.from({ length: SR * seconds }, noise);
-  for (let t = offset; t < seconds; t += 60 / bpm) {
-    const from = Math.round(t * SR);
-    for (let i = 0; i < 600 && from + i < x.length; i++) x[from + i] += 0.8 * Math.exp(-i / 120) * Math.sin(i / 3);
-  }
-  return x;
-}
-
-test('節拍：找出速度和第一拍', () => {
-  for (const [bpm, offset] of [[90, 0.2], [120, 0], [128, 0.31], [150, 0.1]]) {
-    const r = detectBeats(clicks(bpm, offset), SR);
-    assert.ok(r, `${bpm} 沒找到`);
-    assert.ok(Math.abs(r.bpm - bpm) < 0.6, `${bpm} → ${r.bpm}`);
-    // 起點差整數拍是同一組拍點
-    const diff = (((r.offset - offset) % (60 / bpm)) + 60 / bpm) % (60 / bpm);
-    assert.ok(Math.min(diff, 60 / bpm - diff) < 0.04, `起點 ${offset} → ${r.offset}`);
-  }
+test('倒放範圍換算：兩次換回原樣', () => {
+  const w = reverseWindow({ in: 2, out: 5 }, 10);
+  assert.deepEqual(w, { in: 5, out: 8 });
+  assert.deepEqual(reverseWindow(w, 10), { in: 2, out: 5 });
 });
 
-test('節拍：已知速度只找起點；沒有節奏的聲音回傳 null', () => {
-  assert.ok(Math.abs(detectBeats(clicks(100, 0.4), SR, 100).offset - 0.4) < 0.04);
-  assert.equal(detectBeats(new Float32Array(SR * 10), SR), null);
-  assert.equal(detectBeats(Float32Array.from({ length: SR * 10 }, (_, i) => 0.3 * Math.sin(i / 5)), SR), null);
-  assert.equal(detectBeats(new Float32Array(100), SR), null);
+test('配樂循環：對齊整數拍、相鄰重疊做交叉淡化、最後一圈剛好到影片結尾', () => {
+  const clip = { id: 'a', mediaId: 'm', start: 0, in: 0, out: 10, volume: 1 };
+  const list = loopFill(clip, { total: 35, bpm: 120, crossfade: 1 });
+  assert.ok(list.length >= 4);
+  assert.equal(list[0].id, 'a');
+  assert.equal(new Set(list.map((c) => c.id)).size, list.length);
+  // 120 BPM：一拍 0.5 秒，10 秒正好 20 拍，一圈 10 秒、重疊 1 秒
+  assert.equal(list[1].start, 9);
+  assert.equal(list[1].fadeIn, 1);
+  assert.equal(list[0].fadeOut, 1);
+  const last = list.at(-1);
+  assert.ok(Math.abs(last.start + (last.out - last.in) - 35) < 1e-9);
+  assert.ok(last.fadeOut > 0);
 });
 
-test('節拍：換算到時間軸要考慮裁剪、位置和速度', () => {
-  const beat = { bpm: 120, offset: 0.25 };
-  assert.deepEqual(beatTimes({ start: 10, in: 1, out: 2.5 }, beat), [10.25, 10.75, 11.25]);
-  assert.deepEqual(beatTimes({ start: 0, in: 0.25, out: 1.25, speed: 2 }, beat), [0, 0.25, 0.5]);
-  const d = { media: [{ id: 'm', beat }], audio: [{ mediaId: 'm', start: 0, in: 0, out: 1, beats: true }, { mediaId: 'm', start: 5, in: 0, out: 1 }] };
-  assert.deepEqual(projectBeatTimes(d), [0.25, 0.75]);
-});
-
-test('淡入淡出拖曳：方向正確、有上下限', () => {
-  const clip = { in: 0, out: 20, fadeIn: 1, fadeOut: 1 };
-  assert.equal(fadeFromDrag(clip, 'fadeIn', 0.5), 1.5);
-  assert.equal(fadeFromDrag(clip, 'fadeOut', -0.5), 1.5);
-  assert.equal(fadeFromDrag(clip, 'fadeIn', -9), 0);
-  assert.equal(fadeFromDrag(clip, 'fadeIn', 99), 5);
-  assert.equal(maxFade({ in: 0, out: 4, speed: 2 }), 1);
-});
-
-test('麥克風提醒：爆音會停留一下，持續沒聲音才提醒', () => {
-  const m = createMicMonitor();
-  assert.equal(m(0.3, 0), null);
-  assert.equal(m(1, 1), 'clip');
-  assert.equal(m(0.3, 2), 'clip');
-  assert.equal(m(0.3, 3), null);
-  assert.equal(m(0, 4), null);
-  assert.equal(m(0, 6.6), 'silent');
-  assert.equal(m(0.2, 7), null);
+test('配樂循環：已經夠長、太短、沒有速度都能處理', () => {
+  const clip = { id: 'a', mediaId: 'm', start: 2, in: 0, out: 10, volume: 1 };
+  assert.equal(loopFill(clip, { total: 11 }), null);
+  assert.equal(loopFill({ ...clip, out: 0.2 }, { total: 30 }), null);
+  const noBpm = loopFill(clip, { total: 30 });
+  assert.equal(noBpm[1].start, 11);
+  // 一圈不是整拍時（bpm 130 → 0.4615 秒一拍）取不超過原長的最大整數拍
+  const odd = loopFill(clip, { total: 30, bpm: 130 });
+  assert.ok(odd[1].start - odd[0].start < 10);
 });

@@ -9,6 +9,8 @@ import { normalizeTrack } from './tracking.ts';
 import { cleanMarkerExtras } from './chapters.ts';
 import { normalizeFrame } from './overlayFrame.ts';
 import { normalizeSpans } from './captionSpans.ts';
+import { normalizeTone } from './tone.ts';
+import { normalizeSeam } from './seam.ts';
 import type { ProjectData } from './types';
 
 /**
@@ -107,6 +109,11 @@ export function cleanData(raw: unknown): ProjectData {
     return { ...out, filter: safeId(lut) ? { ...rest, lut, lutAmount: amount } : rest };
   };
   data.clips = (data.clips as Record<string, unknown>[]).map(cleanFilter);
+  if (data.seam !== undefined) {
+    const seam = normalizeSeam(data.seam);
+    if (seam) data.seam = seam;
+    else delete data.seam;
+  }
   data.captions = (data.captions as Record<string, unknown>[]).map((c) => {
     if (c.spans === undefined) return c;
     const { spans, ...rest } = c;
@@ -119,7 +126,14 @@ export function cleanData(raw: unknown): ProjectData {
     const clean = normalizeFrame(frame);
     return clean ? { ...rest, frame: clean } : rest;
   });
-  data.audio = (data.audio as Record<string, unknown>[]).map(cleanEnv).map((a) => ((a.fadeShape === undefined || ['smooth', 'slow', 'fast'].includes(a.fadeShape as string)) ? a : (({ fadeShape: _f, ...rest }) => rest)(a)));
+  const cleanTone = (x: Record<string, unknown>) => {
+    if (x.tone === undefined) return x;
+    const { tone, ...rest } = x;
+    const clean = normalizeTone(tone);
+    return clean ? { ...rest, tone: clean } : rest;
+  };
+  data.clips = (data.clips as Record<string, unknown>[]).map(cleanTone);
+  data.audio = (data.audio as Record<string, unknown>[]).map(cleanEnv).map(cleanTone).map((a) => ((a.fadeShape === undefined || ['smooth', 'slow', 'fast'].includes(a.fadeShape as string)) ? a : (({ fadeShape: _f, ...rest }) => rest)(a)));
   data.stickers = (data.stickers as Record<string, unknown>[]).map((s) => {
     if (s.track === undefined) return s;
     const track = normalizeTrack(s.track);
@@ -136,6 +150,8 @@ export function cleanData(raw: unknown): ProjectData {
     const out: Record<string, unknown> = { ...m, url: m.local ? `local:${m.id}` : url };
     if (!dataImage(out.thumb)) delete out.thumb;
     delete out.proxy;
+    if (out.cat !== undefined && !['music', 'voice', 'sfx'].includes(out.cat as string)) delete out.cat;
+    if (out.reverseOf !== undefined && !safeId(out.reverseOf)) delete out.reverseOf;
     if (out.tags !== undefined) {
       const tags = Array.isArray(out.tags) ? out.tags.filter((t): t is string => typeof t === 'string').map((t) => t.slice(0, 12)).slice(0, 8) : [];
       if (tags.length) out.tags = tags;

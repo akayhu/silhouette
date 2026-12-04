@@ -12,6 +12,7 @@ import { ensureUnlocked, LockedBanner } from '../locks';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 import { CaptionRow } from './CaptionRow';
 import { CaptionCheck } from './CaptionCheck';
+import { CaptionTools } from './CaptionTools';
 
 const presets: { name: string; style: Partial<CaptionStyle>; preview: React.CSSProperties }[] = [
   { name: '經典白字', style: {}, preview: { color: '#fff', WebkitTextStroke: '5px #1f1d2b', paintOrder: 'stroke' } },
@@ -29,9 +30,10 @@ type Scope = 'visible' | 'selected' | 'all';
 const PAGE = 25;
 const field = 'min-w-0 w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-xs outline-none focus:border-brand disabled:opacity-50';
 
-type Section = 'list' | 'dict' | 'style' | 'flower' | 'card';
+type Section = 'list' | 'tools' | 'dict' | 'style' | 'flower' | 'card';
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'list', label: '字幕清單' },
+  { id: 'tools', label: '字幕工具' },
   { id: 'dict', label: '校正字典' },
   { id: 'style', label: '套用樣式' },
   { id: 'flower', label: '花字' },
@@ -276,6 +278,7 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
           {presets.map((p) => <button key={p.name} disabled={locked} onClick={() => add(p.style)} className="grid h-16 place-items-center rounded-xl bg-[linear-gradient(140deg,#c9d4ff,#ffd9cb)] disabled:opacity-40"><span className="text-sm font-black" style={p.preview}>{p.name}</span></button>)}
         </div>
       </>}
+      {section === 'tools' && <CaptionTools seek={seek} />}
       {section === 'card' && <>
         <h2 className="text-sm font-extrabold">圖卡</h2>
         <p className="mt-1 text-xs leading-relaxed text-ink-mute">點一下加到影片上，再到右邊屬性面板改成你的文字、調整位置和顏色。圖卡不會出現在字幕檔裡。</p>

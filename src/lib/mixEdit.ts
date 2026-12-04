@@ -3,6 +3,8 @@ import type { Segment } from './asr';
 import { captionFromWords, mainDuration } from './timeline';
 import { uid } from './format';
 import type { Caption, CaptionStyle, MediaItem, ProjectData, VideoClip } from './types';
+import type { MixPlan, MixSettings, MixSource } from './mixPlan.ts';
+import { addCard } from './cards';
 
 /**
  * 智能混剪：一次丟多支素材，每支自動挑一段接起來。
@@ -234,4 +236,159 @@ export function applyMixEdit(d: ProjectData, plan: MixPlanItem[], opts: { withCa
     }
   }
   return { ...d, clips, captions: captions.sort((a, b) => a.start - b.start) };
+}
+
+
+// ---------- 新版混剪：先分析、再規劃、再套用 ----------
+
+const BLUR_GRADIENT = 2.5;
+const DARK_LUMA = 40;
+const SHAKY_MOTION = 30;
+
+const meanOf = (a: ArrayLike<number>) => {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += a[i];
+  return a.length ? s / a.length : 0;
+};
+
+/** 8×8 灰階縮圖 */
+function signature(g: Float32Array, W: number, H: number): number[] {
+  const out: number[] = [];
+  for (let by = 0; by < 8; by++) {
+    for (let bx = 0; bx < 8; bx++) {
+      let sum = 0;
+      let n = 0;
+      for (let y = Math.floor((by * H) / 8); y < Math.floor(((by + 1) * H) / 8); y++) {
+        for (let x = Math.floor((bx * W) / 8); x < Math.floor(((bx + 1) * W) / 8); x++) {
+          sum += g[y * W + x];
+          n++;
+        }
+      }
+      out.push(n ? sum / n : 0);
+    }
+  }
+  return out;
+}
+
+const gradient = (g: Float32Array, W: number, H: number) => {
+  let s = 0;
+  let n = 0;
+  for (let y = 0; y < H - 1; y++) {
+    for (let x = 0; x < W - 1; x++) {
+      s += Math.abs(g[y * W + x] - g[y * W + x + 1]) + Math.abs(g[y * W + x] - g[(y + 1) * W + x]);
+      n++;
+    }
+  }
+  return n ? s / n : 0;
+};
+
+/** 分析一支素材給混剪規劃用：語音、畫面動態、品質、相似度簽名、重要度。分析失敗不丟錯，標在 error 上 */
+export async function analyzeMixSource(media: MediaItem, onProgress?: (stage: string, p?: number) => void): Promise<MixSource & { segments?: Segment[] }> {
+  const base: MixSource & { segments?: Segment[] } = {
+    id: media.id,
+    name: media.name,
+    duration: media.duration,
+    taken: media.taken ?? null,
+    mode: 'full',
+    speech: null,
+    motion: null,
+    quality: { dark: false, blur: false, shaky: false },
+    sig: null,
+    importance: 0.3,
+  };
+  try {
+    try {
+      onProgress?.('分析聲音');
+      const r = await analyzeVideo(media, (stage, p) => onProgress?.(stage === 'speech' || stage === 'download' ? '辨識語音' : '分析聲音', p));
+      if (r.hasSpeech && r.keeps.length) {
+        const sp = r.analysis?.speech ?? [];
+        const kept = sp.filter((g) => r.keeps.some(([a, b]) => g.start < b && g.end > a));
+        base.speech = { keeps: r.keeps, score: kept.length ? meanOf(kept.map((g) => g.score)) : 0.5 };
+        base.segments = r.segments;
+        base.mode = 'speech';
+      }
+    } catch {
+      /* 沒有音軌：改看畫面 */
+    }
+    onProgress?.('分析畫面');
+    const loaded = await loadVideoForAnalysis(media);
+    if (loaded) {
+      const { video, duration } = loaded;
+      const W = MOTION_WORK_W;
+      const H = Math.max(2, Math.round((W * video.videoHeight) / video.videoWidth));
+      const n = Math.max(4, Math.min(80, Math.floor(duration / MOTION_STEP)));
+      const frames = await sampleGrayFrames(video, 0, duration, n, W, H);
+      video.removeAttribute('src');
+      const scores = frames.map((g, i) => (i === 0 ? 0 : grayDiff(g, frames[i - 1])));
+      base.motion = { dt: duration / n, scores };
+      const luma = meanOf(frames.map((g) => meanOf(g)));
+      const sharp = meanOf(frames.map((g) => gradient(g, W, H)));
+      base.quality = { dark: luma < DARK_LUMA, blur: sharp < BLUR_GRADIENT, shaky: meanOf(scores) > SHAKY_MOTION };
+      base.sig = signature(frames[frames.length >> 1], W, H);
+      if (base.mode !== 'speech') base.mode = duration <= 1 ? 'full' : 'motion';
+      const m = Math.min(1, meanOf(scores) / 20);
+      base.importance = base.speech ? 0.55 + 0.45 * base.speech.score : 0.1 + 0.8 * m;
+    } else if (base.speech) {
+      base.importance = 0.55 + 0.45 * base.speech.score;
+    }
+  } catch (e) {
+    base.error = (e as Error).message;
+  }
+  return base;
+}
+
+/** 把規劃好的混剪接到主軌最後面：轉場、講話段字幕、日期卡、配樂（長度已對拍的話，音樂第一拍對齊開頭） */
+export function applyMixPlan(
+  d: ProjectData,
+  plan: MixPlan,
+  segments: Map<string, Segment[]>,
+  mediaOf: (id: string) => MediaItem | undefined,
+  opts: { withCaptions: boolean; style?: CaptionStyle; transition: MixSettings['transition']; music?: { media: MediaItem; offset: number; volume?: number } | null },
+): ProjectData {
+  let clips: VideoClip[] = [...d.clips];
+  let captions: Caption[] = [...d.captions];
+  const cardTimes: { time: number; text: string }[] = [];
+  const startOfMix = mainDuration(clips);
+  for (const item of plan.items) {
+    const media = mediaOf(item.id);
+    if (!media || !item.ranges.length) continue;
+    const base = mainDuration(clips);
+    if (item.label) cardTimes.push({ time: base, text: item.label });
+    const newClips: VideoClip[] = item.ranges.map(([a, b], idx) => ({
+      id: uid(),
+      mediaId: media.id,
+      in: a,
+      out: b,
+      speed: 1,
+      volume: 1,
+      transition: opts.transition !== 'none' && clips.length + idx > 0 ? { type: opts.transition, duration: 0.3 } : undefined,
+    }));
+    clips = [...clips, ...newClips];
+    const segs = segments.get(item.id);
+    if (opts.withCaptions && segs?.length) {
+      const map = (t: number) => base + toEditedTime(item.ranges, t);
+      for (const s of segs) {
+        const start = map(s.start);
+        const end = map(s.end);
+        if (end - start < 0.2) continue;
+        const words = s.words?.map((w) => ({ ...w, start: map(w.start), end: map(w.end) }));
+        captions.push(captionFromWords(start, end, s.text, opts.style, words));
+      }
+    }
+  }
+  let out: ProjectData = { ...d, clips, captions: captions.sort((a, b) => a.start - b.start) };
+  for (const c of cardTimes) {
+    const r = addCard(out, 'section', c.time);
+    out = { ...r.data, captions: r.data.captions.map((x) => (x.id === r.id ? { ...x, text: c.text } : x)) };
+  }
+  if (opts.music) {
+    const total = mainDuration(out.clips);
+    const m = opts.music.media;
+    const len = Math.min(total - startOfMix, m.duration - opts.music.offset);
+    if (len > 1) {
+      const media = out.media.some((x) => x.id === m.id) ? out.media : [...out.media, m];
+      out = { ...out, media, audio: [...out.audio, { id: uid(), mediaId: m.id, start: startOfMix, in: opts.music.offset, out: opts.music.offset + len, volume: opts.music.volume ?? 0.6, fadeOut: 1.5, beats: true, role: 'auto' as const }] };
+    }
+  }
+  return out;
 }

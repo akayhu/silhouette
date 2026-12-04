@@ -102,7 +102,7 @@ export async function importMediaFile(original: File): Promise<MediaItem> {
     const thumb = kind === 'video' ? await videoPoster(preview) : kind === 'image' ? await imageThumb(preview) : undefined;
     const id = uid();
     const { url, local } = await saveLocalFile(id, file, file.name);
-    const m: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind, url, origin: 'upload', thumb, local, added: Date.now(), ...meta };
+    const m: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind, url, origin: 'upload', thumb, local, added: Date.now(), taken: original.lastModified || undefined, ...meta };
     useEditor.getState().commit((d) => ({ ...d, media: [...d.media, m] }));
     return m;
   } finally {

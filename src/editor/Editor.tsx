@@ -568,7 +568,7 @@ export default function Editor() {
       {tab === 'media' && <MediaPanel />}
       {tab === 'smart' && <SmartEditPanel seek={seek} />}
       {tab === 'mix' && <MixPanel />}
-      {tab === 'music' && <MusicPanel />}
+      {tab === 'music' && <MusicPanel seek={seek} />}
       {tab === 'text' && <TextPanel seek={seek} onOpenVoice={() => changeTab('voice')} />}
       {tab === 'transcript' && <TranscriptPanel seek={seek} playRanges={playRanges} />}
       {tab === 'voice' && <VoicePanel playback={recordPlayback} />}

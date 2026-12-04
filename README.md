@@ -104,6 +104,7 @@ npm run dev
 | 首次使用引導 | 「加入影片 → 選風格 → 確認剪輯 → 匯出」四步，預設關閉，從上方「引導」打開 |
 | 智能剪輯進階 | `autoScore.ts`（聲音／語速／強調詞／笑聲打分）、`autoPlan.ts`（強度、風格、目標長度、三方案、前後對照、預告片段）、`platforms.ts`（平台預設）、`chapterDetect.ts`（自動章節）、`boring.ts`（畫面太平偵測）、`aspectConvert.ts`（橫直轉換）、`hookPrepend.ts`（預告開頭）；介面在 `AutoEditTuner.tsx` 與 `EditAssist.tsx` |
 | 剪輯輔助進階 | `sensitive.ts`（敏感詞）、`copywrite.ts`（文案）、`pace.ts`（節奏）、`speakerTurns.ts`（音高分說話者）、`colorUnify.ts`（色彩統一）、`faceReframe.ts`（瀏覽器支援時用臉部取景）、`autoPrefs.ts`（記住偏好）；介面在 `AssistMore.tsx` |
+| 音訊工具 | `musicStructure.ts`（結構分段、小節縮短）、`beatTune.ts`（節拍校正、剪接點對拍）、`audioPro.ts`（環境音合成、底噪、爆音與風聲修復、錄音對時、前奏尾奏起伏、多首串接）、`visualRecommend.ts`（依畫面推薦）；介面在 `AudioProTools.tsx`、`VisualRecommend.tsx` |
 | 影片封面 | 仿剪映：從影片挑畫面或用圖片、加上可拖曳的封面標題；當作專案縮圖、下載 PNG，或匯出時放在影片開頭 0.1 秒 |
 | 復原／重做、快捷鍵 | 按 `?` 看全部快捷鍵（播放 J／K／L、字幕對時 `[` `]` 等） |
 

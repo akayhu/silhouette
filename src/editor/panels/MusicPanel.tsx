@@ -16,6 +16,8 @@ import { Chips } from '../Inspector';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
+import { AudioProTools } from './AudioProTools';
+import { VisualRecommend } from './VisualRecommend';
 import { SoundMixer } from './SoundMixer';
 
 // 卡片封面：沒有真實封面圖，用調色盤裡的既有顏色依 id 雜湊出固定的漸層，同一首歌永遠同一張「封面」
@@ -36,12 +38,13 @@ function coverFor(id: string) {
 const FAV = '★ 收藏';
 const RECENT = '最近使用';
 
-type Tab = 'music' | 'sfx' | 'mine' | 'mixer';
+type Tab = 'music' | 'sfx' | 'mine' | 'mixer' | 'tools';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'music', label: '配樂' },
   { id: 'sfx', label: '音效' },
   { id: 'mine', label: '我的音樂' },
   { id: 'mixer', label: '聲音大小' },
+  { id: 'tools', label: '音訊工具' },
 ];
 
 /** 把音樂庫的曲目加到音訊軌：同一首只建立一次素材 */
@@ -76,7 +79,7 @@ function placeAudio(media: MediaItem, isMusic: boolean) {
   select({ type: 'audio', id: clip.id });
 }
 
-export function MusicPanel() {
+export function MusicPanel({ seek }: { seek: (t: number) => void }) {
   const toast = useToast();
   const [items, setItems] = useState<LibraryTrack[] | null>(null);
   const [license, setLicense] = useState('');
@@ -201,6 +204,7 @@ export function MusicPanel() {
     <PanelShell>
       <PanelNav sections={TABS} value={tab} onChange={(t) => (setTab(t), setMood('全部'))} />
       <div className={panelContentClass}>
+      {tab === 'tools' && <AudioProTools seek={seek} />}
       {tab === 'mixer' && <>
         <h2 className="text-sm font-extrabold">聲音大小</h2>
         <SoundMixer />
@@ -318,6 +322,7 @@ export function MusicPanel() {
               </ul>
             </div>
           )}
+          {tab === 'music' && items && <VisualRecommend items={items} add={add} />}
           {tab === 'sfx' && (
             <div className="mt-3 rounded-xl bg-sunken p-3" data-testid="auto-sfx">
               <div className="text-xs font-extrabold text-ink-soft">一鍵配音效</div>

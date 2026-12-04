@@ -6,10 +6,11 @@ import { useAuth } from '../../lib/auth';
 import { uid } from '../../lib/format';
 import { probe } from '../../lib/media';
 import { formatOutline, inferOutline } from '../../lib/outline';
-import { splitSentences } from '../../lib/sentences';
+import { applyReading, fitToCaptions, parseReadRules, parseScript, scriptTags, type ScriptItem } from '../../lib/voiceScript';
+import { VoicePolish, RerecordSentence } from './VoiceTools';
 import { newCaption } from '../../lib/timeline';
 import { progressLabel, runTts, type TtsProgress } from '../../lib/tts';
-import type { Caption, MediaItem, Voice } from '../../lib/types';
+import type { AudioClip, Caption, MediaItem, Voice } from '../../lib/types';
 import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
 import { Slider } from '../Inspector';
 import { useEditor } from '../store';
@@ -18,7 +19,8 @@ import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 import { RecordCaption, type RecordPlayback } from './RecordCaption';
 import { VoiceCloneDialog } from './VoiceCloneDialog';
 
-type Section = 'tts' | 'myvoice' | 'record' | 'captions';
+type Section = 'tts' | 'myvoice' | 'record' | 'rerecord' | 'polish' | 'captions';
+const DICT_KEY = 'silhouette.readDict';
 
 const LOCALE: Record<string, string> = { zh_TW: '系統語音・台灣國語', zh_CN: '系統語音・中國普通話', zh_HK: '系統語音・香港粵語' };
 
@@ -78,6 +80,10 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
   const [preview, setPreview] = useState<HTMLAudioElement | null>(null);
   const [withCaptions, setWithCaptions] = useState(true);
   const [cloning, setCloning] = useState(false);
+  const [gap, setGap] = useState(0.2);
+  const [readNums, setReadNums] = useState(true);
+  const [dictText, setDictText] = useState(() => { try { return localStorage.getItem(DICT_KEY) ?? ''; } catch { return ''; } });
+  const [tagVoice, setTagVoice] = useState<Record<string, string>>({});
   const isPro = user?.plan === 'pro';
 
   const loadVoices = async (select?: string) => {
@@ -121,9 +127,15 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
     setText(formatOutline(sections));
   };
 
-  const tts = (segments: string[]) => {
+  const rules = useMemo(() => parseReadRules(dictText), [dictText]);
+  const scriptItems = useMemo(() => parseScript(text), [text]);
+  const tags = useMemo(() => scriptTags(scriptItems), [scriptItems]);
+  const reading = (t: string) => applyReading(t, rules, readNums);
+  const voiceOf = (it: ScriptItem) => (it.tag && tagVoice[it.tag]) || voice;
+  const aiOf = (id: string) => voices.find((v) => v.id === id)?.engine === 'breezy';
+  const tts = (segments: string[], v = voice, r = rate) => {
     setProgress(null);
-    return runTts(projectId, { segments, voice, rate }, setProgress);
+    return runTts(projectId, { segments, voice: v, rate: r }, setProgress);
   };
 
   const listen = async () => {
@@ -132,8 +144,10 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
     setBusy('preview');
     try {
       // AI 人聲較慢，試聽只念第一句
-      const sentences = splitSentences(text).map((s) => s.speak);
-      const { url } = await tts(isAI ? sentences.slice(0, 1) : sentences);
+      const all = scriptItems.map((s) => reading(s.speak));
+      const first = scriptItems[0];
+      const v = first ? voiceOf(first) : voice;
+      const { url } = await tts(aiOf(v) ? all.slice(0, 1) : all, v, aiOf(v) || !first ? rate : Math.min(300, Math.max(110, Math.round(rate * first.rate))));
       const a = new Audio(url);
       a.onended = () => setPreview(null);
       a.play();
@@ -148,22 +162,38 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
   const addVoice = async () => {
     if (!guard() || !text.trim()) return;
     if (!ensureUnlocked('audio-voice', ...(withCaptions ? (['caption'] as const) : []))) return;
+    if (!scriptItems.length) return;
     setBusy('add');
     try {
-      const sentences = splitSentences(text);
-      // 逐句合成並拿回每句的時間，字幕才會和聲音對齊
-      const { url, segments } = await tts(sentences.map((s) => s.speak));
-      const m = await toMedia(url, text);
-      const { time, commit, data } = useEditor.getState();
+      // 連續、同聲音（系統語音還要同語速）的句子一起合成；每句各成一個片段，句間停頓照稿子或預設間隔
+      const groups: ScriptItem[][] = [];
+      for (const it of scriptItems) {
+        const g = groups[groups.length - 1];
+        const same = g && voiceOf(g[0]) === voiceOf(it) && (aiOf(voiceOf(it)) || g[0].rate === it.rate);
+        if (same) g.push(it); else groups.push([it]);
+      }
+      const { time, data } = useEditor.getState();
       const style = data.captions[0]?.style;
-      const captions = withCaptions ? segments.map((seg, i) => newCaption(time + seg.start, time + seg.end, sentences[i].display, style)) : [];
-      commit((d) => ({
-        ...d,
-        media: [...d.media, m],
-        audio: [...d.audio, { id: uid(), mediaId: m.id, start: time, in: 0, out: m.duration, volume: 1 }],
-        captions: [...d.captions, ...captions],
-      }));
-      toast(captions.length ? `已加入配音和 ${captions.length} 句字幕` : '已加入音訊軌', 'success');
+      const newMedia: MediaItem[] = [];
+      const newAudio: AudioClip[] = [];
+      const newCaps: Caption[] = [];
+      let cursor = time;
+      for (const g of groups) {
+        const v = voiceOf(g[0]);
+        const ai = aiOf(v);
+        const { url, segments } = await tts(g.map((i) => reading(i.speak)), v, ai ? rate : Math.min(300, Math.max(110, Math.round(rate * g[0].rate))));
+        const m = await toMedia(url, g[0].display);
+        newMedia.push(m);
+        segments.forEach((seg, i) => {
+          const speed = ai && g[i].rate !== 1 ? g[i].rate : undefined;
+          const dur = (seg.end - seg.start) / (speed ?? 1);
+          newAudio.push({ id: uid(), mediaId: m.id, start: cursor, in: seg.start, out: seg.end, volume: 1, ...(speed ? { speed } : {}) });
+          if (withCaptions) newCaps.push(newCaption(cursor, cursor + dur, g[i].display, style));
+          cursor += dur + (g[i].pause ?? gap);
+        });
+      }
+      useEditor.getState().commit((d) => ({ ...d, media: [...d.media, ...newMedia], audio: [...d.audio, ...newAudio], captions: [...d.captions, ...newCaps] }));
+      toast(newCaps.length ? `已加入配音和 ${newCaps.length} 句字幕` : '已加入音訊軌', 'success');
       setText('');
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -178,7 +208,7 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
     const captions = [...useEditor.getState().data.captions].filter((c) => c.text.trim()).sort((a, b) => a.start - b.start);
     setBusy('captions');
     try {
-      const { url, segments } = await tts(captions.map((c) => c.text));
+      const { url, segments } = await tts(captions.map((c) => reading(c.text)));
       const m = await toMedia(url, '字幕配音');
       useEditor.getState().commit((d) => ({
         ...d,
@@ -193,6 +223,16 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
     }
   };
 
+  const fitVoice = () => {
+    if (!ensureUnlocked('audio-voice')) return;
+    const d = useEditor.getState().data;
+    const voiceMedia = new Set(d.media.filter((m) => m.origin === 'tts' || m.origin === 'record').map((m) => m.id));
+    const r = fitToCaptions(d.audio.filter((a) => voiceMedia.has(a.mediaId)), d.captions.filter((c) => !c.role));
+    if (!r.speeds.size) return toast('配音都放得進字幕時間，不需要調整', 'info');
+    useEditor.getState().commit((x) => ({ ...x, audio: x.audio.map((a) => (r.speeds.has(a.id) ? { ...a, speed: r.speeds.get(a.id) } : a)) }));
+    toast(r.stillLong.length ? `已加快 ${r.speeds.size} 段；其中 ${r.stillLong.length} 段加到上限還是比字幕長，要自己調字幕或改稿` : `已加快 ${r.speeds.size} 段配音`, r.stillLong.length ? 'info' : 'success');
+  };
+
   const removeVoice = async (v: Voice) => {
     if (!confirm(`刪除「${v.name}」這個聲音？`)) return;
     await api.deleteVoice(v.id);
@@ -205,6 +245,8 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
   const sections: { id: Section; label: string }[] = [
     { id: 'tts', label: '文字朗讀' },
     { id: 'record', label: '錄音' },
+    { id: 'rerecord', label: '分句重錄' },
+    { id: 'polish', label: '口白工具' },
     ...(breezy ? [{ id: 'myvoice' as const, label: '我的聲音' }] : []),
     { id: 'captions', label: '字幕配音' },
   ];
@@ -229,6 +271,19 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
         maxLength={2000}
         className="mt-3 h-28 w-full resize-none rounded-xl border border-line bg-surface p-3 text-sm outline-none focus:border-brand"
       />
+      <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">標記：<code>【男】【女】</code>換聲音、<code>[停0.5]</code>或<code>／</code>停頓、<code>[速1.2]</code>語速。</p>
+      {tags.length > 0 && (
+        <div data-testid="tag-voices" className="mt-2 space-y-1.5">
+          {tags.map((t) => (
+            <label key={t} className="flex items-center gap-2 text-[11px]"><b className="w-10 shrink-0">【{t}】</b>
+              <select aria-label={`【${t}】的聲音`} className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-surface px-1.5 text-xs" value={tagVoice[t] ?? ''} onChange={(e) => setTagVoice({ ...tagVoice, [t]: e.target.value })}>
+                <option value="">用上面選的聲音</option>
+                {voices.map((v) => <option key={v.id} value={v.id}>{voiceLabel(v)}</option>)}
+              </select>
+            </label>
+          ))}
+        </div>
+      )}
       <div className="mt-3 space-y-3">
         <label className="block">
           <span className="mb-1 block text-xs font-semibold text-ink-soft">聲音</span>
@@ -253,6 +308,16 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
         ) : (
           <Slider label="語速" value={rate} min={110} max={300} step={10} format={(v) => (v < 160 ? '慢' : v > 220 ? '快' : '正常')} onChange={setRate} />
         )}
+        <Slider label="句間停頓" value={gap} min={0} max={1.5} step={0.05} format={(v) => `${v.toFixed(2)} 秒`} onChange={setGap} />
+        <label className="flex items-center gap-2 text-xs font-semibold text-ink">
+          <input type="checkbox" className="accent-brand" data-testid="read-nums" checked={readNums} onChange={(e) => setReadNums(e.target.checked)} />
+          數字念成中文（350元 → 三百五十元、3/15 → 三月十五日）
+        </label>
+        <details className="text-xs">
+          <summary className="cursor-pointer font-semibold text-ink-soft">讀音字典（多音字、品牌名、英文縮寫）</summary>
+          <textarea data-testid="read-dict" aria-label="讀音字典" placeholder={'每行一筆：原文 => 念法\niPhone => 愛風'} className="mt-1 h-20 w-full resize-none rounded-lg border border-line bg-surface p-2 text-xs outline-none focus:border-brand" value={dictText} onChange={(e) => { setDictText(e.target.value); try { localStorage.setItem(DICT_KEY, e.target.value); } catch { /* 存不了就算了 */ } }} />
+          <p className="mt-1 text-[11px] text-ink-mute">只影響念出來的聲音，字幕仍顯示原文。</p>
+        </details>
         <label className="flex items-center gap-2 text-xs font-semibold text-ink">
           <input type="checkbox" className="accent-brand" checked={withCaptions} onChange={(e) => setWithCaptions(e.target.checked)} />
           同時加上字幕（依句子自動對齊配音）
@@ -298,6 +363,8 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
       )}
 
       {section === 'record' && <RecordCaption isPro={isPro} guard={guard} playback={playback} />}
+      {section === 'rerecord' && <RerecordSentence guard={guard} />}
+      {section === 'polish' && <VoicePolish />}
 
       {section === 'captions' && (
         <div>
@@ -312,6 +379,8 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
               `用目前聲音朗讀 ${captionCount} 句字幕`
             )}
           </Button>
+          <Button variant="secondary" size="sm" className="mt-2 w-full" data-testid="fit-voice" onClick={fitVoice}>依字幕時間微調配音速度</Button>
+          <p className="mt-1 text-[11px] text-ink-mute">配音比字幕長就加快（最多 1.15 倍，音高不變），比字幕短的不動。</p>
         </div>
       )}
 

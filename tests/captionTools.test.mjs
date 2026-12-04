@@ -183,3 +183,101 @@ test('文字剪輯：剪接處補音量淡化', () => {
   const pre = [{ mediaId: 'm', in: 0, out: 3, volEnv: [{ t: 0, v: 0.5 }] }, { mediaId: 'm', in: 5, out: 8 }];
   assert.equal(seamFades(pre).clips[0].volEnv[0].v, 0.5);
 });
+
+// ---- 語音 ----
+import { parseScript, scriptTags, numToCn, readNumbers, parseReadRules, applyReading, fitToCaptions, cutAudioRange } from '../src/lib/voiceScript.ts';
+import { trimSilence, highpass, compress, normalizeVoice, cleanVoice, findBreaths, findPops, softenSpans, removePops } from '../src/lib/voiceClean.ts';
+
+test('語音：朗讀稿標記', () => {
+  const items = parseScript('【男】大家好。[停1]【女】你好嗎？／[速1.5]快一點喔！');
+  assert.deepEqual(items.map((i) => [i.display, i.tag, i.rate, i.pause]), [['大家好', '男', 1, 1], ['你好嗎？', '女', 1, 0.5], ['快一點喔！', '女', 1.5, null]]);
+  assert.deepEqual(scriptTags(items), ['男', '女']);
+  assert.equal(parseScript('3/15 開賣').length, 1);
+  assert.equal(parseScript('日期 3/15 開賣')[0].pause, null);
+});
+
+test('語音：數字念法', () => {
+  assert.deepEqual([350, 105, 200, 12, 20, 10, 1000, 10000, 12345, 100000, 2000, 10005].map(numToCn), ['三百五十', '一百零五', '兩百', '十二', '二十', '十', '一千', '一萬', '一萬兩千三百四十五', '十萬', '兩千', '一萬零五']);
+  assert.equal(readNumbers('只要350元'), '只要三百五十元');
+  assert.equal(readNumbers('3/15 開賣，打 5% 折'), '三月十五日 開賣，打 百分之五 折');
+  assert.equal(readNumbers('12:30 集合，12:00 開始'), '十二點三十分 集合，十二點整 開始');
+  assert.equal(readNumbers('2026年'), '二零二六年');
+  assert.equal(readNumbers('電話 0912-345-678'), '電話 零九一二三四五六七八');
+  assert.equal(readNumbers('3.5 公斤，1,000 元'), '三點五 公斤，一千 元');
+});
+
+test('語音：讀音字典', () => {
+  const rules = parseReadRules('iPhone => 愛風\n行長 => 航長\n壞掉的一行');
+  assert.equal(rules.length, 2);
+  assert.equal(applyReading('iPhone 賣 350', rules, true), '愛風 賣 三百五十');
+  assert.equal(applyReading('iPhone 350', rules, false), '愛風 350');
+});
+
+test('語音：配音對齊字幕與分句挖洞', () => {
+  const clips = [{ id: 'a', start: 0, in: 0, out: 3 }, { id: 'b', start: 5, in: 3, out: 4 }, { id: 'c', start: 8, in: 0, out: 6 }];
+  const caps = [{ start: 0, end: 2.8 }, { start: 5, end: 7 }, { start: 8, end: 10 }];
+  const r = fitToCaptions(clips, caps);
+  assert.equal(r.speeds.get('a'), 1.07);
+  assert.equal(r.speeds.has('b'), false);
+  assert.equal(r.speeds.get('c'), 1.15);
+  assert.deepEqual(r.stillLong, ['c']);
+  let n = 0;
+  const cut = cutAudioRange([{ id: 'x', mediaId: 'v', start: 0, in: 0, out: 10 }, { id: 'y', mediaId: 'music', start: 0, in: 0, out: 10 }], new Set(['v']), 3, 5, () => 'n' + n++);
+  assert.equal(cut.cut, 1);
+  assert.deepEqual(cut.clips.map((c) => [c.id, c.start, c.in, c.out]), [['x', 0, 0, 3], ['n0', 5, 5, 10], ['y', 0, 0, 10]]);
+});
+
+const sr = 16000;
+const tone = (sec, amp, f = 220) => Float32Array.from({ length: Math.floor(sec * sr) }, (_, i) => amp * Math.sin((2 * Math.PI * f * i) / sr));
+const cat = (...p) => { const o = new Float32Array(p.reduce((a, x) => a + x.length, 0)); let k = 0; for (const x of p) { o.set(x, k); k += x.length; } return o; };
+const quiet = (sec) => new Float32Array(Math.floor(sec * sr));
+const noise = (sec, amp, seed = 1) => { let s = seed; return Float32Array.from({ length: Math.floor(sec * sr) }, () => { s = (s * 16807) % 2147483647; return amp * (s / 2147483647 - 0.5) * 2; }); };
+
+test('語音：修剪空白、壓縮、標準化', () => {
+  const x = cat(quiet(1), tone(1, 0.3), quiet(1.5), tone(1, 0.3), quiet(1));
+  const t = trimSilence(x, sr, { maxGap: 0.6, gap: 0.25, head: 0.05, tail: 0.1 });
+  const dur = t.samples.length / sr;
+  assert.ok(Math.abs(dur - (0.05 + 1 + 0.25 + 1 + 0.1)) < 0.06, String(dur));
+  assert.ok(t.removed > 2.5);
+  const loud = cat(tone(1, 0.9), tone(1, 0.1));
+  const c = compress(loud, sr);
+  const peak = (a) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  assert.ok(peak(c.subarray(sr / 2, sr)) < 0.9 * 0.5);
+  const n = normalizeVoice(tone(1, 0.05), sr, -18, -1);
+  assert.ok(n.gainDb > 5 && peak(n.samples) <= 0.9);
+  const low = highpass(tone(1, 0.5, 30), sr, 80);
+  assert.ok(peak(low.subarray(sr / 2)) < 0.15);
+  const cl = cleanVoice(x, sr);
+  assert.ok(cl.stats.removed > 2 && cl.samples.length < x.length);
+  const same = trimSilence(quiet(1), sr);
+  assert.equal(same.removed, 0);
+});
+
+test('語音：換氣與爆音偵測', () => {
+  const speech = tone(1, 0.4, 300);
+  const breath = noise(0.35, 0.03);
+  const x = cat(speech, breath, speech);
+  const b = findBreaths(x, sr);
+  assert.equal(b.length, 1);
+  assert.ok(Math.abs(b[0].start - 1) < 0.1 && b[0].end - b[0].start > 0.2);
+  assert.equal(findBreaths(cat(speech, quiet(0.5), speech), sr).length, 0);
+  const pop = tone(0.05, 0.8, 60);
+  const withPop = cat(tone(0.5, 0.2, 300), pop, tone(0.5, 0.2, 300));
+  const p = findPops(withPop, sr);
+  assert.equal(p.length, 1);
+  assert.ok(Math.abs(p[0].start - 0.5) < 0.06);
+  assert.equal(findPops(tone(1, 0.2, 300), sr).length, 0);
+  const soft = softenSpans(x, sr, b, -14);
+  const rms = (a) => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length);
+  assert.ok(rms(soft.subarray(Math.floor(1.05 * sr), Math.floor(1.3 * sr))) < rms(x.subarray(Math.floor(1.05 * sr), Math.floor(1.3 * sr))) * 0.3);
+  const fixed = removePops(withPop, sr, p);
+  assert.ok(rms(fixed.subarray(Math.floor(0.5 * sr), Math.floor(0.55 * sr))) < rms(withPop.subarray(Math.floor(0.5 * sr), Math.floor(0.55 * sr))) * 0.5);
+});
+
+import { cutSpans } from '../src/lib/voiceClean.ts';
+test('語音：剪掉指定範圍', () => {
+  const x = tone(2, 0.4);
+  const y = cutSpans(x, sr, [{ start: 0.5, end: 1 }]);
+  assert.equal(y.length, x.length - sr / 2);
+  assert.equal(cutSpans(x, sr, []).length, x.length);
+});

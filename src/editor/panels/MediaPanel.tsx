@@ -3,7 +3,7 @@ import { useProxyJobs } from '../../lib/proxy';
 import { findDuplicate } from '../../lib/mediaOrganize';
 import { builtinOf } from '../../lib/builtinMedia';
 import { isMissing, isOnServer, moveToDevice, relinkFiles, saveLocalFile, storageUsage } from '../../lib/localMedia';
-import { AlertTriangle, HardDrive, ImageIcon, Layers, Loader2, Palette, Sparkles, Square, UploadCloud, Video } from 'lucide-react';
+import { AlertTriangle, Camera, FolderUp, HardDrive, ImageIcon, Layers, Loader2, Palette, Sparkles, Square, UploadCloud, Video } from 'lucide-react';
 import { formatTime, uid } from '../../lib/format';
 import { kindOf, probe, videoPoster } from '../../lib/media';
 import type { MediaItem, ProjectData } from '../../lib/types';
@@ -13,6 +13,10 @@ import { useAuth } from '../../lib/auth';
 import { useAutoEdit } from '../AutoEditDialog';
 import { BuiltinDialog } from '../BuiltinDialog';
 import { MediaLibrary } from './MediaLibrary';
+import { CommonLibrary } from './CommonLibrary';
+import { captureFrame } from '../frameCapture';
+import { folderOfPath } from '../../lib/mediaTools';
+import { readDropped } from '../../lib/dropFiles';
 import { RecordVideoDialog } from '../RecordVideoDialog';
 import { ColorBlockDialog } from '../ColorBlockDialog';
 import { useEditor } from '../store';
@@ -20,11 +24,12 @@ import { ensureUnlocked } from '../locks';
 import { audioCategoryOf, DEFAULT_OVERLAY_TRANSFORM, freeOverlayLane, mainInsertIndex } from '../../lib/timeline';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 
-type Section = 'upload' | 'images' | 'library';
+type Section = 'upload' | 'images' | 'library' | 'common';
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'upload', label: '上傳' },
   { id: 'images', label: '常用圖片' },
   { id: 'library', label: '素材' },
+  { id: 'common', label: '我的常用' },
 ];
 
 /** 拖曳素材到時間軸時，用來傳素材 id 的資料類型 */
@@ -120,9 +125,12 @@ export function MediaPanel() {
   // 選了影片先問要不要自動剪輯（專業版功能；免費版選自動剪輯會看到升級說明，檔案照常加入）
   const [asking, setAsking] = useState<File[] | null>(null);
 
-  const upload = (files: FileList | File[]) => {
+  /** 拖進來或選整個資料夾時，記下每個檔案要放進哪個素材資料夾 */
+  const folderOf = useRef(new Map<File, string | null>());
+  const upload = (files: FileList | File[], folders?: Map<File, string | null>) => {
     // 先轉成陣列：呼叫端接著會清空 input，FileList 會跟著變空
     const list = Array.from(files);
+    folders?.forEach((v, k) => folderOf.current.set(k, v));
     if (list.some((f) => kindOf(f) === 'video')) setAsking(list);
     else void addFiles(list, false);
   };
@@ -163,6 +171,9 @@ export function MediaPanel() {
       try {
         const first = useEditor.getState().data.clips.length === 0 && kind !== 'audio';
         const m = await importMediaFile(file);
+        const folder = folderOf.current.get(file);
+        folderOf.current.delete(file);
+        if (folder) useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === m.id ? { ...x, folder } : x)) }));
         // 影片交給自動剪輯，分析完讓使用者選版本後才放上時間軸
         if (kind === 'video' && autoEdit) useAutoEdit.getState().enqueue(m);
         else if (first) addToTimeline(m);
@@ -215,6 +226,26 @@ export function MediaPanel() {
     void storageUsage().then(setUsage);
   }, [media.length]);
 
+  const folderInput = useRef<HTMLInputElement>(null);
+  const grabFrame = async () => {
+    const blob = await captureFrame();
+    if (!blob) return toast('先在時間軸加入影片，才有畫面可以擷取', 'info');
+    try {
+      const id = uid();
+      const t = useEditor.getState().time;
+      const name = `畫面 ${formatTime(t)}`;
+      const saved = await saveLocalFile(id, blob, `${name}.png`);
+      const preview = URL.createObjectURL(blob);
+      const thumb = await imageThumb(preview);
+      const meta = await probe(preview, 'image');
+      URL.revokeObjectURL(preview);
+      const item: MediaItem = { id, name, kind: 'image', url: saved.url, origin: 'upload', thumb, local: saved.local, folder: '擷取畫面', added: Date.now(), ...meta };
+      useEditor.getState().commit((d) => ({ ...d, media: [...d.media, item] }));
+      toast(`已把 ${name} 存進素材庫的「擷取畫面」資料夾，可以當封面、定格或疊加圖`, 'success');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  };
   const [recording, setRecording] = useState(false);
   const [block, setBlock] = useState(false);
   const [builtin, setBuiltin] = useState(false);
@@ -259,7 +290,7 @@ export function MediaPanel() {
         onDrop={(e) => {
           e.preventDefault();
           setOver(false);
-          upload(e.dataTransfer.files);
+          void readDropped(e.dataTransfer).then((got) => got.length && upload(got.map((g) => g.file), new Map(got.map((g) => [g.file, g.folder]))));
         }}
         className={`mt-3 flex w-full flex-col items-center rounded-2xl border-2 border-dashed px-4 py-6 text-center transition ${over ? 'border-brand bg-brand-soft/60' : 'border-line hover:border-brand/50 hover:bg-brand-soft/30'}`}
       >
@@ -267,6 +298,12 @@ export function MediaPanel() {
         <span className="mt-2 text-sm font-bold">加入影片、圖片、音樂</span>
         <span className="mt-0.5 text-xs text-ink-mute">點一下或把檔案拖進來</span>
       </button>
+      <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => folderInput.current?.click()} data-testid="open-folder-import">
+        <FolderUp className="size-4" /> 加入整個資料夾
+      </Button>
+      <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => void grabFrame()} data-testid="grab-frame">
+        <Camera className="size-4" /> 擷取目前畫面存成圖片
+      </Button>
       <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => setRecording(true)} data-testid="open-record">
         <Video className="size-4" /> 錄螢幕或鏡頭
       </Button>
@@ -322,6 +359,21 @@ export function MediaPanel() {
           <input ref={relinkInput} type="file" multiple accept="video/*,image/*,audio/*" className="hidden" onChange={(e) => (e.target.files && relink(e.target.files), (e.target.value = ''))} />
         </div>
       )}
+      <input
+        ref={folderInput}
+        type="file"
+        multiple
+        // @ts-expect-error webkitdirectory 不在標準型別裡，但 Chrome、Safari、Edge、Firefox 都支援
+        webkitdirectory=""
+        className="hidden"
+        data-testid="folder-input"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []).filter((f) => kindOf(f));
+          if (files.length) upload(files, new Map(files.map((f) => [f, folderOfPath((f as File & { webkitRelativePath?: string }).webkitRelativePath)])));
+          else if (e.target.files?.length) toast('這個資料夾裡沒有影片、圖片或音訊', 'info');
+          e.target.value = '';
+        }}
+      />
       <input ref={input} type="file" multiple accept="video/*,image/*,audio/*" className="hidden" onChange={(e) => (e.target.files && upload(e.target.files), (e.target.value = ''))} />
       </>}
 
@@ -353,6 +405,7 @@ export function MediaPanel() {
       </>}
 
       {section === 'library' && <MediaLibrary />}
+      {section === 'common' && <CommonLibrary />}
       </div>
       {recording && <RecordVideoDialog onClose={() => setRecording(false)} />}
       {builtin && <BuiltinDialog onClose={() => setBuiltin(false)} />}

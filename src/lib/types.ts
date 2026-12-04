@@ -88,6 +88,9 @@ export interface MediaItem {
   added?: number;
   /** 程式產生的內建素材（沒有版權問題）：種類名稱 */
   builtin?: string;
+  /** 顏色標籤（跟標記點同一組顏色）與備註，素材庫整理用 */
+  color?: string;
+  note?: string;
 }
 
 export type EraseMode = 'fill' | 'blur' | 'mosaic';

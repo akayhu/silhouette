@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpDown, ChevronDown, ChevronRight, Eye, Film, FolderInput, ImageIcon, Info, LayoutGrid, Layers, List, Loader2, Music, Pencil, Plus, Scissors, Search, Star, Tag, Trash2, Brush } from 'lucide-react';
+import { ArrowUpDown, Bookmark, ChevronDown, ChevronRight, Eye, Film, FolderInput, ImageIcon, Info, LayoutGrid, Layers, List, Loader2, Music, Pencil, Plus, Scissors, Search, Star, Tag, Trash2, Brush, Download } from 'lucide-react';
 import { isMissing } from '../../lib/localMedia';
 import { allTags, filterMedia, isFiltering, NO_FILTER, withTag, withoutTag, type KindFilter, type MediaFilter } from '../../lib/mediaFilter';
-import { folderNames, groupByFolder, normalizeFolder, referencedIds, renamed, sizeText, SORT_LABELS, sortMedia, unusedMedia, useCounts, usageOf, withFolder, type SortKey } from '../../lib/mediaOrganize';
+import { folderNames, normalizeFolder, referencedIds, renamed, sizeText, SORT_LABELS, sortMedia, unusedMedia, useCounts, usageOf, withFolder, type SortKey } from '../../lib/mediaOrganize';
+import { batchRename, downloadName, GROUP_LABELS, groupMedia, ORIENTATION_LABELS, replaceEverywhere, RES_LABELS, type GroupMode } from '../../lib/mediaTools';
+import { MARKER_COLORS, MAX_NOTE } from '../../lib/chapters';
 import { estimateFps, framesAt, sampleDiffs } from '../../lib/mediaProbe';
 import { DEFAULT_SCENE, MAX_SCENES, pickCuts, segmentsFrom, type SceneClip } from '../../lib/sceneDetect';
 import { formatTime, uid } from '../../lib/format';
@@ -12,9 +14,11 @@ import { Button, Modal, useToast } from '../../components/ui';
 import { MediaPreview } from '../MediaPreview';
 import { useEditor } from '../store';
 import { addToOverlay, addToTimeline, MEDIA_DRAG_TYPE, ProxyTag } from './MediaPanel';
+import { useCommon } from './CommonLibrary';
 
 const VIEW_KEY = 'silhouette.mediaView';
 const SORT_KEY = 'silhouette.mediaSort';
+const GROUP_KEY = 'silhouette.mediaGroup';
 const read = <T extends string>(key: string, ok: readonly T[], fallback: T): T => {
   try {
     const v = localStorage.getItem(key);
@@ -53,7 +57,9 @@ export function MediaLibrary() {
   const visible = useMemo(() => sortMedia(filterMedia(listed, filter, refs), sort, uses), [listed, filter, refs, sort, uses]);
   const tags = useMemo(() => allTags(listed), [listed]);
   const folders = useMemo(() => folderNames(listed), [listed]);
-  const groups = useMemo(() => groupByFolder(visible), [visible]);
+  const [groupMode, setGroupMode] = useState<GroupMode>(() => read(GROUP_KEY, Object.keys(GROUP_LABELS) as GroupMode[], 'folder'));
+  const groups = useMemo(() => groupMedia(visible, groupMode), [visible, groupMode]);
+  const [batch, setBatch] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const lastPicked = useRef<string | null>(null);
@@ -154,6 +160,7 @@ export function MediaLibrary() {
         setRenaming(null);
       }}
       onInfo={() => setInfo(info === m.id ? null : m.id)}
+      onPatch={(fn) => patchOne(m.id, fn)}
       onRemove={() => removeIds(new Set([m.id]))}
     />
   );
@@ -228,6 +235,32 @@ export function MediaLibrary() {
               </button>
             )}
           </div>
+          <div className="flex items-center gap-1.5">
+            <select aria-label="分組方式" data-testid="media-group" className="h-8 min-w-0 flex-1 rounded-lg bg-sunken px-1.5 text-[11px] font-bold text-ink-soft outline-none" value={groupMode} onChange={(e) => { setGroupMode(e.target.value as GroupMode); write(GROUP_KEY, e.target.value); setCollapsed(new Set()); }}>
+              {(Object.keys(GROUP_LABELS) as GroupMode[]).map((k) => (
+                <option key={k} value={k}>分組：{GROUP_LABELS[k]}</option>
+              ))}
+            </select>
+            <select aria-label="畫面方向" data-testid="media-shape" className="h-8 min-w-0 flex-1 rounded-lg bg-sunken px-1.5 text-[11px] font-bold text-ink-soft outline-none" value={filter.shape ?? ''} onChange={(e) => setFilter((f) => ({ ...f, shape: (e.target.value || null) as MediaFilter['shape'] }))}>
+              <option value="">方向：全部</option>
+              {(Object.keys(ORIENTATION_LABELS) as (keyof typeof ORIENTATION_LABELS)[]).map((k) => (
+                <option key={k} value={k}>{ORIENTATION_LABELS[k]}</option>
+              ))}
+            </select>
+            <select aria-label="解析度" data-testid="media-res" className="h-8 min-w-0 flex-1 rounded-lg bg-sunken px-1.5 text-[11px] font-bold text-ink-soft outline-none" value={filter.res ?? ''} onChange={(e) => setFilter((f) => ({ ...f, res: (e.target.value || null) as MediaFilter['res'] }))}>
+              <option value="">解析度：全部</option>
+              {(Object.keys(RES_LABELS) as (keyof typeof RES_LABELS)[]).map((k) => (
+                <option key={k} value={k}>{RES_LABELS[k]}</option>
+              ))}
+            </select>
+          </div>
+          {listed.some((m) => m.color) && (
+            <div className="flex items-center gap-1.5" role="group" aria-label="顏色標籤">
+              {MARKER_COLORS.filter((c) => listed.some((m) => m.color === c)).map((c) => (
+                <button key={c} type="button" aria-label={`只看顏色 ${c}`} aria-pressed={filter.color === c} onClick={() => setFilter((f) => ({ ...f, color: f.color === c ? null : c }))} className={`size-5 rounded-full border-2 transition ${filter.color === c ? 'border-ink' : 'border-transparent hover:border-line'}`} style={{ background: c }} />
+              ))}
+            </div>
+          )}
           {tags.length > 0 && (
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="標籤">
               {tags.map(({ tag, count }) => (
@@ -252,10 +285,17 @@ export function MediaLibrary() {
             <Button size="sm" variant="secondary" onClick={() => addPicked(false)}>加入主軌</Button>
             <Button size="sm" variant="secondary" onClick={() => addPicked(true)}>疊加</Button>
             <button type="button" className={iconBtn} aria-label="收藏選取的素材" title="收藏／取消收藏" onClick={favPicked}><Star className="size-3.5" /></button>
+            <button type="button" className={iconBtn} aria-label="批次改名" title="批次改名" data-testid="picked-rename" onClick={() => setBatch((v) => !v)}><Pencil className="size-3.5" /></button>
             <button type="button" className={iconBtn} aria-label="移到資料夾" title="移到資料夾" data-testid="picked-folder" onClick={() => setFoldering(foldering === '*' ? null : '*')}><FolderInput className="size-3.5" /></button>
             <Button size="sm" variant="danger" onClick={removePicked}>移除</Button>
             <button className="px-1 text-[11px] font-bold text-ink-mute underline" onClick={clearPicked}>取消</button>
           </div>
+          {batch && <BatchRename items={pickedItems} onApply={(names) => {
+            const map = new Map(pickedItems.map((m, i) => [m.id, names[i]]));
+            useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (map.has(x.id) ? { ...x, name: map.get(x.id)! } : x)) }));
+            toast(`已幫 ${pickedItems.length} 個素材改名`, 'success');
+            setBatch(false);
+          }} />}
           {foldering === '*' && <FolderPicker folders={folders} onPick={(f) => moveToFolder(new Set(pickedItems.map((m) => m.id)), f)} />}
         </div>
       )}
@@ -273,33 +313,34 @@ export function MediaLibrary() {
         {listed.length === 0 && <p className="py-6 text-center text-xs text-ink-mute">還沒有素材</p>}
         {listed.length > 0 && visible.length === 0 && <p className="py-6 text-center text-xs text-ink-mute">沒有符合的素材</p>}
         {groups.map((g) => {
-          const key = g.folder ?? '';
-          const shut = g.folder !== null && collapsed.has(g.folder);
+          const shut = g.key !== null && collapsed.has(g.key);
           return (
-            <section key={key || '__none'} aria-label={g.folder ?? '未分類'} className="space-y-2">
-              {g.folder !== null && (
+            <section key={g.key ?? '__none'} aria-label={g.label} className="space-y-2">
+              {g.key !== null && (
                 <div className="flex items-center gap-1.5 pt-1">
                   <button
                     type="button"
-                    data-testid={`folder-${g.folder}`}
+                    data-testid={`folder-${g.key}`}
                     aria-expanded={!shut}
                     onClick={() =>
                       setCollapsed((s) => {
                         const n = new Set(s);
-                        if (n.has(g.folder!)) n.delete(g.folder!);
-                        else n.add(g.folder!);
+                        if (n.has(g.key!)) n.delete(g.key!);
+                        else n.add(g.key!);
                         return n;
                       })
                     }
                     className="flex min-w-0 flex-1 items-center gap-1 text-left text-xs font-extrabold text-ink-soft hover:text-ink"
                   >
                     {shut ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
-                    <span className="truncate">{g.folder}</span>
+                    <span className="truncate">{g.label}</span>
                     <span className="font-semibold text-ink-mute">{g.items.length}</span>
                   </button>
-                  <button type="button" className="text-[11px] font-bold text-ink-mute hover:text-brand" title="素材不會刪除，只是移出這個資料夾" onClick={() => moveToFolder(new Set(g.items.map((x) => x.id)), null)}>
-                    解散
-                  </button>
+                  {g.folder && (
+                    <button type="button" className="text-[11px] font-bold text-ink-mute hover:text-brand" title="素材不會刪除，只是移出這個資料夾" onClick={() => moveToFolder(new Set(g.items.map((x) => x.id)), null)}>
+                      解散
+                    </button>
+                  )}
                 </div>
               )}
               {!shut && (view === 'grid' ? <div className="grid grid-cols-2 gap-2">{g.items.map(card)}</div> : g.items.map(card))}
@@ -419,6 +460,7 @@ interface CardProps {
   onRename: () => void;
   onRenameDone: (raw: string | null) => void;
   onInfo: () => void;
+  onPatch: (fn: (m: MediaItem) => MediaItem) => void;
   onRemove: () => void;
 }
 
@@ -461,7 +503,10 @@ function MediaCard(p: CardProps) {
               onBlur={(e) => p.onRenameDone(e.currentTarget.value)}
             />
           ) : (
-            <div className="truncate text-xs font-bold" title="點兩下改名" onDoubleClick={p.onRename}>{m.name}</div>
+            <div className="flex items-center gap-1.5">
+              {m.color && <span className="size-2.5 shrink-0 rounded-full" style={{ background: m.color }} aria-label="顏色標籤" data-testid="color-dot" />}
+              <div className="min-w-0 truncate text-xs font-bold" title="點兩下改名" onDoubleClick={p.onRename}>{m.name}</div>
+            </div>
           )}
           <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-ink-mute">
             <KindIcon className="size-3" />
@@ -470,6 +515,7 @@ function MediaCard(p: CardProps) {
             {isMissing(m) && <span className="rounded bg-brand-soft px-1 font-bold text-brand">需重新提供</span>}
             <ProxyTag media={m} />
           </div>
+          {m.note && <div className="mt-0.5 truncate text-[10px] text-ink-soft" title={m.note}>📝 {m.note}</div>}
           {(m.tags?.length || p.tagging) && (
             <div className="mt-1 flex flex-wrap items-center gap-1">
               {m.tags?.map((t) => (
@@ -496,7 +542,7 @@ function MediaCard(p: CardProps) {
               )}
             </div>
           )}
-          <div className="mt-1 flex items-center gap-0.5 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100">
+          <div className="mt-1 flex flex-wrap items-center gap-0.5 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100">
             <button type="button" onClick={p.onFav} data-testid={`media-fav-${m.id}`} className={`${iconBtn} !p-1 ${m.fav ? '!text-amber-500 opacity-100' : ''}`} aria-label={m.fav ? '取消收藏' : '收藏'} aria-pressed={!!m.fav} title={m.fav ? '取消收藏' : '收藏，固定排在最前面'}>
               <Star className={`size-3.5 ${m.fav ? 'fill-amber-400' : ''}`} />
             </button>
@@ -520,7 +566,7 @@ function MediaCard(p: CardProps) {
         </div>
       </div>
       {p.foldering && <div className="mt-1.5"><FolderPicker folders={p.folders} onPick={p.onMoveFolder} /></div>}
-      {p.info && <InfoPanel m={m} />}
+      {p.info && <InfoPanel m={m} onPatch={p.onPatch} />}
       {p.scenes.length > 0 && (
         <div className="mt-1.5">
           <button type="button" className="flex items-center gap-1 text-[11px] font-bold text-ink-soft hover:text-ink" aria-expanded={scenesOpen} data-testid={`scenes-toggle-${m.id}`} onClick={() => setScenesOpen((v) => !v)}>
@@ -544,12 +590,32 @@ function Row({ k, v }: { k: string; v: React.ReactNode }) {
 }
 
 /** 素材資訊、用在時間軸哪裡、自動分段 */
-function InfoPanel({ m }: { m: MediaItem }) {
+function InfoPanel({ m, onPatch }: { m: MediaItem; onPatch: (fn: (m: MediaItem) => MediaItem) => void }) {
   const toast = useToast();
   const data = useEditor((s) => s.data);
   const [fps, setFps] = useState<number | null | undefined>(undefined);
   const placed = useMemo(() => layoutMain(data.clips), [data.clips]);
   const where = useMemo(() => usageOf(data, m.id, placed), [data, m.id, placed]);
+  const common = useCommon();
+  const [replacing, setReplacing] = useState(false);
+  const toggleCommon = () => {
+    const had = common.list.some((e) => e.id === m.id);
+    if (had) common.remove(m.id);
+    else if (!common.add(m)) return toast('存不下這個常用素材（瀏覽器空間不夠）', 'error');
+    toast(had ? '已從我的常用移除' : '已加入我的常用，開新專案也能在「我的常用」找到', 'success');
+  };
+  const download = async () => {
+    try {
+      const blob = await (await fetch(m.url)).blob();
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = downloadName(m, blob.type);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    } catch {
+      toast('下載不了這個素材', 'error');
+    }
+  };
   const [sens, setSens] = useState('mid');
   const [job, setJob] = useState<{ p: number } | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -625,6 +691,51 @@ function InfoPanel({ m }: { m: MediaItem }) {
         {m.local && <Row k="原始檔名" v={m.local.fileName} />}
       </dl>
       <div className="mt-1.5 border-t border-line pt-1.5">
+        <div className="flex items-center gap-1.5" role="group" aria-label="顏色標籤">
+          <span className="font-bold text-ink-soft">顏色</span>
+          {MARKER_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={`顏色 ${c}`}
+              aria-pressed={m.color === c}
+              data-testid={`media-color-${c.slice(1)}`}
+              onClick={() => onPatch((x) => (x.color === c ? (({ color: _c, ...r }) => r)(x) : { ...x, color: c }))}
+              className={`size-5 rounded-full border-2 transition ${m.color === c ? 'border-ink' : 'border-transparent hover:border-line'}`}
+              style={{ background: c }}
+            />
+          ))}
+        </div>
+        <input
+          aria-label="素材備註"
+          data-testid="media-note"
+          className="mt-1.5 h-7 w-full rounded-lg border border-line bg-surface px-2 text-[11px] outline-none focus:border-brand"
+          placeholder="備註，例如：這支是主訪"
+          maxLength={MAX_NOTE}
+          defaultValue={m.note ?? ''}
+          onBlur={(e) => {
+            const note = e.currentTarget.value.trim();
+            if (note !== (m.note ?? '')) onPatch((x) => (note ? { ...x, note } : (({ note: _n, ...r }) => r)(x)));
+          }}
+          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+        />
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          <button type="button" data-testid="media-download" disabled={!m.url} onClick={() => void download()} className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-1.5 py-0.5 font-bold hover:border-brand/50 hover:text-brand disabled:opacity-50">
+            <Download className="size-3" /> 下載原檔
+          </button>
+          {m.local && (
+            <button type="button" data-testid="media-common" onClick={toggleCommon} className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-bold ${common.list.some((e) => e.id === m.id) ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface hover:border-brand/50 hover:text-brand'}`}>
+              <Bookmark className="size-3" /> {common.list.some((e) => e.id === m.id) ? '已在我的常用' : '加入我的常用'}
+            </button>
+          )}
+          {m.url && (
+            <button type="button" data-testid="media-replace-all" onClick={() => setReplacing(true)} className="rounded-md border border-line bg-surface px-1.5 py-0.5 font-bold hover:border-brand/50 hover:text-brand">
+              全部替換成…
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="mt-1.5 border-t border-line pt-1.5">
         <div className="font-bold text-ink-soft">用在哪裡（{where.length} 處）</div>
         {where.length === 0 ? (
           <div className="mt-0.5 text-ink-mute">還沒用在時間軸上</div>
@@ -663,6 +774,76 @@ function InfoPanel({ m }: { m: MediaItem }) {
           </div>
         </div>
       )}
+      <ReplaceAllPicker open={replacing} from={m} onClose={() => setReplacing(false)} />
+    </div>
+  );
+}
+
+/** 全部替換：選一個同類的素材，時間軸上所有用到目前素材的片段一次換掉 */
+function ReplaceAllPicker({ open, from, onClose }: { open: boolean; from: MediaItem; onClose: () => void }) {
+  const toast = useToast();
+  const media = useEditor((s) => s.data.media);
+  const uses = useEditor((s) => useCounts(s.data).get(from.id) ?? 0);
+  const choices = media.filter((x) => x.id !== from.id && x.origin !== 'stem' && x.url && (x.kind === 'audio') === (from.kind === 'audio'));
+  const apply = (next: MediaItem) => {
+    const r = replaceEverywhere(useEditor.getState().data, from, next);
+    if (!r) return toast('時間軸上沒有用到這個素材，沒有東西可以換', 'info');
+    useEditor.getState().commit(() => r.data);
+    toast(`已把 ${r.count} 處換成「${next.name}」，按復原可以還原`, 'success');
+    onClose();
+  };
+  return (
+    <Modal open={open} onClose={onClose}>
+      <h2 className="text-lg font-bold">全部替換「{from.name}」</h2>
+      <p className="mt-1 text-xs leading-relaxed text-ink-mute">時間軸上用到它的 {uses} 處會換成你選的素材，裁切位置、大小、濾鏡、轉場都保留；跟原素材綁在一起的倒放、變速曲線、人聲分離會清掉。</p>
+      <div className="mt-3 max-h-64 space-y-1.5 overflow-auto" data-testid="replace-choices">
+        {choices.length === 0 && <p className="py-6 text-center text-xs text-ink-mute">素材庫裡沒有其他同類的素材</p>}
+        {choices.map((x) => (
+          <button key={x.id} type="button" onClick={() => apply(x)} className="flex w-full items-center gap-2 rounded-xl border border-line p-1.5 text-left hover:border-brand/50">
+            <span className="grid h-9 w-14 shrink-0 place-items-center overflow-hidden rounded bg-sunken">{x.thumb ? <img src={x.thumb} alt="" className="h-full w-full object-cover" /> : <Film className="size-4 text-ink-mute" />}</span>
+            <span className="min-w-0 flex-1 truncate text-xs font-bold">{x.name}</span>
+            <span className="text-[10px] text-ink-mute">{x.kind === 'image' ? '圖片' : formatTime(x.duration)}</span>
+          </button>
+        ))}
+      </div>
+      <div className="mt-4 flex justify-end">
+        <Button variant="secondary" onClick={onClose}>取消</Button>
+      </div>
+    </Modal>
+  );
+}
+
+/** 批次改名：取代、前後綴、流水號，套用前先看前幾個的結果 */
+function BatchRename({ items, onApply }: { items: MediaItem[]; onApply: (names: string[]) => void }) {
+  const [o, setO] = useState({ find: '', replace: '', prefix: '', suffix: '', numbered: false, start: 1, pad: 2 });
+  const names = batchRename(items.map((m) => m.name), { find: o.find, replace: o.replace, prefix: o.prefix, suffix: o.suffix, number: o.numbered ? { start: o.start, pad: o.pad } : null });
+  const input = 'h-7 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-[11px] outline-none focus:border-brand';
+  return (
+    <div className="space-y-1.5 rounded-xl bg-sunken/70 p-2" data-testid="batch-rename">
+      <div className="flex gap-1.5">
+        <input aria-label="尋找" className={input} placeholder="尋找" value={o.find} onChange={(e) => setO({ ...o, find: e.target.value })} />
+        <input aria-label="取代成" className={input} placeholder="取代成" value={o.replace} onChange={(e) => setO({ ...o, replace: e.target.value })} />
+      </div>
+      <div className="flex gap-1.5">
+        <input aria-label="前綴" data-testid="rename-prefix" className={input} placeholder="加在前面" value={o.prefix} onChange={(e) => setO({ ...o, prefix: e.target.value })} />
+        <input aria-label="後綴" className={input} placeholder="加在後面" value={o.suffix} onChange={(e) => setO({ ...o, suffix: e.target.value })} />
+      </div>
+      <label className="flex items-center gap-2 text-[11px] font-semibold">
+        <input type="checkbox" className="accent-brand" checked={o.numbered} onChange={(e) => setO({ ...o, numbered: e.target.checked })} /> 加流水號
+        {o.numbered && (
+          <>
+            從 <input aria-label="起始號碼" type="number" min={0} className="h-6 w-12 rounded border border-line bg-surface px-1" value={o.start} onChange={(e) => setO({ ...o, start: Number(e.target.value) })} />
+            補 <input aria-label="位數" type="number" min={1} max={6} className="h-6 w-10 rounded border border-line bg-surface px-1" value={o.pad} onChange={(e) => setO({ ...o, pad: Number(e.target.value) })} /> 位
+          </>
+        )}
+      </label>
+      <ul className="text-[11px] text-ink-soft" data-testid="rename-preview">
+        {names.slice(0, 3).map((n, i) => (
+          <li key={i} className="truncate">{items[i].name} → <b>{n}</b></li>
+        ))}
+        {names.length > 3 && <li className="text-ink-mute">…共 {names.length} 個</li>}
+      </ul>
+      <Button size="sm" data-testid="rename-apply" onClick={() => onApply(names)}>套用</Button>
     </div>
   );
 }

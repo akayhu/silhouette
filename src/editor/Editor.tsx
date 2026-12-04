@@ -55,6 +55,7 @@ import { addToTimeline, importMediaFile } from './panels/MediaPanel';
 import { usePreviewQuality } from './previewQuality';
 import { getTimeMode, subscribeTimeMode } from '../lib/format';
 import { snapshotNow } from './snapshot';
+import { setFrameCapture } from './frameCapture';
 import { AutoEditDialog } from './AutoEditDialog';
 import { useProjectPersistence } from './useProjectPersistence';
 import { NavigationWarning, PersistenceLoading, PersistenceNotice, SaveBadge } from './PersistenceUI';
@@ -401,6 +402,17 @@ export default function Editor() {
       toast('已下載目前畫面', 'success');
     }, 'image/png');
   }, [toast]);
+
+  // 素材面板的「擷取目前畫面」用
+  useEffect(() => {
+    setFrameCapture(async () => {
+      const canvas = canvasRef.current;
+      if (!canvas || !useEditor.getState().data.clips.length) return null;
+      engineRef.current?.render();
+      return new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
+    });
+    return () => setFrameCapture(null);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

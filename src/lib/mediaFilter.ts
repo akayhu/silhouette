@@ -10,13 +10,19 @@ export interface MediaFilter {
   tag: string | null;
   /** 只看還沒用在時間軸上的素材 */
   unusedOnly: boolean;
+  /** 畫面方向；null 不篩 */
+  shape: 'portrait' | 'landscape' | 'square' | null;
+  /** 解析度等級；null 不篩 */
+  res: '4k' | 'hd' | 'sd' | null;
+  /** 只看有這個顏色標籤的素材；null 不篩 */
+  color: string | null;
 }
 
-export const NO_FILTER: MediaFilter = { query: '', kind: 'all', tag: null, unusedOnly: false };
+export const NO_FILTER: MediaFilter = { query: '', kind: 'all', tag: null, unusedOnly: false, shape: null, res: null, color: null };
 export const MAX_TAGS = 8;
 export const MAX_TAG_LENGTH = 12;
 
-export const isFiltering = (f: MediaFilter) => !!f.query.trim() || f.kind !== 'all' || f.tag !== null || f.unusedOnly;
+export const isFiltering = (f: MediaFilter) => !!f.query.trim() || f.kind !== 'all' || f.tag !== null || f.unusedOnly || f.shape !== null || f.res !== null || f.color !== null;
 
 /** 標籤整理：去掉頭尾空白和 #，限制長度；空的回傳 null */
 export function normalizeTag(raw: string): string | null {
@@ -30,8 +36,11 @@ export function filterMedia(list: MediaItem[], f: MediaFilter, used: Set<string>
     if (f.kind !== 'all' && m.kind !== f.kind) return false;
     if (f.tag !== null && !(m.tags ?? []).includes(f.tag)) return false;
     if (f.unusedOnly && used.has(m.id)) return false;
+    if (f.shape !== null && shapeOf(m) !== f.shape) return false;
+    if (f.res !== null && resOf(m) !== f.res) return false;
+    if (f.color !== null && m.color !== f.color) return false;
     if (!q) return true;
-    return m.name.toLowerCase().includes(q) || (m.tags ?? []).some((t) => t.toLowerCase().includes(q));
+    return m.name.toLowerCase().includes(q) || (m.tags ?? []).some((t) => t.toLowerCase().includes(q)) || (m.note ?? '').toLowerCase().includes(q);
   });
 }
 
@@ -54,4 +63,18 @@ export function withoutTag(m: MediaItem, tag: string): MediaItem {
   const tags = (m.tags ?? []).filter((t) => t !== tag);
   const { tags: _old, ...rest } = m;
   return tags.length ? { ...rest, tags } : rest;
+}
+
+/** 畫面方向（寬高相差 5% 以內算正方形）；音訊或沒有尺寸回傳 null */
+export function shapeOf(m: Pick<MediaItem, 'width' | 'height' | 'kind'>): 'portrait' | 'landscape' | 'square' | null {
+  if (m.kind === 'audio' || !m.width || !m.height) return null;
+  const r = m.width / m.height;
+  return r > 1.05 ? 'landscape' : r < 0.95 ? 'portrait' : 'square';
+}
+
+/** 解析度等級：看短邊 */
+export function resOf(m: Pick<MediaItem, 'width' | 'height' | 'kind'>): '4k' | 'hd' | 'sd' | null {
+  if (m.kind === 'audio' || !m.width || !m.height) return null;
+  const short = Math.min(m.width, m.height);
+  return short >= 2000 ? '4k' : short >= 700 ? 'hd' : 'sd';
 }

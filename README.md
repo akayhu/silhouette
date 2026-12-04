@@ -62,6 +62,11 @@ npm run dev
 | 內建背景與特效素材 | `builtinMedia.ts` 以 Canvas 畫成 PNG 存成本機素材（固定種子，每次一樣）；特效類疊加時自動蓋滿並套混合模式 |
 | 長影片自動分段 | `sceneDetect.ts`＋`mediaProbe.ts`：取樣縮小灰階畫面算差異，用中位數＋MAD 找切點；結果存在 `ProjectData.scenes`，原檔不動 |
 | 縮圖大小與滑過預覽 | 列表／大縮圖切換（記在 localStorage）；影片縮圖依滑鼠位置 seek 預覽 |
+| 資料夾匯入、智慧分組、篩選 | `dropFiles.ts`（`webkitGetAsEntry` 遞迴讀拖入的資料夾）、`<input webkitdirectory>`；`mediaTools.groupMedia` 依資料夾／類型／方向／日期／來源分組；`mediaFilter` 加方向、解析度（看短邊）、顏色篩選 |
+| 批次改名、顏色標籤與備註 | `mediaTools.batchRename`（取代→前後綴→流水號）；`MediaItem.color／note`（沿用標記點顏色與 `cleanMarkerExtras` 清理） |
+| 全部替換素材 | `mediaTools.replaceEverywhere`：逐段呼叫 `replaceClipMedia`，音訊另算長度；種類不同不替換 |
+| 擷取畫面、更換縮圖、下載原檔 | `frameCapture.ts`（編輯器登記預覽 canvas 截圖）；預覽視窗把暫停那一格畫成縮圖；下載用 `fetch(blobUrl)` |
+| 我的常用素材 | `commonMedia.ts`：清單存 localStorage（只記中繼資料，檔案本來就在 IndexedDB）；刪除專案時 `Dashboard` 會保留清單內的檔案 |
 | 預覽畫質 | 預覽畫布短邊 540／360／270，記在 `localStorage`，不影響匯出 |
 | 三向色輪 | 陰影／中間調／亮部三個區域權重（三角形），推色與明暗，和曲線、選色、.cube 同烘一張 33³ 查表 |
 | 等化器 | 低架 200Hz／中頻 1kHz／高架 3.5kHz 三個 BiquadFilter，影片原聲與音訊片段；預覽與離線匯出共用 `createEqChain` |

@@ -1,15 +1,17 @@
 import { useRef, useState } from 'react';
 import { Layers, Plus } from 'lucide-react';
-import { Button, Modal } from '../components/ui';
+import { Button, Modal, useToast } from '../components/ui';
 import { formatTime } from '../lib/format';
 import type { MediaItem } from '../lib/types';
 import { addToOverlay, addToTimeline } from './panels/MediaPanel';
+import { useEditor } from './store';
 
 /**
  * 素材預覽：加進時間軸之前先看一遍，標出要用的那一段（入點～出點）再插入，
  * 不用先丟進時間軸再裁。圖片就直接看、直接插入。
  */
 export function MediaPreview({ media, onClose }: { media: MediaItem; onClose: () => void }) {
+  const toast = useToast();
   const el = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const [range, setRange] = useState<{ in: number; out: number }>({ in: 0, out: media.duration });
   const [time, setTime] = useState(0);
@@ -20,6 +22,19 @@ export function MediaPreview({ media, onClose }: { media: MediaItem; onClose: ()
   const mark = (side: 'in' | 'out') => {
     const t = el.current?.currentTime ?? 0;
     setRange((r) => (side === 'in' ? { in: Math.min(t, r.out - 0.1), out: r.out } : { in: r.in, out: Math.max(t, r.in + 0.1) }));
+  };
+  /** 把目前暫停的這一格設成素材庫裡的縮圖 */
+  const setThumb = () => {
+    const v = el.current as HTMLVideoElement | null;
+    if (!v || !v.videoWidth) return;
+    const c = document.createElement('canvas');
+    const scale = 240 / Math.max(v.videoWidth, v.videoHeight);
+    c.width = Math.round(v.videoWidth * scale);
+    c.height = Math.round(v.videoHeight * scale);
+    c.getContext('2d')!.drawImage(v, 0, 0, c.width, c.height);
+    const thumb = c.toDataURL('image/jpeg', 0.7);
+    useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === media.id ? { ...x, thumb } : x)) }));
+    toast('已把這一格設成縮圖', 'success');
   };
   const insert = (overlay: boolean) => {
     const used = timed && (range.in > 0.05 || range.out < media.duration - 0.05) ? range : undefined;
@@ -55,6 +70,9 @@ export function MediaPreview({ media, onClose }: { media: MediaItem; onClose: ()
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
             <Button size="sm" variant="secondary" onClick={() => mark('in')}>設入點（{formatTime(time, true)}）</Button>
             <Button size="sm" variant="secondary" onClick={() => mark('out')}>設出點（{formatTime(time, true)}）</Button>
+            {media.kind === 'video' && (
+              <Button size="sm" variant="secondary" data-testid="set-thumb" onClick={setThumb}>設為縮圖（{formatTime(time, true)}）</Button>
+            )}
             <button type="button" className="font-bold text-ink-mute hover:text-ink" onClick={() => setRange({ in: 0, out: media.duration })}>
               整段
             </button>

@@ -164,6 +164,10 @@ export function cleanData(raw: unknown): ProjectData {
     if (folder) out.folder = folder;
     else delete out.folder;
     if (typeof out.added !== 'number' || !Number.isFinite(out.added)) delete out.added;
+    const extras = cleanMarkerExtras({ color: out.color, note: out.note });
+    delete out.color;
+    delete out.note;
+    Object.assign(out, extras);
     if (typeof out.builtin !== 'string') delete out.builtin;
     else out.builtin = (out.builtin as string).slice(0, 20);
     return out;

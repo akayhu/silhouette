@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { deleteLocalFiles } from '../lib/localMedia';
+import { loadCommon } from '../lib/commonMedia';
 import { exportProjectFile, importProjectFile } from '../lib/projectFile';
 import { EXTENSION } from '../lib/projectFileCore';
 import { Link, useNavigate } from 'react-router-dom';
@@ -456,6 +457,8 @@ export default function Dashboard() {
                 const lists = await Promise.all(others.map((p) => api.project(p.id).then((r) => r.project.data.media.filter((m) => m.local).map((m) => m.id)).catch(() => [] as string[])));
                 lists.flat().forEach((id) => inUse.add(id));
               }
+              // 「我的常用」清單裡的素材檔每個專案都可能用到，不能跟著刪
+              loadCommon().forEach((e) => inUse.add(e.id));
               await api.deleteProject(deleting!.id);
               await deleteLocalFiles(localIds.filter((id) => !inUse.has(id)));
               setDeleting(null);

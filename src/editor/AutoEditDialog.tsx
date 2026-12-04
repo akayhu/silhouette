@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Check, Captions, Film, Loader2, Pause, Play, Scissors, Sparkles } from 'lucide-react';
 import { analyzeVideo, applyAutoEdit, toEditedTime, type AutoEditChoice, type AutoEditResult, type AutoEditStage } from '../lib/autoEdit';
+import { buildHook, DEFAULT_SETTINGS, makePlan, makeVariants, removedParts, restoreRanges, STYLES, type PlanSettings } from '../lib/autoPlan';
+import { planAutoEffects } from '../lib/autoEffects';
+import { platformOf } from '../lib/platforms';
+import { AutoEditTuner } from './AutoEditTuner';
 import { formatTime, uid } from '../lib/format';
 import type { MediaItem } from '../lib/types';
 import { Button, Modal, useToast } from '../components/ui';
@@ -74,6 +78,13 @@ export function AutoEditDialog() {
   const toast = useToast();
   const [choice, setChoice] = useState<AutoEditChoice>('edited');
   const [withCaptions, setWithCaptions] = useState(true);
+  const [settings, setSettings] = useState<PlanSettings>(DEFAULT_SETTINGS);
+  const [platformId, setPlatformId] = useState<string | null>(null);
+  const [hookOn, setHookOn] = useState(false);
+  const [effectsOn, setEffectsOn] = useState(false);
+  const [restored, setRestored] = useState<Set<number>>(new Set());
+  const raw = job?.result;
+  const analysis = raw?.analysis;
 
   // 離開編輯器時清掉佇列，避免分析結果加到別的專案
   useEffect(() => () => useAutoEdit.setState({ jobs: [] }), []);
@@ -82,10 +93,32 @@ export function AutoEditDialog() {
   useEffect(() => {
     setChoice('edited');
     setWithCaptions(true);
+    setSettings(DEFAULT_SETTINGS);
+    setPlatformId(null);
+    setHookOn(false);
+    setEffectsOn(false);
+    setRestored(new Set());
   }, [job?.media.id]);
 
+  // 依目前的設定重新規劃要留的段落（不用重新分析）；使用者按「還原」的段落加回去
+  const plan = useMemo(() => (analysis ? makePlan(analysis, settings) : null), [analysis, settings]);
+  const parts = useMemo(() => (analysis && plan ? removedParts(analysis, plan.keeps) : []), [analysis, plan]);
+  const keeps = useMemo(() => (plan ? restoreRanges(plan.keeps, parts.filter((_, i) => restored.has(i)).map((x) => x.range)) : null), [plan, parts, restored]);
+  const variants = useMemo(() => (analysis ? makeVariants(analysis, settings) : []), [analysis, settings]);
+  const hook = useMemo(() => (analysis && keeps ? buildHook(analysis.speech, keeps) : null), [analysis, keeps]);
+  const result = useMemo<AutoEditResult | undefined>(() => {
+    if (!raw || !keeps) return raw;
+    const kept = keeps.reduce((n, [a, b]) => n + b - a, 0);
+    const cuts = parts.length - [...restored].filter((i) => i < parts.length).length;
+    return { ...raw, keeps, removed: raw.duration - kept, cuts: Math.max(0, cuts) };
+  }, [raw, keeps, parts, restored]);
+  const setTuned = (next: PlanSettings) => {
+    setSettings(next);
+    setRestored(new Set());
+  };
+
   if (!job) return null;
-  const { media, result, error } = job;
+  const { media, error } = job;
   const canEdit = !!result?.hasSpeech;
   const pick: AutoEditChoice = canEdit ? choice : 'original';
 
@@ -93,6 +126,14 @@ export function AutoEditDialog() {
     if (isLocked(useEditor.getState().data, 'main')) toast('主軌已鎖定，影片先放在素材庫', 'info');
     else useEditor.getState().commit((d) => ({ ...d, clips: [...d.clips, { id: uid(), mediaId: media.id, in: 0, out: media.duration, speed: 1, volume: 1 }] }));
     done();
+  };
+
+  const choosePlatform = (id: string | null) => {
+    setPlatformId(id);
+    const p = platformOf(id);
+    if (!p) return;
+    setTuned({ ...settings, style: p.style, targetSec: p.target, variant: 0 });
+    setHookOn(p.hook);
   };
 
   const confirm = () => {
@@ -105,7 +146,17 @@ export function AutoEditDialog() {
     const captionsOk = withCaptions && result.segments.length > 0 && !captionTrackKeys(data.captions).some((t) => isLocked(data, t));
     if (withCaptions && result.segments.length && !captionsOk) toast('字幕軌已鎖定，這次不加字幕', 'info');
     void snapshotNow('一鍵自動剪輯前');
-    commit((d) => applyAutoEdit(d, media, result, pick, { captions: captionsOk, style: d.captions[0]?.style }));
+    const plat = platformOf(platformId);
+    commit((d) => {
+      const out = applyAutoEdit(d, media, result, pick, { captions: captionsOk, style: d.captions[0]?.style, hook: hookOn ? hook?.range : null });
+      // 還沒有任何影片時，順便把畫面比例換成平台常用的
+      return plat && d.clips.length === 0 && out.aspect !== plat.aspect ? { ...out, aspect: plat.aspect } : out;
+    });
+    if (effectsOn && pick === 'edited') {
+      void planAutoEffects(useEditor.getState().data, { intensity: STYLES[settings.style].effects, cut: false, subtitles: false, motion: true, transitions: true, captions: false, stickers: false })
+        .then((r) => useEditor.getState().commit(() => r.data))
+        .catch(() => toast('運鏡與轉場沒加成，影片已照剪好的版本加入', 'info'));
+    }
     toast(
       pick === 'edited' ? `已加入剪輯後的影片，剪掉 ${result.removed.toFixed(1)} 秒${captionsOk ? `，加上 ${result.segments.length} 句字幕` : ''}` : `已加入原始影片${captionsOk ? `，加上 ${result.segments.length} 句字幕` : ''}`,
       'success',
@@ -141,7 +192,28 @@ export function AutoEditDialog() {
       {result && (
         <>
           {!canEdit && <p className="mt-3 text-sm text-ink-soft">這支影片聽不到有人說話，所以沒有剪輯，也沒有字幕。可以直接加入原始影片。</p>}
-          {canEdit && <CutBar result={result} />}
+          {canEdit && <CutBar result={result} marks={analysis?.speech.filter((g) => g.score >= 0.7).map((g) => g.start)} />}
+          {canEdit && analysis && plan && (
+            <AutoEditTuner
+              analysis={analysis}
+              settings={settings}
+              onSettings={setTuned}
+              platformId={platformId}
+              onPlatform={choosePlatform}
+              variants={variants}
+              hook={hook}
+              hookOn={hookOn}
+              onHook={setHookOn}
+              effectsOn={effectsOn}
+              onEffects={setEffectsOn}
+              parts={parts}
+              restored={restored}
+              onRestore={(i) => setRestored((s) => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; })}
+              reached={plan.reached}
+              keptSec={result.duration - result.removed}
+              aspect={useEditor.getState().data.aspect}
+            />
+          )}
 
           <div className="mt-4 grid gap-4 sm:grid-cols-[200px_1fr]">
             <PreviewPlayer media={media} result={result} choice={pick} showCaptions={withCaptions} />
@@ -223,12 +295,15 @@ function Progress({ job }: { job: Job }) {
 }
 
 /** 保留（紫）與剪掉（斜線）的段落示意 */
-function CutBar({ result }: { result: AutoEditResult }) {
+function CutBar({ result, marks }: { result: AutoEditResult; marks?: number[] }) {
   return (
     <div className="mt-4">
       <div className="relative h-7 overflow-hidden rounded-lg bg-[repeating-linear-gradient(135deg,var(--color-sunken)_0_6px,var(--color-line)_6px_8px)]" aria-label={`保留 ${result.keeps.length} 段，剪掉 ${result.cuts} 段`}>
         {result.keeps.map(([a, b]) => (
           <span key={a} className="absolute inset-y-0 rounded-[3px] border-x border-white/60 bg-brand/80" style={{ left: `${(a / result.duration) * 100}%`, width: `${((b - a) / result.duration) * 100}%` }} />
+        ))}
+        {marks?.map((t) => (
+          <span key={`m${t}`} data-testid="highlight-mark" title="精彩點（強調詞、笑聲、音量大或語速快）" className="absolute top-0 h-2 w-1 -translate-x-1/2 rounded-b bg-coral" style={{ left: `${(t / result.duration) * 100}%` }} />
         ))}
       </div>
       <div className="mt-1.5 flex gap-4 text-[11px] text-ink-mute">
@@ -238,6 +313,11 @@ function CutBar({ result }: { result: AutoEditResult }) {
         <span className="flex items-center gap-1.5">
           <span className="size-2.5 rounded-sm bg-[repeating-linear-gradient(135deg,var(--color-sunken)_0_2px,var(--color-ink-mute)_2px_3px)]" /> 剪掉的空拍
         </span>
+        {!!marks?.length && (
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-1 rounded-b bg-coral" /> 精彩點
+          </span>
+        )}
       </div>
     </div>
   );

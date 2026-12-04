@@ -1,6 +1,9 @@
 import { ASR_MODELS, isFiller, transcribe, type Segment } from './asr';
 import { decodeAudio, detectSilence, sliceMono } from './media';
 import { findRetakes } from './retakeDetect';
+import { DEFAULT_SETTINGS, planKeeps, type Analysis } from './autoPlan';
+import { rms, scoreSegments } from './autoScore';
+import { isEmphasis } from './autoEffects';
 import { captionFromWords, mainDuration } from './timeline';
 import { uid } from './format';
 import type { Caption, CaptionStyle, MediaItem, ProjectData, VideoClip } from './types';
@@ -26,12 +29,9 @@ export interface AutoEditResult {
   hasSpeech: boolean;
   /** 偵測到幾處重複口白（講錯重講），已自動保留後面那次 */
   retakes: number;
+  /** 原始分析資料：換強度、風格、目標長度時不用重新分析 */
+  analysis?: Analysis;
 }
-
-const MIN_KEEP = 0.15;
-const SPEECH_PAD = 0.3;
-
-const overlaps = (a: Range, b: Range) => a[0] < b[1] && b[0] < a[1];
 
 export function complement(gaps: Range[], from: number, to: number): Range[] {
   const out: Range[] = [];
@@ -44,10 +44,6 @@ export function complement(gaps: Range[], from: number, to: number): Range[] {
   return out;
 }
 
-function subtract(ranges: Range[], cut: Range[]): Range[] {
-  return ranges.flatMap((r) => complement(cut.filter((c) => overlaps(c, r)), r[0], r[1]));
-}
-
 /** 分析素材的某一段（素材時間 from–to）：要保留的人聲段落與字幕，時間都是素材時間 */
 /** 噪音基準超過這個值（dBFS）就視為吵雜環境，辨識改用較精準但較慢的模型 */
 const NOISY_FLOOR_DB = -30;
@@ -58,7 +54,7 @@ export async function analyzeRange(
   to: number,
   onStage: (stage: AutoEditStage, progress?: number) => void,
   model?: string,
-): Promise<{ keeps: Range[]; segments: Segment[]; hasSpeech: boolean; retakes: number }> {
+): Promise<{ keeps: Range[]; segments: Segment[]; hasSpeech: boolean; retakes: number; analysis?: Analysis }> {
   onStage('audio');
   const buffer = await decodeAudio(media.url);
   const end = Math.min(to, buffer.duration);
@@ -93,20 +89,18 @@ export async function analyzeRange(
   const finalSegments = segments.filter((_, i) => !retakeCutIdx.has(i));
 
   // 有聲音、而且附近有人說話的段落才保留，再扣掉只有語助詞和重複口白前一次的部分
-  const speech: Range[] = finalSegments.map((s) => [s.start - SPEECH_PAD, s.end + SPEECH_PAD]);
-  const keeps = subtract(
-    sound.filter((r) => speech.some((sp) => overlaps(sp, r))),
-    [...fillers, ...retakeCuts],
-  ).filter(([x, y]) => y - x >= MIN_KEEP);
-  return { keeps, segments: finalSegments, hasSpeech: true, retakes: retakePairs.length };
+  const energy = finalSegments.map((g) => ({ start: g.start, end: g.end, text: g.text, energy: rms(samples, 16000, g.start - from, g.end - from) }));
+  const analysis: Analysis = { from, to: end, silences, speech: scoreSegments(energy, isEmphasis), fillers, retakes: retakeCuts };
+  const keeps = planKeeps(analysis, DEFAULT_SETTINGS);
+  return { keeps, segments: finalSegments, hasSpeech: true, retakes: retakePairs.length, analysis };
 }
 
 export async function analyzeVideo(media: MediaItem, onStage: (stage: AutoEditStage, progress?: number) => void, model?: string): Promise<AutoEditResult> {
   const duration = media.duration;
-  const { keeps, segments, hasSpeech, retakes } = await analyzeRange(media, 0, duration, onStage, model);
+  const { keeps, segments, hasSpeech, retakes, analysis } = await analyzeRange(media, 0, duration, onStage, model);
   if (!hasSpeech) return { duration, keeps, segments: [], cuts: 0, removed: 0, hasSpeech: false, retakes: 0 };
   const kept = keeps.reduce((n, [x, y]) => n + y - x, 0);
-  return { duration, keeps, segments, cuts: complement(keeps, 0, duration).filter(([x, y]) => y - x > 0.05).length, removed: duration - kept, hasSpeech: true, retakes };
+  return { duration, keeps, segments, cuts: complement(keeps, 0, duration).filter(([x, y]) => y - x > 0.05).length, removed: duration - kept, hasSpeech: true, retakes, analysis };
 }
 
 /** 素材時間 → 剪輯後的時間；落在被剪掉的空檔就對齊到下一段的開頭 */
@@ -123,11 +117,26 @@ export function toEditedTime(keeps: Range[], t: number) {
 export type AutoEditChoice = 'edited' | 'original';
 
 /** 依使用者的選擇，把影片接在主軌最後面，字幕對齊到相同位置 */
-export function applyAutoEdit(d: ProjectData, media: MediaItem, result: AutoEditResult, choice: AutoEditChoice, opts: { captions: boolean; style?: CaptionStyle }): ProjectData {
-  const base = mainDuration(d.clips);
-  const ranges: Range[] = choice === 'edited' && result.hasSpeech ? result.keeps : [[0, result.duration]];
+export function applyAutoEdit(d: ProjectData, media: MediaItem, result: AutoEditResult, choice: AutoEditChoice, opts: { captions: boolean; style?: CaptionStyle; hook?: Range | null }): ProjectData {
+  const edited = choice === 'edited' && result.hasSpeech;
+  // 預告開頭：把最抓人的一句複製一份放在最前面（只有剪輯後的版本才有）
+  const hook = edited ? (opts.hook ?? null) : null;
+  const hookLen = hook ? hook[1] - hook[0] : 0;
+  const base = mainDuration(d.clips) + hookLen;
+  const ranges: Range[] = edited ? result.keeps : [[0, result.duration]];
   const clips: VideoClip[] = ranges.map(([a, b]) => ({ id: uid(), mediaId: media.id, in: a, out: b, speed: 1, volume: 1 }));
-  const map = (t: number) => (choice === 'edited' && result.hasSpeech ? toEditedTime(result.keeps, t) : t);
+  if (hook) clips.unshift({ id: uid(), mediaId: media.id, in: hook[0], out: hook[1], speed: 1, volume: 1 });
+  const map = (t: number) => (edited ? toEditedTime(result.keeps, t) : t);
+  const hookCaptions: Caption[] =
+    opts.captions && hook
+      ? result.segments.flatMap((s) => {
+          const start = mainDuration(d.clips) + Math.max(s.start, hook[0]) - hook[0];
+          const end = mainDuration(d.clips) + Math.min(s.end, hook[1]) - hook[0];
+          if (s.end <= hook[0] || s.start >= hook[1] || end - start < 0.2) return [];
+          const words = s.words?.filter((w) => w.end > hook[0] && w.start < hook[1]).map((w) => ({ ...w, start: mainDuration(d.clips) + Math.max(w.start, hook[0]) - hook[0], end: mainDuration(d.clips) + Math.min(w.end, hook[1]) - hook[0] }));
+          return [captionFromWords(start, end, s.text, opts.style, words)];
+        })
+      : [];
   const captions: Caption[] = opts.captions
     ? result.segments.flatMap((s) => {
         const start = base + map(s.start);
@@ -136,5 +145,5 @@ export function applyAutoEdit(d: ProjectData, media: MediaItem, result: AutoEdit
         return end - start >= 0.2 ? [captionFromWords(start, end, s.text, opts.style, words)] : [];
       })
     : [];
-  return { ...d, clips: [...d.clips, ...clips], captions: [...d.captions, ...captions].sort((a, b) => a.start - b.start) };
+  return { ...d, clips: [...d.clips, ...clips], captions: [...d.captions, ...hookCaptions, ...captions].sort((a, b) => a.start - b.start) };
 }

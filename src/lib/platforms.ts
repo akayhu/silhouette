@@ -30,3 +30,13 @@ export function platformWarnings(p: Platform, duration: number, aspect: string):
   if (aspect !== p.aspect) out.push(`${p.label} 常用 ${p.aspect}，目前是 ${aspect}`);
   return out;
 }
+
+/** 結尾行動呼籲的文字，依平台習慣 */
+const CTA: Record<string, string> = {
+  tiktok: '追蹤看更多 ❤',
+  reels: '追蹤＋收藏，下次不迷路',
+  shorts: '訂閱看更多',
+  xhs: '收藏起來慢慢看',
+  youtube: '喜歡的話請訂閱頻道',
+};
+export const ctaFor = (id: string | null | undefined) => (id && CTA[id]) || '追蹤看更多';

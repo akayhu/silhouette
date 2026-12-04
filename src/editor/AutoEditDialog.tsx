@@ -4,14 +4,16 @@ import { Check, Captions, Film, Loader2, Pause, Play, Scissors, Sparkles } from 
 import { analyzeVideo, applyAutoEdit, toEditedTime, type AutoEditChoice, type AutoEditResult, type AutoEditStage } from '../lib/autoEdit';
 import { buildHook, DEFAULT_SETTINGS, makePlan, makeVariants, removedParts, restoreRanges, STYLES, type PlanSettings } from '../lib/autoPlan';
 import { planAutoEffects } from '../lib/autoEffects';
-import { platformOf } from '../lib/platforms';
+import { ctaFor, platformOf } from '../lib/platforms';
+import { loadPrefs, recordRestore, savePrefs, suggestedKeeps, toggleKeep, type AutoPrefs } from '../lib/autoPrefs';
+import { addCard } from '../lib/cards';
 import { AutoEditTuner } from './AutoEditTuner';
 import { formatTime, uid } from '../lib/format';
 import type { MediaItem } from '../lib/types';
 import { Button, Modal, useToast } from '../components/ui';
 import { useEditor } from './store';
 import { snapshotNow } from './snapshot';
-import { captionTrackKeys, isLocked } from '../lib/timeline';
+import { captionTrackKeys, isLocked, mainDuration } from '../lib/timeline';
 
 // ---------- 工作佇列：一次上傳多支影片時依序處理 ----------
 
@@ -25,6 +27,9 @@ interface Job {
 
 interface AutoEditState {
   jobs: Job[];
+  /** 之後的影片都照目前設定自動套用，不再詢問 */
+  autoAll: boolean;
+  setAutoAll: (on: boolean) => void;
   enqueue: (m: MediaItem) => void;
   done: () => void;
 }
@@ -33,6 +38,8 @@ let running = false;
 
 export const useAutoEdit = create<AutoEditState>((set, get) => ({
   jobs: [],
+  autoAll: false,
+  setAutoAll: (on) => set({ autoAll: on }),
   enqueue: (media) => {
     set((s) => ({ jobs: [...s.jobs, { media, stage: 'audio' }] }));
     void runNext();
@@ -83,39 +90,64 @@ export function AutoEditDialog() {
   const [hookOn, setHookOn] = useState(false);
   const [effectsOn, setEffectsOn] = useState(false);
   const [restored, setRestored] = useState<Set<number>>(new Set());
+  const [ctaOn, setCtaOn] = useState(false);
+  const [prefs, setPrefs] = useState<AutoPrefs>(() => loadPrefs());
+  const autoAll = useAutoEdit((s) => s.autoAll);
+  const skipId = useRef<string | null>(null);
   const raw = job?.result;
   const analysis = raw?.analysis;
 
   // 離開編輯器時清掉佇列，避免分析結果加到別的專案
-  useEffect(() => () => useAutoEdit.setState({ jobs: [] }), []);
+  useEffect(() => () => useAutoEdit.setState({ jobs: [], autoAll: false }), []);
 
-  // 換下一支影片時回到預設選項
+  // 換下一支影片時：選了「之後都自動套用」就沿用目前設定，否則回到上次記住的偏好
   useEffect(() => {
+    setRestored(new Set());
+    if (useAutoEdit.getState().autoAll) return;
+    const p = loadPrefs();
+    const plat = platformOf(p.platformId);
+    setPrefs(p);
     setChoice('edited');
     setWithCaptions(true);
-    setSettings(DEFAULT_SETTINGS);
-    setPlatformId(null);
-    setHookOn(false);
-    setEffectsOn(false);
-    setRestored(new Set());
+    setSettings({ ...DEFAULT_SETTINGS, intensity: p.intensity, style: p.style, targetSec: plat?.target ?? null });
+    setPlatformId(p.platformId);
+    setHookOn(p.hookOn);
+    setEffectsOn(p.effectsOn);
+    setCtaOn(p.ctaOn);
   }, [job?.media.id]);
 
   // 依目前的設定重新規劃要留的段落（不用重新分析）；使用者按「還原」的段落加回去
   const plan = useMemo(() => (analysis ? makePlan(analysis, settings) : null), [analysis, settings]);
   const parts = useMemo(() => (analysis && plan ? removedParts(analysis, plan.keeps) : []), [analysis, plan]);
-  const keeps = useMemo(() => (plan ? restoreRanges(plan.keeps, parts.filter((_, i) => restored.has(i)).map((x) => x.range)) : null), [plan, parts, restored]);
+  // 偏好裡「以後不要剪」的類別預設還原；手動切換是反過來
+  const effRestored = useMemo(() => {
+    const out = new Set<number>();
+    parts.forEach((x, i) => {
+      if (prefs.keepReasons.includes(x.reason) !== restored.has(i)) out.add(i);
+    });
+    return out;
+  }, [parts, prefs.keepReasons, restored]);
+  const keeps = useMemo(() => (plan ? restoreRanges(plan.keeps, parts.filter((_, i) => effRestored.has(i)).map((x) => x.range)) : null), [plan, parts, effRestored]);
   const variants = useMemo(() => (analysis ? makeVariants(analysis, settings) : []), [analysis, settings]);
   const hook = useMemo(() => (analysis && keeps ? buildHook(analysis.speech, keeps) : null), [analysis, keeps]);
   const result = useMemo<AutoEditResult | undefined>(() => {
     if (!raw || !keeps) return raw;
     const kept = keeps.reduce((n, [a, b]) => n + b - a, 0);
-    const cuts = parts.length - [...restored].filter((i) => i < parts.length).length;
+    const cuts = parts.length - effRestored.size;
     return { ...raw, keeps, removed: raw.duration - kept, cuts: Math.max(0, cuts) };
-  }, [raw, keeps, parts, restored]);
+  }, [raw, keeps, parts, effRestored]);
   const setTuned = (next: PlanSettings) => {
     setSettings(next);
     setRestored(new Set());
   };
+
+  // 勾了「之後都自動套用」：後面的影片分析完直接照目前設定加進來
+  const confirmRef = useRef<() => void>(() => {});
+  const ready = !!job?.result;
+  useEffect(() => {
+    if (!autoAll || !ready || !job || skipId.current === job.media.id) return;
+    confirmRef.current();
+  }, [autoAll, ready, job?.media.id]);
 
   if (!job) return null;
   const { media, error } = job;
@@ -157,12 +189,24 @@ export function AutoEditDialog() {
         .then((r) => useEditor.getState().commit(() => r.data))
         .catch(() => toast('運鏡與轉場沒加成，影片已照剪好的版本加入', 'info'));
     }
+    if (ctaOn) {
+      commit((d) => {
+        const out = addCard(d, 'end', mainDuration(d.clips)).data;
+        const text = ctaFor(platformId);
+        return { ...out, captions: out.captions.map((c) => (c.cardKind === 'end' ? { ...c, text } : c)) };
+      });
+    }
+    const saved = { ...prefs, intensity: settings.intensity, style: settings.style, platformId, hookOn, effectsOn, ctaOn };
+    setPrefs(saved);
+    savePrefs(saved);
     toast(
       pick === 'edited' ? `已加入剪輯後的影片，剪掉 ${result.removed.toFixed(1)} 秒${captionsOk ? `，加上 ${result.segments.length} 句字幕` : ''}` : `已加入原始影片${captionsOk ? `，加上 ${result.segments.length} 句字幕` : ''}`,
       'success',
     );
     done();
   };
+
+  confirmRef.current = confirm;
 
   return (
     <Modal open onClose={done} width="max-w-2xl">
@@ -207,11 +251,34 @@ export function AutoEditDialog() {
               effectsOn={effectsOn}
               onEffects={setEffectsOn}
               parts={parts}
-              restored={restored}
-              onRestore={(i) => setRestored((s) => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; })}
+              restored={effRestored}
+              onRestore={(i) => {
+                if (!effRestored.has(i)) {
+                  const next = recordRestore(prefs, parts[i].reason);
+                  setPrefs(next);
+                  savePrefs(next);
+                }
+                setRestored((s) => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; });
+              }}
               reached={plan.reached}
               keptSec={result.duration - result.removed}
               aspect={useEditor.getState().data.aspect}
+              ctaOn={ctaOn}
+              onCta={setCtaOn}
+              ctaText={ctaFor(platformId)}
+              keepReasons={prefs.keepReasons}
+              suggested={suggestedKeeps(prefs)}
+              onKeepReason={(r) => {
+                const next = toggleKeep(prefs, r);
+                setPrefs(next);
+                savePrefs(next);
+                setRestored(new Set());
+              }}
+              autoAll={autoAll}
+              onAutoAll={(on) => {
+                skipId.current = job.media.id;
+                useAutoEdit.getState().setAutoAll(on);
+              }}
             />
           )}
 

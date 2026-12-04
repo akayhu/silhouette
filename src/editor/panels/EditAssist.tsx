@@ -17,21 +17,9 @@ import { Button, useToast } from '../../components/ui';
 import { ensureUnlocked } from '../locks';
 import { snapshotNow } from '../snapshot';
 import { useEditor } from '../store';
-
-function Card({ icon: Icon, title, desc, children }: { icon: typeof Flame; title: string; desc: string; children: React.ReactNode }) {
-  return (
-    <section className="rounded-xl border border-line p-3">
-      <div className="flex items-start gap-2.5">
-        <Icon className="mt-0.5 size-4 shrink-0 text-brand" />
-        <div className="min-w-0 flex-1">
-          <h3 className="text-xs font-extrabold">{title}</h3>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-soft">{desc}</p>
-        </div>
-      </div>
-      <div className="mt-2.5">{children}</div>
-    </section>
-  );
-}
+import { AssistCard as Card } from './AssistCard';
+import { AssistMore } from './AssistMore';
+import { faceDetectionSupported, suggestFaceX } from '../../lib/faceReframe';
 
 /** 剪輯輔助：自動章節、預告開頭、畫面太平的段落、橫直轉換、平台檢查（都是針對目前時間軸上的內容） */
 export function EditAssist({ seek }: { seek: (t: number) => void }) {
@@ -131,7 +119,8 @@ export function EditAssist({ seek }: { seek: (t: number) => void }) {
         const m = d.media.find((x) => x.id === c.mediaId);
         const s = sizes[c.mediaId];
         if (!m || !s || s.w / s.h <= ASPECT_RATIO[target] * 1.04) continue;
-        const r = await suggestReframeX(m, c.in, c.out, { fit: 'cover', scale: 1, W, H }).catch(() => null);
+        const o = { fit: 'cover' as const, scale: 1, W, H };
+        const r = (await suggestFaceX(m, c.in, c.out, o)) ?? (await suggestReframeX(m, c.in, c.out, o).catch(() => null));
         if (r) xs[c.id] = r.x;
       }
       void snapshotNow('換畫面比例前');
@@ -200,7 +189,7 @@ export function EditAssist({ seek }: { seek: (t: number) => void }) {
         )}
       </Card>
 
-      <Card icon={Smartphone} title="換畫面比例" desc="橫轉直、直轉橫：主軌影片依畫面重點重新構圖，放不滿的完整放進去再補背景。">
+      <Card icon={Smartphone} title="換畫面比例" desc={`橫轉直、直轉橫：主軌影片依畫面重點重新構圖，放不滿的完整放進去再補背景。${faceDetectionSupported() ? '這個瀏覽器支援臉部偵測，會優先對準人臉。' : '這個瀏覽器沒有臉部偵測，改用畫面動態估計重點。'}`}>
         <div className="flex flex-wrap gap-2">
           {(['9:16', '16:9', '1:1'] as Aspect[]).map((a) => (
             <Button key={a} size="sm" variant={data.aspect === a ? 'primary' : 'secondary'} disabled={!hasClips || converting || data.aspect === a} onClick={() => void convert(a)} data-testid={`convert-${a}`}>
@@ -210,6 +199,8 @@ export function EditAssist({ seek }: { seek: (t: number) => void }) {
           {converting && <Loader2 className="size-4 animate-spin text-ink-mute" />}
         </div>
       </Card>
+
+      <AssistMore seek={seek} />
 
       <Card icon={Smartphone} title="平台檢查" desc="選一個平台，看目前的長度和比例適不適合。長度是常見建議，實際以平台公告為準。">
         <div className="flex flex-wrap gap-1.5">

@@ -213,6 +213,14 @@ export function makeVariants(a: Analysis, s: PlanSettings): Variant[] {
 export type RemovedReason = 'retake' | 'filler' | 'trim' | 'silence';
 export const REASON_LABELS: Record<RemovedReason, string> = { retake: '重複口白', filler: '語助詞', trim: '精簡長度', silence: '空拍' };
 
+/** 為什麼剪掉這一段（給前後對照顯示） */
+export const REASON_WHY: Record<RemovedReason, string> = {
+  retake: '同一句講了兩次以上，只留最後一次',
+  filler: '只有「嗯、呃」這類語助詞',
+  trim: '為了符合目標長度或強度設定，這句重要度較低',
+  silence: '沒有人聲的停頓或空拍',
+};
+
 export interface RemovedPart {
   range: Range;
   reason: RemovedReason;

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Flame, Undo2 } from 'lucide-react';
-import { INTENSITY_LABELS, REASON_LABELS, STYLES, type Analysis, type Hook, type Intensity3, type PaceStyle, type PlanSettings, type RemovedPart, type Variant } from '../lib/autoPlan';
+import { INTENSITY_LABELS, REASON_LABELS, REASON_WHY, type RemovedReason, STYLES, type Analysis, type Hook, type Intensity3, type PaceStyle, type PlanSettings, type RemovedPart, type Variant } from '../lib/autoPlan';
 import { PLATFORMS, platformWarnings } from '../lib/platforms';
 import { formatTime } from '../lib/format';
 
@@ -22,6 +22,14 @@ export interface TunerProps {
   reached: boolean;
   keptSec: number;
   aspect: string;
+  ctaOn: boolean;
+  onCta: (on: boolean) => void;
+  ctaText: string;
+  keepReasons: RemovedReason[];
+  suggested: RemovedReason[];
+  onKeepReason: (r: RemovedReason) => void;
+  autoAll: boolean;
+  onAutoAll: (on: boolean) => void;
 }
 
 const chip = (on: boolean) => `rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${on ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-ink'}`;
@@ -127,6 +135,21 @@ export function AutoEditTuner(p: TunerProps) {
         </span>
       </label>
 
+      <label className="flex items-center gap-2.5 rounded-xl border border-line px-3 py-2.5 text-sm">
+        <input type="checkbox" className="size-4 accent-brand" checked={p.ctaOn} onChange={(e) => p.onCta(e.target.checked)} data-testid="auto-cta" />
+        <span className="flex-1">
+          <span className="block font-semibold">結尾加行動呼籲</span>
+          <span className="block text-xs text-ink-soft">最後 2.5 秒顯示「{p.ctaText}」，文字依平台，之後可改</span>
+        </span>
+      </label>
+      <label className="flex items-center gap-2.5 rounded-xl border border-line px-3 py-2.5 text-sm">
+        <input type="checkbox" className="size-4 accent-brand" checked={p.autoAll} onChange={(e) => p.onAutoAll(e.target.checked)} data-testid="auto-all" />
+        <span className="flex-1">
+          <span className="block font-semibold">之後的影片都用這組設定自動套用</span>
+          <span className="block text-xs text-ink-soft">一次丟進很多支時，剩下的分析完不再詢問，直接照這組設定加到主軌；沒有人聲的影片會原樣加入</span>
+        </span>
+      </label>
+
       <div>
         <button type="button" className="flex items-center gap-1 text-[11px] font-extrabold text-ink-soft hover:text-ink" aria-expanded={open} data-testid="auto-diff-toggle" onClick={() => setOpen((v) => !v)}>
           {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />} 前後對照：剪掉了 {p.parts.length} 段
@@ -137,7 +160,8 @@ export function AutoEditTuner(p: TunerProps) {
               <li key={`${x.range[0]}-${i}`} className="flex items-center gap-2 rounded-lg bg-sunken/60 px-2 py-1 text-[11px]">
                 <span className="tabular-nums text-ink-soft">{formatTime(x.range[0])}–{formatTime(x.range[1])}</span>
                 <span className="text-ink-mute">{(x.range[1] - x.range[0]).toFixed(1)} 秒</span>
-                <span className="rounded bg-surface px-1.5 py-0.5 font-bold text-ink-soft">{REASON_LABELS[x.reason]}</span>
+                <span title={REASON_WHY[x.reason]} className="rounded bg-surface px-1.5 py-0.5 font-bold text-ink-soft">{REASON_LABELS[x.reason]}</span>
+                <span className="hidden truncate text-ink-mute sm:inline">{REASON_WHY[x.reason]}</span>
                 <button type="button" data-testid={`restore-${i}`} onClick={() => p.onRestore(i)} className={`ml-auto inline-flex items-center gap-1 font-bold ${p.restored.has(i) ? 'text-brand' : 'text-ink-mute hover:text-brand'}`}>
                   <Undo2 className="size-3" /> {p.restored.has(i) ? '已還原' : '還原'}
                 </button>
@@ -145,6 +169,15 @@ export function AutoEditTuner(p: TunerProps) {
             ))}
             {p.parts.length === 0 && <li className="text-[11px] text-ink-mute">沒有剪掉任何段落</li>}
           </ul>
+        )}
+        {open && [...new Set([...p.parts.map((x) => x.reason), ...p.keepReasons])].length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5" data-testid="keep-reasons">
+            {[...new Set([...p.parts.map((x) => x.reason), ...p.keepReasons])].map((r) => (
+              <button key={r} type="button" aria-pressed={p.keepReasons.includes(r)} data-testid={`keep-${r}`} onClick={() => p.onKeepReason(r)} className={`rounded-lg px-2 py-1 text-[11px] font-bold ${p.keepReasons.includes(r) ? 'bg-brand text-white' : p.suggested.includes(r) ? 'bg-coral/15 text-coral' : 'bg-sunken text-ink-soft hover:text-ink'}`}>
+                {p.keepReasons.includes(r) ? '✓ ' : ''}以後不要剪「{REASON_LABELS[r]}」{p.suggested.includes(r) && !p.keepReasons.includes(r) ? '（你常還原這類）' : ''}
+              </button>
+            ))}
+          </div>
         )}
       </div>
     </div>

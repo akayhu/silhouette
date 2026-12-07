@@ -260,6 +260,8 @@ async function runBreezyJob(job, voice, parts, dir, fileName, userId, projectId)
     await ensureBreezy();
     job.stage = 'speaking';
     for (const [i, text] of parts.entries()) {
+      // 使用者按了取消：不再念下一句，已經念好的照樣交回去（前端存起來下次不用重念）
+      if (job.cancelled) break;
       touchBreezy();
       const r = await fetch(`http://127.0.0.1:${BREEZY_PORT}/synthesize`, {
         method: 'POST',
@@ -270,7 +272,8 @@ async function runBreezyJob(job, voice, parts, dir, fileName, userId, projectId)
       if (!r.ok) throw new Error(body.error || 'AI 語音產生失敗');
       job.done = i + 1;
     }
-    const segments = joinSentences(tmp, parts, path.join(dir, fileName), 0.18);
+    if (!job.done) throw new Error('已取消');
+    const segments = joinSentences(tmp.slice(0, job.done), parts.slice(0, job.done), path.join(dir, fileName), 0.18);
     job.result = { url: `/uploads/${userId}/${projectId}/${fileName}`, segments };
     job.status = 'done';
   } catch (err) {
@@ -330,6 +333,13 @@ router.get('/api/tts/jobs/:id', requireAuth, (req, res) => {
   if (!job || job.userId !== req.user.id) return res.status(404).json({ error: '找不到這個工作' });
   const { userId, ...rest } = job;
   res.json(rest);
+});
+
+router.delete('/api/tts/jobs/:id', requireAuth, (req, res) => {
+  const job = jobs.get(req.params.id);
+  if (!job || job.userId !== req.user.id) return res.status(404).json({ error: '找不到這個工作' });
+  job.cancelled = true;
+  res.json({ ok: true });
 });
 
 export default router;

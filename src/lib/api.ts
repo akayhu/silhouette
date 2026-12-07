@@ -112,6 +112,7 @@ export const api = {
       headers: { 'X-Voice-Name': encodeURIComponent(name), 'X-Voice-Text': encodeURIComponent(text), 'Content-Type': 'application/octet-stream' },
     }),
   deleteVoice: (id: string) => request(`/api/voices/${id}`, json('DELETE')),
+  cancelTts: (id: string) => request(`/api/tts/jobs/${id}`, json('DELETE')),
   ttsJob: (id: string) =>
     request<{ status: 'running' | 'done' | 'error'; stage: string; done: number; total: number; error?: string; result?: TtsResult }>(`/api/tts/jobs/${id}`),
   tts: (id: string, d: { text?: string; segments?: string[]; voice: string; rate: number }) =>

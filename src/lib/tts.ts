@@ -5,20 +5,50 @@ export type TtsProgress = { stage: 'loading' | 'speaking' | 'queued'; done: numb
 /**
  * 產生朗讀語音。系統語音會直接回傳；台灣腔 AI 人聲是背景工作，
  * 這裡輪詢進度直到完成，期間透過 onProgress 回報「第幾句」。
+ * signal 取消時立刻結束；正在念的那一句念完後，已完成的部分交給 onPartial
  */
 export async function runTts(
   projectId: string,
   params: { text?: string; segments?: string[]; voice: string; rate: number },
   onProgress?: (p: TtsProgress) => void,
+  signal?: AbortSignal,
+  onPartial?: (r: TtsResult) => void,
 ): Promise<TtsResult> {
+  signal?.throwIfAborted();
   const first = await api.tts(projectId, params);
-  if (!first.jobId) return first as TtsResult;
-  for (;;) {
-    await new Promise((r) => setTimeout(r, 1500));
-    const job = await api.ttsJob(first.jobId);
-    if (job.status === 'error') throw new Error(job.error || 'AI 語音產生失敗');
-    if (job.status === 'done' && job.result) return job.result;
-    onProgress?.({ stage: job.stage as TtsProgress['stage'], done: job.done, total: job.total });
+  if (!first.jobId) {
+    signal?.throwIfAborted();
+    return first as TtsResult;
+  }
+  const jobId = first.jobId;
+  const poll = async (live: boolean): Promise<TtsResult> => {
+    for (;;) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(done, 1500);
+        if (live) signal?.addEventListener('abort', done, { once: true });
+      });
+      if (live) signal?.throwIfAborted();
+      const job = await api.ttsJob(jobId);
+      if (job.status === 'error') throw new Error(job.error || 'AI 語音產生失敗');
+      if (job.status === 'done' && job.result) return job.result;
+      if (live) onProgress?.({ stage: job.stage as TtsProgress['stage'], done: job.done, total: job.total });
+    }
+  };
+  try {
+    return await poll(true);
+  } catch (error) {
+    if (signal?.aborted) {
+      void api
+        .cancelTts(jobId)
+        .then(() => poll(false))
+        .then((r) => onPartial?.(r))
+        .catch(() => {});
+    }
+    throw error;
   }
 }
 

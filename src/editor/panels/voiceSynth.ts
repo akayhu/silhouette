@@ -1,3 +1,4 @@
+import type { TtsResult } from '../../lib/api';
 import { runTts, type TtsProgress } from '../../lib/tts';
 import { batchTexts, joinSegments, sliceSegments, ttsKey } from '../../lib/voiceAssist';
 import { getCached, putCached } from '../../lib/ttsCache';
@@ -21,7 +22,7 @@ export async function blobSamples(blob: Blob): Promise<Float32Array> {
 }
 
 /** 逐句取得聲音：快取裡有的直接用，沒有的依聲音分批合成再切成一句一句存起來。force = 不看快取、重新念 */
-export async function synthSentences(projectId: string, list: SynthItem[], opts: { force?: boolean; onProgress?: (p: TtsProgress) => void } = {}): Promise<{ parts: Float32Array[]; cached: number }> {
+export async function synthSentences(projectId: string, list: SynthItem[], opts: { force?: boolean; onProgress?: (p: TtsProgress) => void; signal?: AbortSignal } = {}): Promise<{ parts: Float32Array[]; cached: number }> {
   const keys = list.map((i) => ttsKey(i.voice, i.rate, i.text));
   const found = new Map<string, Float32Array>();
   if (!opts.force) {
@@ -40,14 +41,17 @@ export async function synthSentences(projectId: string, list: SynthItem[], opts:
   });
   for (const g of groups.values()) {
     for (const batch of batchTexts([...g.texts.keys()])) {
-      const res = await runTts(projectId, { segments: batch, voice: g.voice, rate: g.rate ?? 180 }, opts.onProgress);
-      const x = await blobSamples(await (await fetch(res.url)).blob());
-      const parts = sliceSegments(x, VOICE_SR, res.segments);
-      for (let n = 0; n < batch.length; n++) {
-        const key = g.texts.get(batch[n])!;
-        found.set(key, parts[n]);
-        await putCached(key, encodeWav(parts[n], parts[n], VOICE_SR));
-      }
+      // 一批念完（或取消後念好的前幾句）就逐句存起來
+      const keep = async (res: TtsResult) => {
+        const x = await blobSamples(await (await fetch(res.url)).blob());
+        const parts = sliceSegments(x, VOICE_SR, res.segments);
+        for (let n = 0; n < parts.length; n++) {
+          const key = g.texts.get(batch[n])!;
+          found.set(key, parts[n]);
+          await putCached(key, encodeWav(parts[n], parts[n], VOICE_SR));
+        }
+      };
+      await keep(await runTts(projectId, { segments: batch, voice: g.voice, rate: g.rate ?? 180 }, opts.onProgress, opts.signal, (r) => void keep(r)));
     }
   }
   return { parts: keys.map((k) => found.get(k)!), cached };

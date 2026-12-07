@@ -301,6 +301,8 @@ export interface AudioClip {
   speed?: number;
   /** 人聲清理的降噪設定；volumeBefore 是清理前的音量，取消時還原 */
   denoise?: ClipDenoise & { volumeBefore?: number };
+  /** 字幕配音：是哪一句、用什麼聲音念的、當時那句字幕的開始時間 */
+  dub?: { captionId: string; key: string; at: number };
   /** 手動替某個轉場接點配的音效（值是後一段片段的 id） */
   junction?: string;
   /** 用了 AI 降噪的檔：處理前的素材和這個檔的起點秒數 */

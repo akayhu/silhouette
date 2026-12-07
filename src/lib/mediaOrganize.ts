@@ -6,11 +6,16 @@ export const SORT_LABELS: Record<SortKey, string> = { manual: '預設', new: '�
 export const MAX_FOLDER = 16;
 
 /** 只取需要的欄位，讓這個檔案不必依賴整個專案資料型別 */
-export interface UsageData {
+export interface SoundRef {
+  mediaId: string;
+  before?: { mediaId: string };
+}
+
+interface UsageData {
   stickers?: { mediaId?: string }[];
-  clips: { id: string; mediaId: string; vocals?: { mediaId: string }; reversed?: { mediaId: string; vocals?: { mediaId: string } } }[];
+  clips: { id: string; mediaId: string; vocals?: SoundRef; reversed?: { mediaId: string; vocals?: SoundRef } }[];
   overlays?: { id: string; mediaId: string; start: number }[];
-  audio: { id: string; mediaId: string; start: number }[];
+  audio: { id: string; mediaId: string; start: number; ai?: { mediaId: string } }[];
   backdrop?: { mediaId?: string };
   cover?: { mediaId?: string };
 }
@@ -28,14 +33,19 @@ export function referencedIds(d: UsageData): Set<string> {
   for (const c of d.clips) {
     s.add(c.mediaId);
     if (c.vocals) s.add(c.vocals.mediaId);
+    if (c.vocals?.before) s.add(c.vocals.before.mediaId);
     if (c.reversed) {
       s.add(c.reversed.mediaId);
       if (c.reversed.vocals) s.add(c.reversed.vocals.mediaId);
+      if (c.reversed.vocals?.before) s.add(c.reversed.vocals.before.mediaId);
     }
   }
   for (const o of d.overlays ?? []) s.add(o.mediaId);
   for (const k of d.stickers ?? []) if (k.mediaId) s.add(k.mediaId);
-  for (const a of d.audio) s.add(a.mediaId);
+  for (const a of d.audio) {
+    s.add(a.mediaId);
+    if (a.ai) s.add(a.ai.mediaId);
+  }
   if (d.backdrop?.mediaId) s.add(d.backdrop.mediaId);
   if (d.cover?.mediaId) s.add(d.cover.mediaId);
   return s;

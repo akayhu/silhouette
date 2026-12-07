@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Ear, Loader2, Repeat, Square, Trash2, Volume2 } from 'lucide-react';
+import { AI_MAX_SECONDS, aiRange, removeAi, withAiAudio, withAiVoice } from '../../lib/aiDenoiseCore';
 import { DEFAULT_CLIP_DENOISE } from '../../lib/denoise';
 import { uid } from '../../lib/format';
-import { renderDenoised, repairedMedia, segmentOf } from '../../lib/noiseAudio';
+import { aiDenoisedMedia, renderDenoised, repairedMedia, segmentOf } from '../../lib/noiseAudio';
 import {
   AUDIO_ISSUES, boostedVolume, checkAudio, comparePeaks, detectHum, gateSettings, isDenoiseOn, makeDenoiseLook, noiseProfile,
   parseDenoiseLooks, quietestWindow, strengthFor, type AudioReport, type DenoiseLook,
@@ -100,6 +101,8 @@ export function DenoisePanel({ seek, togglePlay }: { seek: (t: number) => void; 
   const [found, setFound] = useState<(Target & { report: AudioReport })[] | null>(null);
   const [skip, setSkip] = useState<string[]>([]);
   const looping = useRef(false);
+  const [aiMix, setAiMix] = useState(1);
+  const [aiProgress, setAiProgress] = useState(0);
 
   // 離開面板：聽回降噪後的聲音，收掉這裡開的循環播放
   useEffect(
@@ -281,6 +284,47 @@ export function DenoisePanel({ seek, togglePlay }: { seek: (t: number) => void; 
       setFound(left.length ? left : null);
     });
 
+  // AI 降噪：產生處理後的新檔取代原本的聲音（原檔不動）
+  const aiClip = target.kind === 'clip' ? data.clips.find((c) => c.id === target.id) : undefined;
+  const aiAudio = target.kind === 'audio' ? data.audio.find((a) => a.id === target.id) : undefined;
+  const aiOn = !!(aiClip?.vocals?.ai || aiAudio?.ai);
+  const aiBlocked = target.kind === 'overlay' ? '疊加片段還不能用 AI 降噪。' : target.kind === 'audio' && audioCategoryOf(media) !== 'voice' ? '這是配樂或音效。AI 降噪只留人聲，會把它弄壞。' : '';
+  const aiMissing = aiOn && !!aiClip && !vocalsMedia(aiClip, data.media);
+  const applyAi = () =>
+    run('ai', async () => {
+      if (!ensureUnlocked(track)) return;
+      setAiProgress(0);
+      const { projectId } = useEditor.getState();
+      const kind = target.kind === 'clip' ? 'clip' : 'audio';
+      // 已經做過的話，從處理前的聲音重做，不疊兩次
+      const base = removeAi(data, kind, target.id);
+      const item = (kind === 'clip' ? base.clips : base.audio).find((c) => c.id === target.id)!;
+      const original = base.media.find((m) => m.id === item.mediaId);
+      if (!original?.url) throw new Error('找不到素材檔案，請先重新提供素材');
+      // 去掉背景音樂或修復過的片段，接著處理那個檔（它的 0 秒是素材的 vocals.from 秒）
+      const clip = kind === 'clip' ? base.clips.find((c) => c.id === target.id) : undefined;
+      const stem = clip && vocalsMedia(clip, base.media);
+      const offset = stem ? clip.vocals!.from : 0;
+      let { from, to } = aiRange(item, original.duration);
+      if (stem) {
+        from = Math.max(from, clip.vocals!.from);
+        to = Math.min(to, clip.vocals!.to);
+      }
+      if (to - from > AI_MAX_SECONDS + 2) throw new Error(`一次最多處理 ${AI_MAX_SECONDS / 60} 分鐘，請先把片段分割短一點`);
+      const made = await aiDenoisedMedia(stem ?? original, from - offset, to - offset, aiMix, setAiProgress);
+      const state = useEditor.getState();
+      const now = (kind === 'clip' ? removeAi(state.data, kind, target.id).clips : removeAi(state.data, kind, target.id).audio).find((c) => c.id === target.id);
+      // 處理期間換了專案、片段被刪掉或改了範圍就不套用
+      if (state.projectId !== projectId || !now) return;
+      if (now.mediaId !== item.mediaId || now.in < from - 0.05 || now.out > to + 0.05) throw new Error('處理期間片段改過了，請再按一次');
+      if (!ensureUnlocked(track)) return;
+      commit((d) => {
+        const x = { ...d, media: [...d.media, kind === 'clip' ? { ...made, origin: 'stem' as const } : made] };
+        return kind === 'clip' ? withAiVoice(x, target.id, made.id, from, to) : withAiAudio(removeAi(x, kind, target.id), target.id, made.id, from);
+      });
+      toast('AI 降噪完成，播放聽聽看；不滿意可以拿掉', 'success');
+    });
+
   const sameKind = targets.filter((t) => t.kind === target.kind);
   const applyAll = () => {
     commit((d) => sameKind.reduce((x, t) => update(x, t.kind, t.id, denoise, true), d));
@@ -346,6 +390,34 @@ export function DenoisePanel({ seek, togglePlay }: { seek: (t: number) => void; 
         </div>
         <div className="mt-4">
           <Slider label="強度" value={strength} min={0} max={100} onStart={checkpoint} onChange={(v) => set({ strength: v }, false)} />
+        </div>
+
+        <div className="mt-5 border-t border-line pt-4" data-testid="ai-denoise">
+          <div className={head}>AI 降噪</div>
+          {aiBlocked ? (
+            <p className={hint}>{aiBlocked}</p>
+          ) : (
+            <>
+              <p className={hint}>用 RNNoise 模型分辨人聲和雜音，講話時的雜音也清得掉。在你的瀏覽器裡執行，不上傳。背景音樂會一起被清掉。</p>
+              <div className="mt-2 grid grid-cols-2 gap-1.5">
+                {([[1, '清乾淨'], [0.7, '留一點環境音']] as const).map(([v, label]) => (
+                  <button key={v} className={chip(aiMix === v)} aria-pressed={aiMix === v} onClick={() => setAiMix(v)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <Button size="sm" className="mt-2 w-full" disabled={!!busy} onClick={() => void applyAi()}>
+                {spin('ai')} {busy === 'ai' ? `處理中 ${Math.round(aiProgress * 100)}%` : aiOn ? '重新 AI 降噪' : '開始 AI 降噪'}
+              </Button>
+              {aiOn && (
+                <button className="mt-1.5 text-[11px] font-bold text-brand" onClick={() => commit((d) => removeAi(d, aiClip ? 'clip' : 'audio', target.id))}>
+                  拿掉 AI 降噪
+                </button>
+              )}
+              {aiMissing && <p className="mt-1 text-[11px] font-semibold text-coral">這台裝置沒有處理好的聲音檔，或片段拉長超出範圍，目前播放原聲，請重新處理。</p>}
+              {aiOn && !aiMissing && <p className={hint}>目前播放 AI 降噪後的聲音。下面和上面的降噪設定會再疊上去，聽起來太悶就按「關閉」。</p>}
+            </>
+          )}
         </div>
 
         <div className="mt-5 border-t border-line pt-4">

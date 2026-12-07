@@ -1,3 +1,4 @@
+import { referencedIds } from './mediaOrganize';
 import { loadCustomFonts } from './customFonts';
 import { exportCheckpoints, fingerprintOf } from './exportCheckpoint';
 import { Engine } from './engine';
@@ -143,13 +144,7 @@ async function exportOffline(
   options: ExportOptions,
 ): Promise<ExportResult> {
   const { signal, onStage, onProgress } = options;
-  const used = new Set([...source.clips, ...source.audio, ...source.overlays].map((c) => c.mediaId));
-  // 自己上傳的貼紙圖片
-  for (const k of source.stickers ?? []) if (k.mediaId) used.add(k.mediaId);
-  // 封面用的圖片不在時間軸上，也要保留
-  if (source.cover?.mediaId) used.add(source.cover.mediaId);
-  // 圖片、影片背景用的素材也不在時間軸上
-  if (source.backdrop?.mediaId) used.add(source.backdrop.mediaId);
+  const used = referencedIds(source);
   const data = { ...source, media: source.media.filter((m) => used.has(m.id)) };
   const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
   window.addEventListener('beforeunload', beforeUnload);
@@ -230,13 +225,7 @@ async function exportRealtime(canvas: HTMLCanvasElement, source: ProjectData, op
   if (!mimes.length) throw new Error('此瀏覽器不支援影片匯出，請改用最新版 Chrome、Edge 或 Safari。');
   if (document.visibilityState === 'hidden') throw new Error('請回到這個分頁後再開始匯出。');
   signal.throwIfAborted();
-  const used = new Set([...source.clips, ...source.audio, ...source.overlays].map((c) => c.mediaId));
-  // 自己上傳的貼紙圖片
-  for (const k of source.stickers ?? []) if (k.mediaId) used.add(k.mediaId);
-  // 封面用的圖片不在時間軸上，也要保留
-  if (source.cover?.mediaId) used.add(source.cover.mediaId);
-  // 圖片、影片背景用的素材也不在時間軸上
-  if (source.backdrop?.mediaId) used.add(source.backdrop.mediaId);
+  const used = referencedIds(source);
   const data = { ...source, media: source.media.filter((m) => used.has(m.id)) };
   const scope = new AbortController();
   let engine: Engine | undefined;

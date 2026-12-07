@@ -249,7 +249,7 @@ export interface VideoClip {
   motion?: ClipMotion;
   beauty?: ClipBeauty;
   /** 去掉背景音樂後的人聲（涵蓋素材 [from, to] 秒）；off 表示暫時改回原聲 */
-  vocals?: { mediaId: string; from: number; to: number; off?: boolean };
+  vocals?: { mediaId: string; from: number; to: number; off?: boolean; /** AI 降噪產生的；before 是處理前原本用的聲音 */ ai?: boolean; before?: { mediaId: string; from: number; to: number; off?: boolean } };
   denoise?: ClipDenoise;
   keyframes?: Keyframe[];
   /** 綠幕摳像 */
@@ -299,6 +299,8 @@ export interface AudioClip {
   speed?: number;
   /** 人聲清理的降噪設定；volumeBefore 是清理前的音量，取消時還原 */
   denoise?: ClipDenoise & { volumeBefore?: number };
+  /** 用了 AI 降噪的檔：處理前的素材和這個檔的起點秒數 */
+  ai?: { mediaId: string; from: number };
   /** 在時間軸上標出節拍，裁剪時吸附（卡點） */
   beats?: boolean;
   /** 智能剪輯模板加的配樂／音效（重新套用模板時會先移除） */

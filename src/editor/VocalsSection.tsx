@@ -50,6 +50,13 @@ export function VocalsSection({ clip, media }: { clip: VideoClip; media: MediaIt
   const job = useJob((s) => s.job);
   const stem = useEditor((s) => s.data.media.find((m) => m.id === clip.vocals?.mediaId));
   if (media.kind !== 'video') return null;
+  if (clip.vocals?.ai) {
+    return (
+      <Section title="背景音樂">
+        <p className="text-[11px] leading-relaxed text-ink-mute">這段目前用 AI 降噪後的聲音。要改回來或重新去背景音樂，先到「降噪」拿掉 AI 降噪。</p>
+      </Section>
+    );
+  }
   const seconds = clip.out - clip.in;
   const gpu = 'gpu' in navigator;
   const mine = job?.clipId === clip.id ? job : null;

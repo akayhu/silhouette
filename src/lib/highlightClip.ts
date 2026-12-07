@@ -50,9 +50,11 @@ export function sliceProject(input: ProjectData, start: number, end: number): Pr
   for (const k of result.stickers ?? []) if (k.mediaId) used.add(k.mediaId);
   for (const c of result.clips) {
     if (c.vocals) used.add(c.vocals.mediaId);
+    if (c.vocals?.before) used.add(c.vocals.before.mediaId);
     // 倒放的片段要留著原素材才能還原
     if (c.reversed) used.add(c.reversed.mediaId);
   }
+  for (const a of result.audio) if (a.ai) used.add(a.ai.mediaId);
   const out = { ...result, media: result.media.filter((m) => used.has(m.id)) };
   return { ...out, duration: Math.max(totalDuration(out), mainDuration(out.clips)) };
 }

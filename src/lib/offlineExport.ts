@@ -248,7 +248,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
             const fi = fadeIn > 0 ? Math.min(1, local / fadeIn) : 1;
             const fo = fadeOut > 0 ? Math.min(1, (len - local) / fadeOut) : 1;
             const sm = seamGain(local, len, seam, i > 0 && c.overlap === 0, !!placed[i + 1] && placed[i + 1].overlap === 0);
-            return c.volume * Math.max(0, Math.min(fi, fo)) * sm * duckGainAt(narration, c.start + local, originalRatio) * volumeAt(c.volEnv, (stem ? Math.max(0, c.in - c.vocals!.from) : c.in) + local * c.speed);
+            return c.volume * Math.max(0, Math.min(fi, fo)) * sm * duckGainAt(narration, c.start + local, originalRatio) * volumeAt(c.volEnv, c.in + local * c.speed);
           });
           return;
         }

@@ -6,7 +6,7 @@ import type { ProjectData } from './types';
  * 匯出前檢查「混好的整軌」音量：levelMatch.ts 只會拉齊口白片段彼此之間的音量，
  * 但口白、配樂、音效疊在一起之後的整體音量多大完全沒人管，很容易匯出後才發現太小聲或太吵。
  * 這裡直接重用匯出真正會跑的 mixAudio 把整條時間軸混成最終音軌（含限幅器），量整軌 RMS，
- * 跟 levelMatch.ts／denoiseRecommend.ts 一樣純用訊號量測，不是聽得懂內容的 AI。
+ * 跟 levelMatch.ts／noiseTools.ts 一樣純用訊號量測，不是聽得懂內容的 AI。
  */
 
 const TARGET_RMS_DB = -18;

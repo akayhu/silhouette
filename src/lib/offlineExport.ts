@@ -4,11 +4,12 @@ import { fadeGain } from './fade';
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { COVER_IN_VIDEO_SECONDS } from './cover';
 import { createDenoiseChain } from './denoise';
+import { isDenoiseOn } from './noiseTools';
 import type { Engine } from './engine';
 import { decodeAudio } from './media';
 import { AUDIO_BITRATE, videoBitrate, type ExportCodec, type ExportSettings } from './exportBitrate';
 import { vocalsMedia } from './vocals';
-import type { VoiceEffect } from './types';
+import type { VoiceEffect, ClipDenoise } from './types';
 import { createVoiceChain } from './voiceFx';
 import { timeStretch } from './timeStretch';
 import { audioCategoryOf, clipLength, duckAmountOf, duckGainAt, layoutMain, originalDuckOf, voiceActivityRanges, voiceoverRanges } from './timeline';
@@ -163,7 +164,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
   limiter.attack.value = 0.003;
   limiter.release.value = 0.12;
   limiter.connect(ctx.destination);
-  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoiseStrength = 0, deEss = false, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone) => {
+  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoise?: ClipDenoise, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone) => {
     if (length <= 0 || at >= duration) return;
     const src = ctx.createBufferSource();
     // 變速要保持音高（和預覽一致）：先把用到的那段拉長或縮短，再用原速播放
@@ -181,9 +182,9 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
     const gain = ctx.createGain();
     shape(gain.gain);
     let tail: AudioNode = src;
-    if (denoiseStrength > 0) {
+    if (isDenoiseOn(denoise)) {
       const chain = await createDenoiseChain(ctx);
-      chain.setStrength(denoiseStrength, deEss);
+      chain.set(denoise);
       tail.connect(chain.input);
       tail = chain.output;
     }
@@ -258,8 +259,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
           g.linearRampToValueAtTime(0, c.end);
         }
       },
-      c.denoise?.strength ?? 0,
-      false,
+      c.denoise,
       c.voice,
       c.eq,
       c.comp,
@@ -274,7 +274,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
     if (buffer) await play(buffer, o.start, o.in, o.out - o.in, o.speed, (g) => {
       if (originalRatio < 1) rampSamples(g, o.start, (o.out - o.in) / o.speed, (local) => o.volume * duckGainAt(narration, o.start + local, originalRatio));
       else g.setValueAtTime(o.volume, o.start);
-    });
+    }, o.denoise);
   }
   // 配樂自動閃避：匯出跟預覽要用同一套規則，所以用同一個 duckGainAt 取樣出音量曲線
   const voiceRanges = voiceActivityRanges(data);
@@ -311,7 +311,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
           g.linearRampToValueAtTime(0, a.start + len);
         }
       }
-    }, a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq, a.comp, a.tone);
+    }, a.denoise, a.voice, a.eq, a.comp, a.tone);
   }
   signal.throwIfAborted();
   return ctx.startRendering();

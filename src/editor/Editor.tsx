@@ -140,6 +140,7 @@ export default function Editor() {
   const lookView = useEditor((s) => s.lookView);
   const compare = useEditor((s) => s.compare);
   const beautyShow = useEditor((s) => s.beautyShow);
+  const denoiseBypass = useEditor((s) => s.denoiseBypass);
   const engineRef = useRef<Engine | null>(null);
   const persistence = useProjectPersistence(user?.id, id, () => useEditor.getState().data.cover?.thumb ?? thumbnail(canvasRef.current));
   const projectLoaded = useEditor((s) => s.projectId === id);
@@ -204,6 +205,9 @@ export default function Editor() {
 
   useEffect(() => engineRef.current?.setLookView(lookView, compare), [lookView, compare]);
   useEffect(() => engineRef.current?.setBeautyShow(beautyShow), [beautyShow]);
+  useEffect(() => {
+    if (engineRef.current) engineRef.current.denoiseBypass = denoiseBypass;
+  }, [denoiseBypass]);
   const sourcePointAt = useCallback((id: string, x: number, y: number) => engineRef.current?.sourcePointAt(id, x, y) ?? null, []);
 
   const togglePlay = useCallback(() => {
@@ -585,7 +589,7 @@ export default function Editor() {
       {tab === 'sticker' && <StickerPanel />}
       {tab === 'filter' && <FilterPanel />}
       {tab === 'beauty' && <BeautyPanel />}
-      {tab === 'denoise' && <DenoisePanel />}
+      {tab === 'denoise' && <DenoisePanel seek={seek} togglePlay={togglePlay} />}
       {tab === 'transition' && <TransitionPanel />}
       {tab === 'ai' && <AIPanel onOpenTranscript={() => changeTab('transcript')} seek={seek} playRanges={playRanges} />}
       {tab === 'erase' && <ErasePanel onCompare={(on) => engineRef.current?.setBypassErase(on)} />}

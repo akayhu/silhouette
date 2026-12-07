@@ -34,7 +34,9 @@ interface EditorState {
   pickMode: { kind: 'white' | 'skin' | 'spot'; id: string; r?: number } | null;
   compare: 'filter' | 'beauty' | 'all';
   beautyShow: string | null;
-  setLook: (patch: Partial<Pick<EditorState, 'tryLook' | 'lookView' | 'pickMode' | 'compare' | 'beautyShow'>>) => void;
+  /** 降噪前後試聽：true 時預覽播原聲 */
+  denoiseBypass: boolean;
+  setLook: (patch: Partial<Pick<EditorState, 'tryLook' | 'lookView' | 'pickMode' | 'compare' | 'beautyShow' | 'denoiseBypass'>>) => void;
   /** 選中的轉場接點：轉場套用在這個片段（和它前一段之間） */
   junction: string | null;
   setJunction: (clipId: string | null) => void;
@@ -96,6 +98,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   pickMode: null,
   compare: 'filter',
   beautyShow: null,
+  denoiseBypass: false,
   setLook: (patch) => set(patch),
   junction: null,
   setJunction: (junction) => set({ junction }),
@@ -118,6 +121,7 @@ export const useEditor = create<EditorState>((set, get) => ({
       lookView: 'after',
       pickMode: null,
       beautyShow: null,
+      denoiseBypass: false,
       junction: null,
       save: 'saved',
     }),

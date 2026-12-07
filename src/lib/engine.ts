@@ -27,7 +27,7 @@ import { createCompChain, type CompChain } from './compressor';
 import { drawVisualizer, levelsAt, normalizeViz, type Pcm, type VizSource } from './visualizer';
 import { IDENTITY_LUT } from './lutCore';
 import type { Eq } from './eq';
-import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
+import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, ClipDenoise, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
 import { stickerImage, prepareStickers, customImage, prepareCustomStickers } from './stickers';
 import { effectStrength, fitBox } from './stickerTools';
 import { skinLayer } from './skinProtect';
@@ -231,7 +231,7 @@ export class Engine {
     }
     for (const o of data.overlays ?? []) {
       const m = byId.get(o.mediaId);
-      if (m?.kind === 'video' && m.url && !this.overlayNodes.has(o.id)) this.overlayNodes.set(o.id, this.mediaNode('video', this.playUrl(m)));
+      if (m?.kind === 'video' && m.url && !this.overlayNodes.has(o.id)) this.overlayNodes.set(o.id, this.mediaNode('video', this.playUrl(m), true));
     }
     const bgId = data.backdrop?.style === 'video' ? data.backdrop.mediaId : undefined;
     const bgMedia = bgId ? byId.get(bgId) : undefined;
@@ -254,7 +254,10 @@ export class Engine {
     if (!this.playing) this.seek(this.time);
   }
 
-  /** withDenoise：主軌片段用，插一條可即時調整強度的降噪鏈在聲音來源和音量之間（見 denoise.ts） */
+  /** 前後試聽：暫時拿掉降噪（只影響預覽） */
+  denoiseBypass = false;
+
+  /** withDenoise：主軌、疊加、音訊片段用，插一條可即時調整強度的降噪鏈在聲音來源和音量之間（見 denoise.ts） */
   private mediaNode(kind: 'video' | 'audio', url: string, withDenoise = false): MediaNode {
     const el = document.createElement(kind);
     el.crossOrigin = 'anonymous';
@@ -459,10 +462,10 @@ export class Engine {
     this.onError(error);
   }
 
-  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise = 0, deEss = false, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone, progress = 0) {
+  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise?: ClipDenoise, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone, progress = 0) {
     const { el } = node;
     node.gain.gain.value = this.muted ? 0 : volume;
-    node.denoise?.setStrength(denoise, deEss);
+    node.denoise?.set(this.denoiseBypass && !this.offline ? undefined : denoise);
     node.voice?.set(voice);
     node.eq?.set(eq);
     node.comp?.set(comp);
@@ -502,9 +505,9 @@ export class Engine {
       const source = c.in + (t - c.start) * c.speed;
       const stem = this.stems.get(slotKey(c));
       const env = volumeAt(c.volEnv, source) * duckGainAt(this.narration, t, originalDuckOf(this.data));
-      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
+      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
       if (stem) {
-        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
+        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
         playingStems.add(stem);
       }
       used.add(slotKey(c));
@@ -525,7 +528,7 @@ export class Engine {
     for (const o of this.data.overlays ?? []) {
       const node = this.overlayNodes.get(o.id);
       if (!node) continue;
-      if (t >= o.start && t < overlayEnd(o)) this.syncNode(node, o.in + (t - o.start) * o.speed, o.speed, o.volume * duckGainAt(this.narration, t, originalDuckOf(this.data)));
+      if (t >= o.start && t < overlayEnd(o)) this.syncNode(node, o.in + (t - o.start) * o.speed, o.speed, o.volume * duckGainAt(this.narration, t, originalDuckOf(this.data)), o.denoise);
       else {
         if (!node.el.paused) node.el.pause();
         if (o.start > t && o.start - t < 1.2 && !node.el.seeking && Math.abs(node.el.currentTime - o.in) > 0.05) node.el.currentTime = o.in;
@@ -543,7 +546,7 @@ export class Engine {
         const fade = fadeGain(a, local, len);
         const isMusic = audioCategoryOf(this.mediaById.get(a.mediaId)) === 'music';
         const duck = isMusic ? duckGainAt(this.voiceRanges, t, duckAmountOf(this.data)) : 1;
-        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise?.strength ?? 0, a.denoise?.deEss, a.voice, a.eq, a.comp, a.tone, local / Math.max(0.001, len));
+        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise, a.voice, a.eq, a.comp, a.tone, local / Math.max(0.001, len));
       } else if (!node.el.paused) node.el.pause();
     }
   }

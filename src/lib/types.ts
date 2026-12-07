@@ -216,6 +216,17 @@ export interface ClipDenoise {
   strength: number;
   /** 一併壓低齒音頻段（人聲清理用） */
   deEss?: boolean;
+  /** 雜訊閘門檻 0～100、壓多少 0～100、放開速度（毫秒）；沒填就跟著 strength */
+  threshold?: number;
+  reduce?: number;
+  release?: number;
+  /** 消除電流哼聲的基頻（Hz） */
+  hum?: 50 | 60;
+  /** 壓高頻嘶聲 0～100 */
+  hiss?: number;
+  /** 取樣到的雜音頻譜（sr 是取樣當時的取樣率），subtract 是扣掉的力道 0～100 */
+  noise?: { sr: number; mag: number[] };
+  subtract?: number;
 }
 
 /** 片段播放時的動態效果（運鏡） */
@@ -370,6 +381,7 @@ export type StickerAnimation = 'none' | 'pop' | 'bounce' | 'wobble' | 'pulse' | 
 /** 疊加在主軌上方的影片／圖片（畫中畫）。lane 越大越上層 */
 export interface OverlayClip {
   id: string;
+  denoise?: ClipDenoise;
   /** 防手震的補償結果 */
   stab?: import('./stabilizeCore').ClipStab;
   /** 混合模式；沒有 = 正常 */

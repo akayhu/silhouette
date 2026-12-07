@@ -12,6 +12,8 @@
  * 對已經被雜訊閘壓低的安靜段落來說，補償增益會把壓低的音量幾乎整個加回來，等於白做了，
  * 所以乾脆不用，避免看起來有效果、量出來卻沒有的狀況。
  */
+import { gateSettings } from './noiseTools';
+import { SPECTRAL_WORKLET } from './spectralWorklet';
 import type { ClipDenoise } from './types';
 
 export const DEFAULT_CLIP_DENOISE: ClipDenoise = { strength: 60 };
@@ -24,6 +26,7 @@ class NoiseGate extends AudioWorkletProcessor {
     return [
       { name: 'threshold', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'strength', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+      { name: 'release', defaultValue: 0.25, minValue: 0.01, maxValue: 2, automationRate: 'k-rate' },
     ];
   }
   constructor() {
@@ -37,7 +40,7 @@ class NoiseGate extends AudioWorkletProcessor {
     const threshold = parameters.threshold[0];
     const strength = parameters.strength[0];
     const attack = Math.exp(-1 / (sampleRate * 0.004));
-    const release = Math.exp(-1 / (sampleRate * 0.25));
+    const release = Math.exp(-1 / (sampleRate * parameters.release[0]));
     for (let ch = 0; ch < input.length; ch++) {
       const inCh = input[ch];
       const outCh = output[ch];
@@ -65,7 +68,7 @@ const workletReady = new WeakSet<BaseAudioContext>();
 
 async function ensureWorklet(ctx: BaseAudioContext) {
   if (workletReady.has(ctx)) return;
-  if (!workletURL) workletURL = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
+  if (!workletURL) workletURL = URL.createObjectURL(new Blob([WORKLET_SRC, SPECTRAL_WORKLET], { type: 'application/javascript' }));
   await ctx.audioWorklet.addModule(workletURL);
   workletReady.add(ctx);
 }
@@ -73,47 +76,74 @@ async function ensureWorklet(ctx: BaseAudioContext) {
 export interface DenoiseChain {
   input: AudioNode;
   output: AudioNode;
-  /** strength 0–100；0 時所有節點都設成接近不處理（維持圖的連接，不用重新接線） */
-  setStrength: (strength: number, deEss?: boolean) => void;
+  /** 沒給或全部是 0 時所有節點都設成不處理（維持圖的連接，不用重新接線） */
+  set: (denoise?: ClipDenoise) => void;
 }
 
-/** 建一條降噪處理鏈：接在聲音來源和下一個節點（例如音量）中間。strength 可以隨時改變，不用重建。 */
+/** 建一條降噪處理鏈：接在聲音來源和下一個節點（例如音量）中間。設定可以隨時改變，不用重建。 */
 export async function createDenoiseChain(ctx: BaseAudioContext): Promise<DenoiseChain> {
   await ensureWorklet(ctx);
-
-  const highpass = ctx.createBiquadFilter();
-  highpass.type = 'highpass';
-  highpass.frequency.value = 20; // 0 強度時幾乎不濾到任何聲音內容
-
-  const gate = new AudioWorkletNode(ctx, 'noise-gate');
-
-  const presence = ctx.createBiquadFilter();
-  presence.type = 'peaking';
-  presence.frequency.value = 3200;
-  presence.Q.value = 1;
-  presence.gain.value = 0;
-
-  // 齒音（ㄙ、ㄘ、ㄒ）集中的頻段，需要時往下壓一點
-  const sibilance = ctx.createBiquadFilter();
-  sibilance.type = 'peaking';
-  sibilance.frequency.value = 7000;
-  sibilance.Q.value = 2;
-  sibilance.gain.value = 0;
-
-  highpass.connect(gate).connect(presence).connect(sibilance);
-
-  const gateThreshold = gate.parameters.get('threshold')!;
-  const gateStrength = gate.parameters.get('strength')!;
-  const setStrength = (strength: number, deEss = false) => {
-    const k = Math.min(1, Math.max(0, strength / 100));
-    highpass.frequency.setTargetAtTime(20 + k * 80, ctx.currentTime, 0.05);
-    presence.gain.setTargetAtTime(k * 3, ctx.currentTime, 0.05);
-    sibilance.gain.setTargetAtTime(deEss ? -5 : 0, ctx.currentTime, 0.05);
-    gateThreshold.setValueAtTime(k > 0 ? 0.008 + k * 0.03 : 0, ctx.currentTime);
-    gateStrength.setValueAtTime(k, ctx.currentTime);
+  const filter = (type: BiquadFilterType, frequency: number, Q = 1) => {
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = frequency;
+    f.Q.value = Q;
+    f.gain.value = 0;
+    return f;
   };
 
-  return { input: highpass, output: sibilance, setStrength };
+  const highpass = filter('highpass', 20, 0.707); // 0 強度時幾乎不濾到任何聲音內容
+  // 電流哼聲：基頻和前幾個倍頻各一個很窄的陷波（關掉時增益 0）
+  const notches = [1, 2, 3, 4, 5].map((n) => filter('peaking', 60 * n, 25));
+  const gate = new AudioWorkletNode(ctx, 'noise-gate');
+  const presence = filter('peaking', 3200);
+  // 高頻嘶聲
+  const hiss = filter('highshelf', 6000);
+  // 齒音（ㄙ、ㄘ、ㄒ）集中的頻段，需要時往下壓一點
+  const sibilance = filter('peaking', 7000, 2);
+
+  const head = notches.reduce<AudioNode>((from, to) => from.connect(to), highpass);
+  head.connect(gate);
+  gate.connect(presence).connect(hiss).connect(sibilance);
+
+  const param = (name: string) => gate.parameters.get(name)!;
+  // 頻譜扣除只在有雜音樣本時插進來（換樣本要重建節點）
+  let spectral: AudioWorkletNode | null = null;
+  let profile: ClipDenoise['noise'];
+  const useProfile = (next: ClipDenoise['noise']) => {
+    if (next === profile) return;
+    profile = next;
+    head.disconnect();
+    spectral?.disconnect();
+    spectral = next ? new AudioWorkletNode(ctx, 'spectral-subtract', { processorOptions: next }) : null;
+    if (spectral) head.connect(spectral).connect(gate);
+    else head.connect(gate);
+  };
+
+  let last: ClipDenoise | undefined | null = null;
+  const set = (d?: ClipDenoise) => {
+    // 播放中每一格都會呼叫：同一份設定不重複排程
+    if (d === last) return;
+    last = d;
+    const { k, depth, threshold, release } = gateSettings(d);
+    const now = ctx.currentTime;
+    highpass.frequency.setTargetAtTime(20 + k * 80, now, 0.05);
+    presence.gain.setTargetAtTime(k * 3, now, 0.05);
+    sibilance.gain.setTargetAtTime(d?.deEss ? -5 : 0, now, 0.05);
+    hiss.gain.setTargetAtTime(-((d?.hiss ?? 0) / 100) * 18, now, 0.05);
+    notches.forEach((f, i) => {
+      f.frequency.setValueAtTime((d?.hum ?? 60) * (i + 1), now);
+      f.gain.setValueAtTime(d?.hum ? -30 : 0, now);
+    });
+    param('threshold').setValueAtTime(threshold, now);
+    param('strength').setValueAtTime(depth, now);
+    param('release').setValueAtTime(release, now);
+    const amount = (d?.subtract ?? 0) / 100;
+    useProfile(amount > 0 ? d?.noise : undefined);
+    spectral?.parameters.get('amount')!.setValueAtTime(amount, now);
+  };
+
+  return { input: highpass, output: sibilance, set };
 }
 
 /** 把整段錄音跑過降噪鏈，直接烘進一個新的 WAV（錄音上字幕功能用，取代原始錄音檔） */
@@ -130,7 +160,7 @@ export async function denoiseRecording(blob: Blob, strength: number = DEFAULT_CL
   const src = off.createBufferSource();
   src.buffer = decoded;
   const chain = await createDenoiseChain(off);
-  chain.setStrength(strength);
+  chain.set({ strength });
   src.connect(chain.input);
   chain.output.connect(off.destination);
   src.start();

@@ -136,6 +136,8 @@ export default function Editor() {
   const [layout, setLayout] = useEditorLayout();
   const dragFrom = useRef(layout);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const tryLook = useEditor((s) => s.tryLook);
+  const lookView = useEditor((s) => s.lookView);
   const engineRef = useRef<Engine | null>(null);
   const persistence = useProjectPersistence(user?.id, id, () => useEditor.getState().data.cover?.thumb ?? thumbnail(canvasRef.current));
   const projectLoaded = useEditor((s) => s.projectId === id);
@@ -193,8 +195,12 @@ export default function Editor() {
       canvas.width = width;
       canvas.height = height;
     }
-    engineRef.current?.setData(data);
-  }, [data, layout.mode, previewSide]);
+    // 滑過濾鏡試套：只換畫面，不改專案內容
+    const swap = <T extends { id: string; filter?: unknown }>(list: T[]) => list.map((c) => (c.id === tryLook!.id ? { ...c, filter: tryLook!.filter } : c));
+    engineRef.current?.setData(tryLook ? { ...data, clips: swap(data.clips), overlays: swap(data.overlays) } : data);
+  }, [data, layout.mode, previewSide, tryLook]);
+
+  useEffect(() => engineRef.current?.setLookView(lookView), [lookView]);
 
   const togglePlay = useCallback(() => {
     const engine = engineRef.current;

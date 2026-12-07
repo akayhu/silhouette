@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { ClipFilter } from '../lib/filters';
 import type { ProjectData, TrackKey } from '../lib/types';
 import { mainDuration, totalDuration, trackOf } from '../lib/timeline';
 import type { TimeRange } from '../lib/range';
@@ -26,6 +27,11 @@ interface EditorState {
   /** 正在預覽上框選浮水印的素材 id */
   eraseEdit: string | null;
   setEraseEdit: (id: string | null) => void;
+  /** 濾鏡面板的暫時預覽，不會存進專案：滑過試套、原圖比較、白平衡取色 */
+  tryLook: { id: string; filter: ClipFilter } | null;
+  lookView: 'after' | 'before' | 'split';
+  eyedrop: string | null;
+  setLook: (patch: Partial<{ tryLook: { id: string; filter: ClipFilter } | null; lookView: 'after' | 'before' | 'split'; eyedrop: string | null }>) => void;
   /** 選中的轉場接點：轉場套用在這個片段（和它前一段之間） */
   junction: string | null;
   setJunction: (clipId: string | null) => void;
@@ -82,6 +88,10 @@ export const useEditor = create<EditorState>((set, get) => ({
   save: 'saved',
   eraseEdit: null,
   setEraseEdit: (eraseEdit) => set({ eraseEdit }),
+  tryLook: null,
+  lookView: 'after',
+  eyedrop: null,
+  setLook: (patch) => set(patch),
   junction: null,
   setJunction: (junction) => set({ junction }),
   load: (projectId, name, data) =>
@@ -99,6 +109,9 @@ export const useEditor = create<EditorState>((set, get) => ({
       baseDuration: mainDuration(data.clips),
       playing: false,
       eraseEdit: null,
+      tryLook: null,
+      lookView: 'after',
+      eyedrop: null,
       junction: null,
       save: 'saved',
     }),

@@ -1,4 +1,5 @@
 /** 畫面特效：套在影片畫面上（字幕和貼紙不受影響），用時間算出，預覽和匯出結果一致 */
+import { DEFAULT_CLIP_FILTER, drawFilterOverlays, filterCss, resolveFilter } from './filters';
 import type { ScreenEffect, ScreenEffectKind } from './types';
 
 export const SCREEN_EFFECTS: { id: ScreenEffectKind; label: string }[] = [
@@ -21,7 +22,7 @@ export const SCREEN_EFFECTS: { id: ScreenEffectKind; label: string }[] = [
   { id: 'magnify', label: '局部放大' },
 ];
 
-export const screenEffectName = (kind: ScreenEffectKind) => SCREEN_EFFECTS.find((e) => e.id === kind)?.label ?? '特效';
+export const screenEffectName = (kind: ScreenEffectKind) => (kind === 'look' ? '濾鏡段落' : (SCREEN_EFFECTS.find((e) => e.id === kind)?.label ?? '特效'));
 
 /** 固定的假亂數：同一個時間點永遠一樣 */
 export const noise = (n: number) => {
@@ -146,6 +147,16 @@ export function drawScreenEffect(ctx: CanvasRenderingContext2D, effect: ScreenEf
         ctx.fillStyle = ring;
         ctx.fillRect(gx - radius, gy - radius, radius * 2, radius * 2);
       });
+      break;
+    }
+    case 'look': {
+      // 整個畫面（含疊加）套同一款濾鏡；強度跟著淡入淡出
+      const source = copy();
+      const p = resolveFilter({ ...DEFAULT_CLIP_FILTER, preset: effect.preset ?? 'mono', intensity: k });
+      ctx.filter = filterCss(p) || 'none';
+      ctx.drawImage(source, 0, 0, W, H);
+      ctx.filter = 'none';
+      drawFilterOverlays(ctx, 0, 0, W, H, p, local);
       break;
     }
     case 'spotlight': {

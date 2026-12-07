@@ -43,6 +43,8 @@ export interface ClipFilter {
   hsl?: import('./colorBands').HslBands;
   /** 三向色輪（陰影、中間調、亮部各推一個顏色和明暗） */
   wheels?: import('./colorWheels').ColorWheels;
+  /** 膚色保護 0～100：套濾鏡時膚色保留原本顏色的程度 */
+  skin?: number;
   /** 銳化 0～100；沒有 = 不銳化 */
   sharpen?: number;
   /** 濾鏡強度隨時間變化（時間是素材秒數，倍數 0～1，乘在強度上） */

@@ -9,6 +9,9 @@ import { BrushOverlay } from './BrushOverlay';
 import { basePose, poseAt, setKeyframe } from '../lib/pose';
 import { captionBox, drawnRect, stickerPose } from '../lib/engine';
 import { useEditor } from './store';
+import { DEFAULT_CLIP_FILTER, type ClipFilter } from '../lib/filters';
+import { whiteBalance } from '../lib/lookTools';
+import { useToast } from '../components/ui';
 import { IconBtn } from './Editor';
 import { nextSide, PREVIEW_SIDES, usePreviewQuality } from './previewQuality';
 import { ScopesPanel } from './ScopesPanel';
@@ -30,6 +33,8 @@ export function Preview({
   seek: (t: number) => void;
   loading: boolean;
 }) {
+  const toast = useToast();
+  const eyedrop = useEditor((x) => x.eyedrop);
   const time = useEditor((s) => s.time);
   const playing = useEditor((s) => s.playing);
   const duration = useEditor((s) => s.data.duration);
@@ -188,8 +193,33 @@ export function Preview({
   };
 
   // 在預覽上拖曳：移動播放頭所在片段的畫面位置；沒有移動就當作點擊播放／暫停
+  // 白平衡取色：畫面此時顯示原圖，直接讀點到的像素
+  const pickColor = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const { eyedrop, setLook, commit } = useEditor.getState();
+    if (!eyedrop) return false;
+    const canvas = e.currentTarget;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.round(((e.clientX - rect.left) / rect.width) * canvas.width);
+    const y = Math.round(((e.clientY - rect.top) / rect.height) * canvas.height);
+    // 取 5×5 平均，避免剛好點到雜點
+    const d = canvas.getContext('2d')!.getImageData(Math.max(0, x - 2), Math.max(0, y - 2), 5, 5).data;
+    const rgb = [0, 1, 2].map((k) => d.reduce((n, v, i) => (i % 4 === k ? n + v : n), 0) / (d.length / 4)) as [number, number, number];
+    setLook({ eyedrop: null, lookView: 'after' });
+    const apply = <T extends { id: string; filter?: ClipFilter }>(list: T[]) =>
+      list.map((c) => {
+        if (c.id !== eyedrop) return c;
+        const curves = whiteBalance(rgb, c.filter?.curves);
+        return curves ? { ...c, filter: { ...DEFAULT_CLIP_FILTER, ...c.filter, curves } } : c;
+      });
+    if (!whiteBalance(rgb)) return toast('這個點太暗或太亮，換一個灰白色的地方', 'info'), true;
+    commit((data) => ({ ...data, clips: apply(data.clips), overlays: apply(data.overlays) }));
+    toast('已校正白平衡；在「曲線」分頁可以微調或重設', 'success');
+    return true;
+  };
+
   const dragFrame = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
+    if (pickColor(e)) return;
     if (dragCaption(e)) return;
     if (dragSticker(e)) return;
     if (dragOverlay(e)) return;
@@ -300,7 +330,7 @@ export function Preview({
             onDoubleClick={() => setZoom(1)}
             title={zoom !== 1 ? '按住 ⌘／Ctrl 滾動可縮放；雙擊還原' : '按住 ⌘／Ctrl 滾動可縮放預覽'}
           >
-            <canvas ref={canvasRef} className="block h-full w-full cursor-move touch-none" onPointerDown={dragFrame} />
+            <canvas ref={canvasRef} className={`block h-full w-full touch-none ${eyedrop ? 'cursor-crosshair' : 'cursor-move'}`} onPointerDown={dragFrame} />
             {showGuides && <GuidesOverlay />}
             {showVertical && <CenterLine axis="vertical" />}
             {showHorizontal && <CenterLine axis="horizontal" />}

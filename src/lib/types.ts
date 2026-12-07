@@ -373,7 +373,7 @@ export interface OverlayClip {
 
 export type VoiceEffect = 'chipmunk' | 'deep' | 'robot' | 'telephone' | 'echo' | 'room' | 'hall';
 
-export type ScreenEffectKind = 'shake' | 'flash' | 'pulse' | 'vhs' | 'glitch' | 'leak' | 'oldfilm' | 'flare' | 'mirror' | 'kaleido' | 'blur' | 'duotone' | 'strobe' | 'flicker' | 'rgbflash' | 'spotlight' | 'magnify';
+export type ScreenEffectKind = 'shake' | 'flash' | 'pulse' | 'vhs' | 'glitch' | 'leak' | 'oldfilm' | 'flare' | 'mirror' | 'kaleido' | 'blur' | 'duotone' | 'strobe' | 'flicker' | 'rgbflash' | 'spotlight' | 'magnify' | 'look';
 
 export interface ScreenEffect {
   kind: ScreenEffectKind;
@@ -386,6 +386,8 @@ export interface ScreenEffect {
   x?: number;
   y?: number;
   size?: number;
+  /** 時間範圍濾鏡（kind 是 look 時）：套哪一款濾鏡 */
+  preset?: import('./filters').FilterId;
   /** 「跟著節拍」自動加的，重做時會先移除 */
   auto?: 'beat';
 }

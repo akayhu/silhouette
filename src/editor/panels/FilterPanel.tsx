@@ -17,6 +17,7 @@ import { ColorBandsSection } from './ColorBandsSection';
 import { ColorWheelsSection } from './ColorWheelsSection';
 import { AutoColorSection, type ColorSource } from './AutoColorSection';
 import { EnvelopeEditor } from '../EnvelopeEditor';
+import { ColorFixSection, CompareBar, LookRange, MyLooks, PresetBrowser, useResetLook } from './LookSections';
 
 type Section = 'preset' | 'adjust' | 'curves' | 'bands' | 'wheels' | 'lut' | 'backdrop';
 const SECTIONS: { id: Section; label: string }[] = [
@@ -130,6 +131,8 @@ export function FilterPanel() {
   const media = clip ? data.media.find((m) => m.id === clip.mediaId) : undefined;
   const filter = { ...DEFAULT_CLIP_FILTER, ...clip?.filter };
 
+  useResetLook(clip?.id);
+
   // 用這段素材的縮圖產生每個濾鏡的預覽圖
   useEffect(() => {
     if (!media?.thumb) return (setThumbs({}), setRecommended([]));
@@ -228,6 +231,7 @@ export function FilterPanel() {
           <div className="text-ink-mute">目前：{FILTER_PRESETS.find((p) => p.id === filter.preset)?.name}</div>
         </div>
       </div>
+      <CompareBar />
 
       {section === 'lut' && (
         <div className="mt-3">
@@ -236,38 +240,7 @@ export function FilterPanel() {
       )}
 
       {section === 'preset' && <>
-      {recommended.length > 0 && (
-        <div className="mt-4">
-          <div className="mb-2 text-xs font-extrabold text-ink-soft">為你推薦</div>
-          <div className="grid grid-cols-3 gap-2">
-            {recommended.map((r) => {
-              const active = filter.preset === r.id;
-              return (
-                <button key={r.id} onClick={() => pick(r.id)} className="group text-center" title={r.reason}>
-                  <div className={`aspect-square overflow-hidden rounded-xl border-2 bg-sunken transition ${active ? 'border-brand' : 'border-transparent group-hover:border-brand/40'}`}>
-                    {thumbs[r.id] ? <img src={thumbs[r.id]} alt="" className="h-full w-full object-cover" /> : <div className="h-full w-full animate-pulse bg-sunken" />}
-                  </div>
-                  <div className={`mt-1 truncate text-[11px] font-bold ${active ? 'text-brand' : 'text-ink-soft'}`}>{r.name}</div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <div className="mt-4 grid grid-cols-3 gap-2">
-        {FILTER_PRESETS.map((p) => {
-          const active = filter.preset === p.id;
-          return (
-            <button key={p.id} onClick={() => pick(p.id)} className="group text-center">
-              <div className={`aspect-square overflow-hidden rounded-xl border-2 bg-sunken transition ${active ? 'border-brand' : 'border-transparent group-hover:border-brand/40'}`}>
-                {thumbs[p.id] ? <img src={thumbs[p.id]} alt="" className="h-full w-full object-cover" /> : <div className="h-full w-full animate-pulse bg-sunken" />}
-              </div>
-              <div className={`mt-1 text-[11px] font-bold ${active ? 'text-brand' : 'text-ink-soft'}`}>{p.name}</div>
-            </button>
-          );
-        })}
-      </div>
+      <PresetBrowser clipId={clip.id} filter={filter} thumbs={thumbs} recommended={recommended} pick={pick} />
 
       {filter.preset !== 'none' && (
         <div className="mt-4">
@@ -281,6 +254,11 @@ export function FilterPanel() {
           <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">點空白處加點，拖圓點調強度：例如開頭 0%、結尾 100%，濾鏡就會慢慢變濃；乘在上面的強度滑桿上。</p>
         </div>
       )}
+      <div className="mt-4">
+        <Slider label="膚色保護" value={filter.skin ?? 0} min={0} max={100} format={(v) => (v ? `${v}%` : '關')} onStart={checkpoint} onChange={(v) => set({ skin: v || undefined }, false)} />
+        <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">風格照套，臉和手保留接近原本的膚色。用顏色判斷，暖色背景也可能一起保留；黑白濾鏡和有遮罩的片段不套用。</p>
+      </div>
+      <LookRange preset={filter.preset} />
       </>}
 
       {section === 'curves' && (
@@ -314,6 +292,7 @@ export function FilterPanel() {
           ))}
         </div>
       )}
+      {section === 'adjust' && <ColorFixSection clipId={clip.id} />}
 
       <div className="mt-5 grid grid-cols-2 gap-2">
         <Button variant="secondary" size="sm" onClick={() => commit((d) => update(d, () => undefined))}>
@@ -323,6 +302,7 @@ export function FilterPanel() {
           套用到全部片段
         </Button>
       </div>
+      {section !== 'lut' && <MyLooks clipId={clip.id} filter={filter} apply={(next) => commit((d) => update(d, () => next))} />}
       </fieldset>
       </div>
     </PanelShell>

@@ -899,6 +899,18 @@ function StickerInspector({ id }: { id: string }) {
         <Section title="畫面特效" aside={<span className="text-[11px] text-ink-mute">{formatTime(st.start, true)} – {formatTime(st.end, true)}</span>}>
           <div className="mb-3 text-sm font-bold">{screenEffectName(effect.kind)}</div>
           <div className="space-y-3">
+            {effect.kind === 'look' && (
+              <label className="flex items-center justify-between gap-2 text-xs font-bold text-ink-soft">
+                濾鏡
+                <select className="h-8 rounded-lg border border-line bg-surface px-1.5 text-xs text-ink" value={effect.preset ?? 'none'} onChange={(e) => (checkpoint(), set({ effect: { ...effect, preset: e.target.value as FilterId } }, false))}>
+                  {FILTER_PRESETS.filter((p) => p.id !== 'none').map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <Slider label="強度" value={effect.strength} min={10} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(strength) => set({ effect: { ...effect, strength } })} />
             <Slider label="淡入" value={Math.round((effect.fadeIn ?? 0) * 10)} min={0} max={20} format={(v) => `${(v / 10).toFixed(1)} 秒`} onStart={checkpoint} onChange={(v) => set({ effect: { ...effect, fadeIn: v / 10 || undefined } })} />
             <Slider label="淡出" value={Math.round((effect.fadeOut ?? 0) * 10)} min={0} max={20} format={(v) => `${(v / 10).toFixed(1)} 秒`} onStart={checkpoint} onChange={(v) => set({ effect: { ...effect, fadeOut: v / 10 || undefined } })} />

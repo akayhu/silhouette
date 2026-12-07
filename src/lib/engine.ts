@@ -30,6 +30,7 @@ import type { Eq } from './eq';
 import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
 import { stickerImage, prepareStickers, customImage, prepareCustomStickers } from './stickers';
 import { effectStrength, fitBox } from './stickerTools';
+import { skinLayer } from './skinProtect';
 import { waitForReady } from './exportSupport';
 import type { DecodedFrame, FrameDecoder } from './frameDecoder';
 import { drawFilterOverlays, filterCss, resolveFilter, type ClipFilter } from './filters';
@@ -94,6 +95,9 @@ export class Engine {
   private mediaById = new Map<string, MediaItem>();
   /** 按住「比較原圖」時暫時不套用去浮水印 */
   bypassErase = false;
+  /** 預覽比較用：before 顯示沒調色的原圖，split 左邊原圖右邊調色後；匯出時一律是 after */
+  lookView: 'after' | 'before' | 'split' = 'after';
+  private splitCanvas?: HTMLCanvasElement;
   private raf = 0;
   private clockStartWall = 0;
   /** 錄口白時暫時讓專案聲音靜音（避免被麥克風收進去） */
@@ -140,6 +144,12 @@ export class Engine {
 
   setBypassErase(on: boolean) {
     this.bypassErase = on;
+    if (!this.playing) this.render();
+  }
+
+  setLookView(view: 'after' | 'before' | 'split') {
+    if (this.lookView === view) return;
+    this.lookView = view;
     if (!this.playing) this.render();
   }
 
@@ -532,6 +542,34 @@ export class Engine {
   }
 
   render(): boolean {
+    if (this.lookView !== 'split' || this.offline) return this.paint();
+    this.lookView = 'before';
+    const ok = this.paint();
+    if (ok) {
+      const half = (this.splitCanvas ??= document.createElement('canvas'));
+      half.width = this.canvas.width;
+      half.height = this.canvas.height;
+      half.getContext('2d')!.drawImage(this.canvas, 0, 0);
+    }
+    this.lookView = 'split';
+    if (!ok) return false;
+    this.lookView = 'after';
+    const done = this.paint();
+    this.lookView = 'split';
+    const { ctx, canvas } = this;
+    const mid = Math.round(canvas.width / 2);
+    ctx.drawImage(this.splitCanvas!, 0, 0, mid, canvas.height, 0, 0, mid, canvas.height);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(mid - 1, 0, 2, canvas.height);
+    return done;
+  }
+
+  /** 原圖比較時整個略過調色 */
+  private lookOf(f: ClipFilter | undefined, t: number) {
+    return this.lookView === 'before' && !this.offline ? undefined : filterAt(f, t);
+  }
+
+  private paint(): boolean {
     if (!this.data) return false;
     const { ctx, canvas } = this;
     const W = canvas.width;
@@ -581,6 +619,7 @@ export class Engine {
     // 畫面特效只作用在影像上，之後畫的貼紙和字幕不受影響
     for (const fx of hidden.sticker ? [] : this.data.stickers ?? []) {
       if (!fx.effect || this.time < fx.start || this.time >= fx.end) continue;
+      if (fx.effect.kind === 'look' && this.lookView === 'before' && !this.offline) continue;
       drawScreenEffect(ctx, { ...fx.effect, strength: effectStrength(fx.effect, this.time - fx.start, fx.end - fx.start) }, this.time - fx.start, W, H, () => {
         this.fxCanvas ??= document.createElement('canvas');
         if (this.fxCanvas.width !== W) this.fxCanvas.width = W;
@@ -709,7 +748,8 @@ export class Engine {
     if (isBeautyOn(clip.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.beauty!);
     if (clip.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.chroma);
     if (clip.cutout) el = this.cutouts.apply(clip.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), normalizeFix(clip.cutoutFix));
-    const flt = filterAt(clip.filter, clip.in + (this.time - clip.start) * clip.speed);
+    const flt = this.lookOf(clip.filter, clip.in + (this.time - clip.start) * clip.speed);
+    const ungraded = el;
     el = this.graded(el, flt, sw, sh, fullW, fullH);
     // 人像背景虛化：先把去背後的前景複製一份（調色用的共用畫布馬上會被下一次調色蓋掉），再另外算一份調過色的原始畫面當背景
     let bokeh: CanvasImageSource | null = null;
@@ -774,7 +814,11 @@ export class Engine {
     else ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();
     ctx.filter = 'none';
-    drawFilterOverlays(ctx, -dw / 2, -dh / 2, dw, dh, fp, this.time);
+    overlaysWithSkin(ctx, mask ? undefined : flt, fp, ungraded, tf.crop, dw, dh, this.time, () => {
+      if (!st) return;
+      ctx.scale(st.zoom, st.zoom);
+      ctx.translate(st.dx * dw, st.dy * dh);
+    });
     ctx.restore();
   }
 
@@ -816,7 +860,8 @@ export class Engine {
     if (isBeautyOn(o.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.beauty!);
     if (o.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.chroma);
     if (o.cutout) el = this.cutouts.apply(o.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), normalizeFix(o.cutoutFix));
-    const oflt = filterAt(o.filter, o.in + (this.time - o.start) * o.speed);
+    const oflt = this.lookOf(o.filter, o.in + (this.time - o.start) * o.speed);
+    const ungraded = el;
     el = this.graded(el, oflt, sw, sh, fullW, fullH);
     const fp = resolveFilter(oflt);
     ctx.save();
@@ -879,7 +924,17 @@ export class Engine {
       ctx.stroke();
       ctx.restore();
     }
-    drawFilterOverlays(ctx, -dw / 2, -dh / 2, dw, dh, fp, this.time);
+    overlaysWithSkin(ctx, mask ? undefined : oflt, fp, ungraded, tf.crop, dw, dh, this.time, () => {
+      if (st) {
+        ctx.scale(st.zoom, st.zoom);
+        ctx.translate(st.dx * dw, st.dy * dh);
+      }
+      if (fm && fm.radius > 0) {
+        ctx.beginPath();
+        ctx.roundRect(-dw / 2, -dh / 2, dw, dh, fm.radius);
+        ctx.clip();
+      }
+    });
     ctx.restore();
   }
 
@@ -913,6 +968,24 @@ export class Engine {
  * 貼紙在某個時間點的位置、大小、角度。
  * 「彈出」是進場動畫，暫停編輯時直接顯示完整大小；其他動畫是持續的，暫停時也照時間顯示。
  */
+/** 濾鏡的疊加層，加上膚色保護：色溫、色調、霧面之後才把原膚色蓋回，暗角和顆粒照樣壓在最上面。黑白類濾鏡不保護（只有臉是彩色的會很怪） */
+function overlaysWithSkin(ctx: CanvasRenderingContext2D, f: ClipFilter | undefined, p: ReturnType<typeof resolveFilter>, source: CanvasImageSource, crop: Parameters<typeof sourceRect>[1], dw: number, dh: number, time: number, place: () => void) {
+  const draw = (params: ReturnType<typeof resolveFilter>) => drawFilterOverlays(ctx, -dw / 2, -dh / 2, dw, dh, params, time);
+  const k = Math.min(1, Math.max(0, (f?.skin ?? 0) / 100));
+  if (!k || (p && p.grayscale > 0.5)) return draw(p);
+  draw(p && { ...p, grain: 0, vignette: 0 });
+  const patch = skinLayer(source, sourceRect(source, crop) as [number, number, number, number], Math.abs(dw), Math.abs(dh));
+  if (patch) {
+    ctx.save();
+    place();
+    ctx.filter = 'none';
+    ctx.globalAlpha *= k * 0.85;
+    ctx.drawImage(patch, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+  }
+  draw(p && { ...p, temperature: 0, tint: 0, fade: 0 });
+}
+
 export function stickerPose(s: StickerItem, t: number, W: number, H: number, animateEntrance = true) {
   const local = Math.max(0, t - s.start);
   let size = Math.min(W, H) * 0.3 * s.scale;

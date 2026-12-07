@@ -21,6 +21,7 @@ type Progress = (info: { phase: 'download' | 'transcribing'; progress?: number }
 
 let worker: Worker | null = null;
 let seq = 0;
+let pending = 0;
 let converter: Promise<(s: string) => string> | null = null;
 /** 簡轉繁字典很大，第一次用到時才載入 */
 export const getConverter = () => (converter ??= import('opencc-js').then((m) => m.Converter({ from: 'cn', to: 'tw' })));
@@ -34,22 +35,39 @@ function getWorker() {
  * 在瀏覽器內用 Whisper 辨識 16kHz 單聲道音訊，第一次會下載模型並快取。
  * words：要逐字時間（改文字就剪影片需要）；需要另一個模型版本，不支援時自動退回逐句時間。
  */
-export async function transcribe(audio: Float32Array, model: string, onProgress: Progress, opts: { words?: boolean } = {}): Promise<Segment[]> {
+export async function transcribe(audio: Float32Array, model: string, onProgress: Progress, opts: { words?: boolean; signal?: AbortSignal } = {}): Promise<Segment[]> {
   const toTraditional = await getConverter();
+  opts.signal?.throwIfAborted();
   const w = getWorker();
   const id = ++seq;
+  pending++;
   return new Promise((resolve, reject) => {
+    const done = () => {
+      pending--;
+      w.removeEventListener('message', handler);
+      opts.signal?.removeEventListener('abort', abort);
+    };
+    // 取消：只有自己在用辨識程式時整個停掉；還有別人在等就只放掉這一筆
+    const abort = () => {
+      done();
+      if (!pending) {
+        w.terminate();
+        worker = null;
+      }
+      reject(opts.signal!.reason);
+    };
+    opts.signal?.addEventListener('abort', abort, { once: true });
     const handler = (e: MessageEvent) => {
       const m = e.data;
       if (m.type === 'download') return onProgress({ phase: 'download', progress: m.progress });
       if (m.id !== id) return;
       if (m.type === 'status') onProgress({ phase: 'transcribing' });
       if (m.type === 'error') {
-        w.removeEventListener('message', handler);
+        done();
         reject(new Error(m.error));
       }
       if (m.type === 'result') {
-        w.removeEventListener('message', handler);
+        done();
         const total = audio.length / 16000;
         if (m.words) return resolve(groupWords(m.chunks, total, toTraditional));
         resolve(

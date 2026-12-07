@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Languages, Loader2, Plus, X } from 'lucide-react';
 import { translateTexts } from '../lib/translate';
+import { isStaleTranslation } from '../lib/aiTools';
 import type { Caption } from '../lib/types';
 import { useToast } from '../components/ui';
 import { ensureUnlocked } from './locks';
@@ -14,7 +15,8 @@ export function TranslationField({ caption: c }: { caption: Caption }) {
     if (!ensureUnlocked('caption')) return;
     const fn = (d: ReturnType<typeof useEditor.getState>['data']) => ({
       ...d,
-      captions: d.captions.map((x) => (x.id === c.id ? { ...x, translation } : x)),
+      // 自己改過翻譯，就當作是對著目前的原文
+      captions: d.captions.map((x) => (x.id === c.id ? { ...x, translation, translationOf: translation === undefined ? undefined : x.text } : x)),
     });
     live ? useEditor.getState().live(fn) : useEditor.getState().commit(fn);
   };
@@ -62,6 +64,12 @@ export function TranslationField({ caption: c }: { caption: Caption }) {
           <X className="size-3.5" />
         </button>
       </div>
+      {isStaleTranslation(c) && (
+        <p className="mb-1.5 text-[11px] font-semibold text-coral" role="alert">
+          中文改過了，這句翻譯可能過期。
+          <button type="button" className="ml-1.5 font-bold text-brand hover:underline" onClick={() => update(c.translation)}>翻譯沒問題</button>
+        </p>
+      )}
       <textarea
         aria-label="英文翻譯"
         className="h-16 w-full resize-none rounded-xl border border-line bg-surface p-2.5 text-sm outline-none focus:border-brand"

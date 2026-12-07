@@ -73,10 +73,14 @@ export function mergeCaptions(captions: Caption[], ids: Set<string>) {
   const first = selected[0];
   // 合併後多了換行，逐字時間對不上，改成整句時間
   const translations = selected.map((c) => c.translation?.trim()).filter(Boolean);
+  // 每句翻譯都還對得上原文，合併後的翻譯也算新的
+  const fresh = selected.every((c) => c.translationOf === undefined || c.translationOf === c.text);
+  const text = selected.map((c) => c.text.trim()).join('\n');
   const merged = {
     ...first,
     end: Math.max(...selected.map((c) => c.end)),
-    text: selected.map((c) => c.text.trim()).join('\n'),
+    text,
+    translationOf: fresh && first.translationOf !== undefined ? text : first.translationOf,
     words: undefined,
     translation: translations.length ? translations.join(' ') : first.translation,
   };

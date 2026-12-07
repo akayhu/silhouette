@@ -167,7 +167,7 @@ export function pushApart<T extends DubData>(d: T, voiceIds: Set<string>, locked
 export const SCRIPT_MAX = 2000;
 
 /** .srt 只留字幕文字；.txt 原樣帶入。超過上限的切掉 */
-export function importScript(name: string, content: string): { text: string; cut: boolean } {
+export function importScript(name: string, content: string, max = SCRIPT_MAX): { text: string; cut: boolean } {
   let text = content.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   if (/\.(srt|vtt)$/i.test(name)) {
     text = text
@@ -181,5 +181,5 @@ export function importScript(name: string, content: string): { text: string; cut
       .join('\n');
   }
   text = text.trim();
-  return { text: text.slice(0, SCRIPT_MAX), cut: text.length > SCRIPT_MAX };
+  return { text: text.slice(0, max), cut: text.length > max };
 }

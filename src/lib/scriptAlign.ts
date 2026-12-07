@@ -105,6 +105,8 @@ export function alignChars(a: string[], b: string[]): number[] {
 
 export interface ScriptAlignResult {
   captions: Caption[];
+  /** 大部分的字沒有對到辨識結果的句子（時間是推算的，建議檢查） */
+  weak: { id: string; ratio: number }[];
   /** 講稿有幾個字對到辨識結果（完全相同） */
   matched: number;
   /** 講稿總字數（不含標點空白） */
@@ -130,7 +132,7 @@ export function alignScript(script: string, recognized: Caption[], style: Captio
       lead = '';
     }
   }
-  if (!tokens.length) return { captions: [], matched: 0, total: 0 };
+  if (!tokens.length) return { captions: [], weak: [], matched: 0, total: 0 };
 
   const keys = tokens.map((t) => {
     const c = convert(t.key);
@@ -166,6 +168,7 @@ export function alignScript(script: string, recognized: Caption[], style: Captio
 
   // 切句：講稿的句號問號換行一定換句；逗號處夠長才換；說話停頓也換；最多 16 字
   const captions: Caption[] = [];
+  const weak: { id: string; ratio: number }[] = [];
   let cur: number[] = [];
   const flush = () => {
     if (!cur.length) return;
@@ -182,6 +185,8 @@ export function alignScript(script: string, recognized: Caption[], style: Captio
     if (kept.length) {
       const c = newCaption(kept[0].start, kept[kept.length - 1].end, kept.map((w) => w.text).join(''), style);
       captions.push({ ...c, words: kept });
+      const ratio = cur.filter((i) => map[i] >= 0 && timed[map[i]].ch === keys[i]).length / cur.length;
+      if (ratio < 0.6) weak.push({ id: c.id, ratio });
     }
     cur = [];
   };
@@ -195,5 +200,5 @@ export function alignScript(script: string, recognized: Caption[], style: Captio
     cur.push(i);
   }
   flush();
-  return { captions, matched, total: tokens.length };
+  return { captions, weak, matched, total: tokens.length };
 }

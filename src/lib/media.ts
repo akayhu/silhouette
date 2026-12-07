@@ -101,6 +101,8 @@ export interface SilenceOptions {
   padding: number;
   /** 想知道這段音訊本身的噪音基準（dBFS，估算門檻前的原始值）時用，例如依噪音挑辨識模型 */
   onNoiseFloor?: (floorDb: number) => void;
+  /** 依這段音訊估出來的建議門檻 */
+  onEstimate?: (thresholdDb: number) => void;
 }
 
 /** 抓最安靜一成窗格的 RMS 中位數當「背景音量」（dBFS），風扇聲、環境噪音偏高的吵雜環境這個值會偏高 */
@@ -130,6 +132,7 @@ export async function detectSilence(buffer: AudioBuffer, from: number, to: numbe
   };
   const rmsList = Array.from({ length: windows }, (_, w) => rmsAt(w));
   opts.onNoiseFloor?.(noiseFloorDb(rmsList));
+  opts.onEstimate?.(estimateThresholdDb(rmsList));
   const thresholdDb = opts.thresholdDb ?? estimateThresholdDb(rmsList);
   const threshold = Math.pow(10, thresholdDb / 20);
   const silent: [number, number][] = [];

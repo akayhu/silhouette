@@ -1,25 +1,27 @@
-import { useState, useMemo } from 'react';
-import { checkedSpans, mergedSeconds, seamPreview, type CutItem } from '../../lib/cutItems';
-import { formatTime, uid } from '../../lib/format';
-import { Captions, Clapperboard, FileText, Film, Languages, Loader2, Scissors, Sparkles } from 'lucide-react';
+import { useEffect, useState, useMemo } from 'react';
+import { formatTime } from '../../lib/format';
+import { Captions, Clapperboard, FileText, Languages, Loader2, Sparkles, Upload, X } from 'lucide-react';
 import { TRANSLATE_TARGETS, translateTexts, type TranslateTarget } from '../../lib/translate';
 import { useAuth } from '../../lib/auth';
-import { ASR_MODELS, getConverter, isFiller, transcribe } from '../../lib/asr';
+import { ASR_MODELS, getConverter } from '../../lib/asr';
+import type { Caption } from '../../lib/types';
 import { captionWords, formatCaptionTime, parseEditTime, replaceCaptionsInRanges } from '../../lib/captions';
 import { alignScript } from '../../lib/scriptAlign';
-import { decodeAudio, detectSilence, sliceMono } from '../../lib/media';
-import { captionFromWords, layoutMain, newCaption, rippleRemove } from '../../lib/timeline';
-import type { Caption, ProjectData } from '../../lib/types';
+import { layoutMain } from '../../lib/timeline';
+import { correctCaptions, cutKey, isStaleTranslation, needsTranslation, replacedCount, timingKey } from '../../lib/aiTools';
+import { importScript } from '../../lib/dubbing';
+import { mergedSeconds, seamPreview } from '../../lib/cutItems';
 import { transcribeTimeline, type TimeRange } from '../../lib/subtitles';
-import { brollCandidates, planBroll } from '../../lib/autoBroll';
-import { planAutoEffects, type AutoEffectOptions, type AutoEffectPlan, type Intensity } from '../../lib/autoEffects';
+import { planAutoEffects, type AutoEffectOptions, type AutoEffectRun, type Intensity } from '../../lib/autoEffects';
 import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
-import { Chips, Slider } from '../Inspector';
+import { Chips } from '../Inspector';
 import { useEditor } from '../store';
 import { snapshotNow } from '../snapshot';
 import { ensureUnlocked } from '../locks';
 import { suggestCuts } from '../../lib/cutSuggestions';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
+import { AutoBroll, SmartCut } from './AICutPanels';
+import { cancelAiJob, openAiProject, runAiJob, setScript, useAiJob, useAiState } from './aiJob';
 
 type Range = [number, number];
 
@@ -38,10 +40,23 @@ export function AIPanel({ onOpenTranscript, seek, playRanges }: { onOpenTranscri
   const { user } = useAuth();
   const upgrade = useUpgrade();
   const isPro = user?.plan === 'pro';
+  const projectId = useEditor((s) => s.projectId);
+  useEffect(() => openAiProject(projectId), [projectId]);
+  const job = useAiJob();
   return (
     <PanelShell>
       <PanelNav sections={SECTIONS} value={section} onChange={setSection} />
       <div className={panelContentClass}>
+      {job.busy && (
+        <div className="mb-4 flex items-center gap-2 rounded-2xl border border-brand/25 bg-brand-soft/60 p-3 text-xs" role="status" data-testid="ai-job">
+          <Loader2 className="size-4 shrink-0 animate-spin text-brand" />
+          <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setSection(job.busy!)}>
+            <span className="font-bold">{SECTIONS.find((x) => x.id === job.busy)?.label}</span>
+            <span className="ml-1.5 text-ink-soft">{job.status}</span>
+          </button>
+          <button type="button" className="shrink-0 font-bold text-brand hover:underline" onClick={cancelAiJob}>取消</button>
+        </div>
+      )}
       {!isPro && (
         <button onClick={() => upgrade('AI 工具是專業版功能。')} className="mb-4 w-full rounded-2xl border border-brand/25 bg-brand-soft/60 p-4 text-left">
           <ProBadge />
@@ -49,17 +64,17 @@ export function AIPanel({ onOpenTranscript, seek, playRanges }: { onOpenTranscri
           <div className="mt-0.5 text-xs text-ink-soft">自動字幕、智能口播不限次數</div>
         </button>
       )}
-      {section === 'effects' && <AutoEffects isPro={isPro} />}
+      {section === 'effects' && <AutoEffects isPro={isPro} seek={seek} playRanges={playRanges} />}
       {section === 'captions' && <AutoCaptions isPro={isPro} />}
-      {section === 'script' && <ScriptSync isPro={isPro} />}
-      {section === 'bilingual' && <Bilingual isPro={isPro} />}
+      {section === 'script' && <ScriptSync isPro={isPro} seek={seek} />}
+      {section === 'bilingual' && <Bilingual isPro={isPro} seek={seek} />}
       {section === 'cut' && (
         <>
           <SmartCut isPro={isPro} seek={seek} playRanges={playRanges} />
           <RetakeHint onOpen={onOpenTranscript} />
         </>
       )}
-      {section === 'broll' && <AutoBroll isPro={isPro} />}
+      {section === 'broll' && <AutoBroll isPro={isPro} seek={seek} />}
       </div>
     </PanelShell>
   );
@@ -99,13 +114,14 @@ function RetakeHint({ onOpen }: { onOpen: () => void }) {
 }
 
 /** AI 自動剪輯：依聲音起伏、字幕內容、場景切換，一次加上運鏡、轉場、字幕動畫和貼紙 */
-function AutoEffects({ isPro }: { isPro: boolean }) {
+function AutoEffects({ isPro, seek, playRanges }: { isPro: boolean; seek: (t: number) => void; playRanges: (ranges: Range[]) => void }) {
   const upgrade = useUpgrade();
   const toast = useToast();
   const hasClips = useEditor((s) => s.data.clips.length > 0);
   const captionCount = useEditor((s) => s.data.captions.length);
+  const saved = useAiState((s) => s.effectOpts);
   // 已經有字幕時預設不重新產生，避免蓋掉手動修改過的字幕
-  const [opts, setOpts] = useState<AutoEffectOptions>(() => ({
+  const [initial] = useState<AutoEffectOptions>(() => ({
     intensity: 'normal',
     cut: true,
     subtitles: useEditor.getState().data.captions.length === 0,
@@ -114,44 +130,63 @@ function AutoEffects({ isPro }: { isPro: boolean }) {
     captions: true,
     stickers: true,
   }));
-  const [status, setStatus] = useState<string | null>(null);
-  const [plan, setPlan] = useState<{ base: ProjectData; result: AutoEffectPlan } | null>(null);
+  const opts = saved ?? initial;
+  const setOpts = (next: AutoEffectOptions) => useAiState.setState({ effectOpts: next, effectPlan: null });
+  const plan = useAiState((s) => s.effectPlan);
+  const busy = useAiJob((s) => s.busy);
+  const stale = useEditor((s) => !!plan && s.data !== plan.base);
+  const fail = (message: string) => toast('分析失敗：' + message, 'error');
 
-  const analyze = async () => {
+  const analyze = () => {
     if (!isPro) return upgrade('AI 自動剪輯是專業版功能，會依影片內容自動加上運鏡、轉場和動畫。');
     const base = useEditor.getState().data;
     if (!base.clips.length) return toast('主軌上還沒有影片', 'error');
-    setPlan(null);
-    setStatus('分析影片內容');
-    try {
-      const result = await planAutoEffects(base, opts, setStatus);
+    useAiState.setState({ effectPlan: null });
+    void runAiJob('effects', '分析影片內容', async (signal, status) => {
+      const cache: NonNullable<AutoEffectRun['cache']> = new Map();
+      const result = await planAutoEffects(base, opts, status, { signal, cache });
+      signal.throwIfAborted();
       const c = result.counts;
       if (!c.cuts && !c.subtitles && !c.punch && !c.shake && !c.zoom && !c.transitions && !c.captions && !c.stickers) toast('沒有找到適合加特效的地方，可以試試「強烈」', 'info');
-      else setPlan({ base, result });
-    } catch (e) {
-      toast('分析失敗：' + (e as Error).message, 'error');
-    } finally {
-      setStatus(null);
-    }
+      else useAiState.setState({ effectPlan: { base, opts, result, cache, skip: new Set() } });
+    }, fail);
   };
 
   const apply = () => {
     if (!plan) return;
-    // 分析後又改過專案，就重新分析，避免蓋掉剛剛的修改
-    if (useEditor.getState().data !== plan.base) {
-      setPlan(null);
-      return toast('專案剛剛有變動，請重新分析一次', 'info');
-    }
-    void snapshotNow('AI 自動剪輯前');
-    useEditor.getState().commit(() => plan.result.data);
-    toast('已套用 AI 自動剪輯，不滿意可以按 ⌘Z 復原', 'success');
-    setPlan(null);
+    const changed = () => {
+      // 分析後又改過專案，就重新分析，避免蓋掉剛剛的修改
+      if (useEditor.getState().data === plan.base) return false;
+      useAiState.setState({ effectPlan: null });
+      toast('專案剛剛有變動，請重新分析一次', 'info');
+      return true;
+    };
+    if (changed()) return;
+    void runAiJob('effects', '套用中', async (signal, status) => {
+      // 有取消某幾刀：用剛剛的辨識結果重排一次
+      const result = plan.skip.size ? await planAutoEffects(plan.base, plan.opts, status, { signal, cache: plan.cache, keep: plan.skip }) : plan.result;
+      signal.throwIfAborted();
+      if (changed()) return;
+      void snapshotNow('AI 自動剪輯前');
+      useEditor.getState().commit(() => result.data);
+      useAiState.setState({ effectPlan: null });
+      toast('已套用 AI 自動剪輯，不滿意可以按 ⌘Z 復原', 'success');
+    }, (message) => toast('套用失敗：' + message, 'error'));
+  };
+
+  const cuts = plan?.result.cuts ?? [];
+  const chosen = cuts.filter((cut) => !plan!.skip.has(cutKey(cut)));
+  const toggle = (cut: Range) => {
+    const skip = new Set(plan!.skip);
+    const key = cutKey(cut);
+    skip.has(key) ? skip.delete(key) : skip.add(key);
+    useAiState.setState({ effectPlan: { ...plan!, skip } });
   };
 
   const c = plan?.result.counts;
   const lines = c
     ? [
-        c.cuts > 0 && `剪掉 ${c.cuts} 段空拍，共 ${c.removed.toFixed(1)} 秒`,
+        cuts.length > 0 && `剪掉 ${chosen.length} 段空拍，共 ${mergedSeconds(chosen.map(([start, end]) => ({ start, end }))).toFixed(1)} 秒`,
         c.subtitles > 0 && `${c.subtitles} 句自動字幕`,
         c.punch + c.shake > 0 && `${c.punch + c.shake} 個重點特寫${c.shake ? `（含 ${c.shake} 個震動）` : ''}`,
         c.zoom > 0 && `${c.zoom} 段放大縮小運鏡`,
@@ -173,12 +208,12 @@ function AutoEffects({ isPro }: { isPro: boolean }) {
 
       <div className="mt-3">
         <div className="mb-1.5 text-xs font-semibold text-ink-soft">特效強度</div>
-        <Chips options={INTENSITIES} value={opts.intensity} onChange={(intensity) => (setOpts({ ...opts, intensity }), setPlan(null))} />
+        <Chips options={INTENSITIES} value={opts.intensity} onChange={(intensity) => setOpts({ ...opts, intensity })} />
       </div>
       <div className="mt-3 space-y-2">
         {PARTS.map((p) => (
           <label key={p.key} className="flex items-start gap-2 text-xs">
-            <input type="checkbox" className="mt-0.5 accent-brand" checked={opts[p.key]} onChange={(e) => (setOpts({ ...opts, [p.key]: e.target.checked }), setPlan(null))} />
+            <input type="checkbox" className="mt-0.5 accent-brand" checked={opts[p.key]} onChange={(e) => setOpts({ ...opts, [p.key]: e.target.checked })} />
             <span>
               <span className="font-semibold">{p.label}</span>
               <span className="block text-[11px] text-ink-mute">
@@ -197,19 +232,43 @@ function AutoEffects({ isPro }: { isPro: boolean }) {
               <li key={l as string}>・{l}</li>
             ))}
           </ul>
+          {cuts.length > 0 && !stale && (
+            <ul className="mt-2 max-h-56 space-y-1.5 overflow-y-auto pr-1" aria-label="要剪掉的空拍">
+              {cuts.map((cut) => {
+                const on = !plan.skip.has(cutKey(cut));
+                return (
+                  <li key={cutKey(cut)} data-testid="effect-cut" className={`flex items-center gap-2 rounded-xl border bg-surface px-2 py-1.5 text-xs ${on ? 'border-brand/40' : 'border-line opacity-70'}`}>
+                    <input type="checkbox" className="accent-brand" checked={on} aria-label={`剪掉 ${formatTime(cut[0], true)} 這段`} onChange={() => toggle(cut)} />
+                    <button type="button" className="min-w-0 flex-1 text-left" onClick={() => seek(cut[0])} title="移到這裡">
+                      <span className="font-mono">{formatTime(cut[0], true)}</span>
+                      <span className="ml-1.5 text-ink-mute">{(cut[1] - cut[0]).toFixed(1)} 秒</span>
+                    </button>
+                    <button type="button" className="shrink-0 font-bold text-brand hover:underline" onClick={() => playRanges(seamPreview({ start: cut[0], end: cut[1] }, useEditor.getState().data.duration))}>
+                      試聽剪後
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {stale && <p className="mt-2 text-xs font-semibold text-coral" role="alert">專案在分析之後改過了，請重新分析。</p>}
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <Button variant="secondary" size="sm" onClick={() => setPlan(null)}>
+            <Button variant="secondary" size="sm" onClick={() => useAiState.setState({ effectPlan: null })}>
               取消
             </Button>
-            <Button size="sm" onClick={apply}>
-              套用
-            </Button>
+            {stale ? (
+              <Button size="sm" onClick={analyze} disabled={!!busy}>重新分析</Button>
+            ) : (
+              <Button size="sm" onClick={apply} disabled={!!busy}>
+                套用
+              </Button>
+            )}
           </div>
         </div>
       ) : (
-        <Button className="mt-4 w-full" onClick={analyze} disabled={!!status || !hasClips}>
-          {status ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-          {status ?? (hasClips ? '分析影片並加上特效' : '先把影片加到主軌')}
+        <Button className="mt-4 w-full" onClick={analyze} disabled={!!busy || !hasClips}>
+          {busy === 'effects' ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+          {busy === 'effects' ? '分析中…' : hasClips ? '分析影片並加上特效' : '先把影片加到主軌'}
         </Button>
       )}
       <p className="mt-2 text-[11px] text-ink-mute">已經手動設定過的動態效果和轉場不會被改掉。</p>
@@ -243,11 +302,13 @@ function selectedRanges(): TimeRange[] {
   return merged(ranges);
 }
 
+const confirmReplace = (count: number) => !count || window.confirm(`會取代目前的 ${count} 句字幕（改過的內容也會蓋掉，套用前自動存一個版本）。要繼續嗎？`);
+
 function AutoCaptions({ isPro }: { isPro: boolean }) {
   const upgrade = useUpgrade();
   const toast = useToast();
   const [model, setModel] = useState<string>(ASR_MODELS[0].id);
-  const [status, setStatus] = useState<string | null>(null);
+  const busy = useAiJob((s) => s.busy);
   const [scope, setScope] = useState<Scope>('all');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -278,10 +339,10 @@ function AutoCaptions({ isPro }: { isPro: boolean }) {
     return [[Math.max(0, a), Math.min(duration, b)]];
   };
 
-  const run = async () => {
+  const run = () => {
     if (!isPro) return upgrade('AI 自動字幕是專業版功能，升級後可以自動聽寫影片並產生字幕。');
     if (!ensureUnlocked('caption')) return;
-    const { data, commit } = useEditor.getState();
+    const { data } = useEditor.getState();
     if (!data.clips.length) return toast('主軌上還沒有影片', 'error');
     let ranges: TimeRange[] | undefined;
     if (scope !== 'all') {
@@ -289,16 +350,22 @@ function AutoCaptions({ isPro }: { isPro: boolean }) {
       if (!r) return;
       ranges = r;
     }
-    try {
-      const out = await transcribeTimeline(data, model, setStatus, ranges);
-      commit((d) => ({ ...d, captions: replaceCaptionsInRanges(d.captions, out, ranges) }));
+    if (!confirmReplace(replacedCount(data.captions, ranges))) return;
+    const key = timingKey(data);
+    void runAiJob('captions', '準備辨識', async (signal, status) => {
+      const out = await transcribeTimeline(data, model, status, ranges, signal);
+      signal.throwIfAborted();
+      // 辨識期間剪過影片，時間會整個錯位，不套用
+      if (timingKey(useEditor.getState().data) !== key) return toast('辨識期間時間軸改過了，字幕時間會對不上，沒有套用。請再按一次。', 'error');
+      if (!ensureUnlocked('caption')) return;
+      if (!out.length) return toast('沒有辨識到語音', 'info');
+      const { data: current, commit } = useEditor.getState();
+      const fixed = correctCaptions(out, current.captionDictionary);
+      if (replacedCount(current.captions, ranges)) void snapshotNow('重新辨識字幕前');
+      commit((d) => ({ ...d, captions: replaceCaptionsInRanges(d.captions, fixed.captions, ranges) }));
       const where = ranges ? `（${ranges.map(([a, b]) => `${shortTime(a)}–${shortTime(b)}`).join('、')}）` : '';
-      toast(out.length ? `已產生 ${out.length} 句字幕${where}` : '沒有辨識到語音', out.length ? 'success' : 'info');
-    } catch (e) {
-      toast('自動字幕失敗：' + (e as Error).message, 'error');
-    } finally {
-      setStatus(null);
-    }
+      toast(`已產生 ${out.length} 句字幕${where}${fixed.changed ? `，其中 ${fixed.changed} 句依專案字典校正` : ''}`, 'success');
+    }, (message) => toast('自動字幕失敗：' + message, 'error'));
   };
 
   return (
@@ -330,11 +397,11 @@ function AutoCaptions({ isPro }: { isPro: boolean }) {
         <div className="mb-1.5 text-xs font-semibold text-ink-soft">辨識模型</div>
         <Chips options={ASR_MODELS.map((m) => ({ id: m.id, label: m.label }))} value={model} onChange={setModel} />
       </div>
-      <Button className="mt-4 w-full" onClick={run} disabled={!!status}>
-        {status ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-        {status ?? (scope === 'all' ? '開始產生字幕' : '重新辨識這個範圍')}
+      <Button className="mt-4 w-full" onClick={run} disabled={!!busy}>
+        {busy === 'captions' ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+        {busy === 'captions' ? '辨識中…' : scope === 'all' ? '開始產生字幕' : '重新辨識這個範圍'}
       </Button>
-      <p className="mt-2 text-[11px] text-ink-mute">{scope === 'all' ? '會取代目前的一般字幕，花字保留。' : '只取代這個範圍內的字幕。'}語音辨識在你的瀏覽器裡執行，影片不會傳到外部服務。</p>
+      <p className="mt-2 text-[11px] text-ink-mute">{scope === 'all' ? '會取代目前的一般字幕，花字保留。' : '只取代這個範圍內的字幕。'}取代前會自動存一個版本，專案字典會自動套用。語音辨識在你的瀏覽器裡執行，影片不會傳到外部服務。</p>
     </section>
   );
 }
@@ -357,43 +424,57 @@ function TimeInput({ label, value, placeholder, onChange }: { label: string; val
 }
 
 /** 雙語字幕：把一般字幕翻成英文，顯示在原文下一行 */
-function Bilingual({ isPro }: { isPro: boolean }) {
+function Bilingual({ isPro, seek }: { isPro: boolean; seek: (t: number) => void }) {
   const upgrade = useUpgrade();
   const toast = useToast();
   const [target, setTarget] = useState<TranslateTarget>('en');
   const [onlyMissing, setOnlyMissing] = useState(true);
-  const [status, setStatus] = useState<string | null>(null);
-  const lines = useEditor((s) => s.data.captions.filter((c) => !c.role && c.text.trim()).length);
-  const translated = useEditor((s) => s.data.captions.filter((c) => !c.role && c.translation?.trim()).length);
+  const busy = useAiJob((s) => s.busy);
+  const captions = useEditor((s) => s.data.captions);
+  const spoken = captions.filter((c) => !c.role && c.text.trim());
+  const lines = spoken.length;
+  const translated = spoken.filter((c) => c.translation?.trim()).length;
+  const stale = spoken.filter(isStaleTranslation);
+  const count = onlyMissing ? spoken.filter(needsTranslation).length : lines;
 
-  const run = async () => {
+  const run = (pick: (c: Caption) => boolean) => {
     if (!isPro) return upgrade('雙語字幕是專業版功能。');
     if (!ensureUnlocked('caption')) return;
-    const { data, commit } = useEditor.getState();
-    const todo = data.captions.filter((c) => !c.role && c.text.trim() && (!onlyMissing || !c.translation?.trim()));
+    const todo = useEditor.getState().data.captions.filter((c) => !c.role && c.text.trim() && pick(c));
     if (!todo.length) return toast(lines ? '每一句都已經有翻譯了' : '還沒有字幕，先產生或輸入字幕', 'info');
-    try {
-      setStatus('準備翻譯');
+    void runAiJob('bilingual', '準備翻譯', async (signal, status) => {
       const out = await translateTexts(
         todo.map((c) => c.text.replace(/\n/g, ' ')),
         target,
-        (p) => setStatus(p.phase === 'download' ? `下載翻譯模型 ${Math.round(p.progress)}%（只有第一次）` : `翻譯中 ${Math.round(p.progress)}%`),
+        (p) => status(p.phase === 'download' ? `下載翻譯模型 ${Math.round(p.progress)}%（只有第一次）` : `翻譯中 ${Math.round(p.progress)}%`),
+        signal,
       );
-      const map = new Map(todo.map((c, i) => [c.id, out[i] ?? '']));
+      signal.throwIfAborted();
+      if (!ensureUnlocked('caption')) return;
+      const map = new Map(todo.map((c, i) => [c.id, { text: c.text, translation: out[i] ?? '' }]));
+      let done = 0;
       // 翻譯期間字幕被改過的話，只更新文字沒變的句子
-      const texts = new Map(todo.map((c) => [c.id, c.text]));
-      commit((d) => ({ ...d, captions: d.captions.map((c) => (map.has(c.id) && texts.get(c.id) === c.text ? { ...c, translation: map.get(c.id) } : c)) }));
-      toast(`已翻譯 ${todo.length} 句，可以在「字幕」分頁逐句修改`, 'success');
-    } catch (e) {
-      toast('翻譯失敗：' + (e as Error).message, 'error');
-    } finally {
-      setStatus(null);
-    }
+      useEditor.getState().commit((d) => ({
+        ...d,
+        captions: d.captions.map((c) => {
+          const hit = map.get(c.id);
+          if (!hit || hit.text !== c.text) return c;
+          done++;
+          return { ...c, translation: hit.translation, translationOf: c.text };
+        }),
+      }));
+      toast(`已翻譯 ${done} 句，可以在「字幕」分頁逐句修改`, 'success');
+    }, (message) => toast('翻譯失敗：' + message, 'error'));
+  };
+
+  const keep = () => {
+    if (!ensureUnlocked('caption')) return;
+    useEditor.getState().commit((d) => ({ ...d, captions: d.captions.map((c) => (isStaleTranslation(c) ? { ...c, translationOf: c.text } : c)) }));
   };
 
   const remove = () => {
     if (!ensureUnlocked('caption')) return;
-    useEditor.getState().commit((d) => ({ ...d, captions: d.captions.map(({ translation: _t, ...c }) => c) }));
+    useEditor.getState().commit((d) => ({ ...d, captions: d.captions.map(({ translation: _t, translationOf: _o, ...c }) => c) }));
     toast('已移除所有翻譯', 'success');
   };
 
@@ -415,13 +496,32 @@ function Bilingual({ isPro }: { isPro: boolean }) {
       {translated > 0 && (
         <label className="mt-3 flex items-center gap-1.5 text-xs">
           <input type="checkbox" className="accent-brand" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} />
-          只翻還沒有翻譯的句子（保留你改過的翻譯）
+          只翻還沒翻、或原文改過的句子（保留其他翻譯）
         </label>
       )}
-      <Button className="mt-3 w-full" onClick={run} disabled={!!status || !lines}>
-        {status ? <Loader2 className="size-4 animate-spin" /> : <Languages className="size-4" />}
-        {status ?? (lines ? `翻譯 ${onlyMissing ? lines - translated : lines} 句字幕` : '先產生或輸入字幕')}
+      <Button className="mt-3 w-full" onClick={() => run(onlyMissing ? needsTranslation : () => true)} disabled={!!busy || !lines}>
+        {busy === 'bilingual' ? <Loader2 className="size-4 animate-spin" /> : <Languages className="size-4" />}
+        {busy === 'bilingual' ? '翻譯中…' : lines ? `翻譯 ${count} 句字幕` : '先產生或輸入字幕'}
       </Button>
+      {stale.length > 0 && (
+        <div className="mt-3 rounded-2xl bg-coral-soft/60 p-3" data-testid="stale-translations">
+          <div className="text-xs font-extrabold">有 {stale.length} 句改過中文，翻譯可能過期</div>
+          <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-1">
+            {stale.map((c) => (
+              <li key={c.id}>
+                <button type="button" className="w-full rounded-lg bg-surface px-2 py-1.5 text-left text-xs" onClick={() => seek(c.start + 0.05)} title="移到這裡">
+                  <span className="block truncate font-semibold">{c.text}</span>
+                  <span className="block truncate text-ink-mute">{c.translation}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <Button variant="secondary" size="sm" onClick={keep}>翻譯沒問題</Button>
+            <Button size="sm" disabled={!!busy} onClick={() => run(isStaleTranslation)}>重新翻譯這些</Button>
+          </div>
+        </div>
+      )}
       {translated > 0 && (
         <button className="mt-2 w-full text-center text-[11px] font-bold text-ink-soft hover:text-brand" onClick={remove}>
           移除全部翻譯（目前 {translated} 句）
@@ -432,13 +532,18 @@ function Bilingual({ isPro }: { isPro: boolean }) {
   );
 }
 
+const SCRIPT_LIMIT = 20000;
+
 /** 貼上講稿自動對時：字幕文字用講稿，時間用語音辨識的逐字時間 */
-function ScriptSync({ isPro }: { isPro: boolean }) {
+function ScriptSync({ isPro, seek }: { isPro: boolean; seek: (t: number) => void }) {
   const upgrade = useUpgrade();
   const toast = useToast();
-  const [script, setScript] = useState('');
-  const [status, setStatus] = useState<string | null>(null);
+  const script = useAiState((s) => s.script);
+  const weakIds = useAiState((s) => s.weak);
+  const busy = useAiJob((s) => s.busy);
   const [redo, setRedo] = useState(false);
+  const captions = useEditor((s) => s.data.captions);
+  const weak = captions.filter((c) => weakIds.includes(c.id));
   // 目前的字幕有逐字時間，就直接拿來對時，不用再辨識一次
   const timed = useEditor((s) => {
     const lines = s.data.captions.filter((c) => !c.role);
@@ -446,28 +551,39 @@ function ScriptSync({ isPro }: { isPro: boolean }) {
   });
   const chars = [...script.replace(/[\s\p{P}\p{S}]/gu, '')].length;
 
-  const run = async () => {
+  const load = async (file: File | undefined) => {
+    if (!file) return;
+    const { text, cut } = importScript(file.name, await file.text(), SCRIPT_LIMIT);
+    if (!text) return toast('檔案裡沒有文字', 'error');
+    setScript(text);
+    if (cut) toast(`講稿太長，只帶入前 ${SCRIPT_LIMIT} 字`, 'info');
+  };
+
+  const run = () => {
     if (!isPro) return upgrade('貼上講稿自動對時是專業版功能。');
     if (!ensureUnlocked('caption')) return;
-    const { data, commit } = useEditor.getState();
+    const { data } = useEditor.getState();
     if (!data.clips.length) return toast('主軌上還沒有影片', 'error');
     if (!chars) return toast('請先貼上講稿', 'error');
-    try {
-      const recognized = timed && !redo ? data.captions : await transcribeTimeline(data, ASR_MODELS[0].id, setStatus);
-      setStatus('對齊講稿');
+    if (!confirmReplace(replacedCount(data.captions))) return;
+    const key = timingKey(data);
+    void runAiJob('script', '對齊講稿', async (signal, status) => {
+      const recognized = timed && !redo ? data.captions : await transcribeTimeline(data, ASR_MODELS[0].id, status, undefined, signal);
+      status('對齊講稿');
       const convert = await getConverter();
+      signal.throwIfAborted();
+      if (timingKey(useEditor.getState().data) !== key) return toast('辨識期間時間軸改過了，字幕時間會對不上，沒有套用。請再按一次。', 'error');
+      if (!ensureUnlocked('caption')) return;
       const style = data.captions.find((c) => !c.role)?.style;
       const result = alignScript(script, recognized, style, convert);
       if (!result.captions.length) return toast('沒有可用的講稿文字', 'error');
       const rate = result.total ? result.matched / result.total : 0;
-      commit((d) => ({ ...d, captions: [...d.captions.filter((c) => c.role), ...result.captions].sort((a, b) => a.start - b.start) }));
+      if (replacedCount(useEditor.getState().data.captions)) void snapshotNow('講稿對時前');
+      useEditor.getState().commit((d) => ({ ...d, captions: [...d.captions.filter((c) => c.role), ...result.captions].sort((a, b) => a.start - b.start) }));
+      useAiState.setState({ weak: result.weak.map((w) => w.id) });
       if (rate < 0.5) toast(`講稿和影片說的內容差很多（只對上 ${Math.round(rate * 100)}%），時間可能不準，請確認是同一份講稿；可按 ⌘Z 復原`, 'info');
       else toast(`已依講稿產生 ${result.captions.length} 句字幕，對上 ${Math.round(rate * 100)}% 的字`, 'success');
-    } catch (e) {
-      toast('對時失敗：' + (e as Error).message, 'error');
-    } finally {
-      setStatus(null);
-    }
+    }, (message) => toast('對時失敗：' + message, 'error'));
   };
 
   return (
@@ -490,7 +606,22 @@ function ScriptSync({ isPro }: { isPro: boolean }) {
         className="mt-3 w-full resize-y rounded-xl border border-line bg-surface px-3 py-2 text-sm leading-relaxed outline-none focus:border-brand"
       />
       <div className="mt-1 flex items-center justify-between text-[11px] text-ink-mute">
-        <span className="tabular-nums">{chars} 字</span>
+        <span className="flex items-center gap-3">
+          <span className="tabular-nums">{chars} 字</span>
+          <label className="flex cursor-pointer items-center gap-1 font-bold text-brand hover:underline">
+            <Upload className="size-3" /> 匯入檔案
+            <input
+              type="file"
+              accept=".txt,.srt,.vtt,text/plain"
+              className="sr-only"
+              data-testid="script-file"
+              onChange={(e) => {
+                void load(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        </span>
         {timed && (
           <label className="flex items-center gap-1.5">
             <input type="checkbox" className="accent-brand" checked={redo} onChange={(e) => setRedo(e.target.checked)} />
@@ -498,145 +629,40 @@ function ScriptSync({ isPro }: { isPro: boolean }) {
           </label>
         )}
       </div>
-      <Button className="mt-3 w-full" onClick={run} disabled={!!status || !chars}>
-        {status ? <Loader2 className="size-4 animate-spin" /> : <FileText className="size-4" />}
-        {status ?? '依講稿對時'}
+      <Button className="mt-3 w-full" onClick={run} disabled={!!busy || !chars}>
+        {busy === 'script' ? <Loader2 className="size-4 animate-spin" /> : <FileText className="size-4" />}
+        {busy === 'script' ? '對時中…' : '依講稿對時'}
       </Button>
+      {weak.length > 0 && (
+        <div className="mt-3 rounded-2xl bg-coral-soft/60 p-3" data-testid="weak-lines">
+          <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+            這 {weak.length} 句和聲音對得不好，建議檢查時間
+            <button type="button" className="grid size-5 shrink-0 place-items-center rounded text-ink-mute hover:bg-surface" aria-label="收起清單" onClick={() => useAiState.setState({ weak: [] })}>
+              <X className="size-3.5" />
+            </button>
+          </div>
+          <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-1">
+            {weak.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  className="flex w-full gap-2 rounded-lg bg-surface px-2 py-1.5 text-left text-xs"
+                  onClick={() => {
+                    useEditor.getState().select({ type: 'caption', id: c.id });
+                    seek(c.start + 0.05);
+                  }}
+                >
+                  <span className="font-mono">{formatTime(c.start, true)}</span>
+                  <span className="min-w-0 truncate">{c.text}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">
         {timed && !redo ? '目前的字幕已有逐字時間，會直接拿來對時，幾秒就好。' : '會先辨識影片語音（和 AI 自動字幕相同），再對齊講稿。'}會取代目前的字幕，花字不受影響；可以復原。
       </p>
-    </section>
-  );
-}
-
-function SmartCut({ isPro, seek, playRanges }: { isPro: boolean; seek: (t: number) => void; playRanges: (ranges: Range[]) => void }) {
-  const upgrade = useUpgrade();
-  const toast = useToast();
-  const hasCaptions = useEditor((s) => s.data.captions.length > 0);
-  const [threshold, setThreshold] = useState(-38);
-  const [minSilence, setMinSilence] = useState(0.5);
-  const [padding, setPadding] = useState(0.12);
-  const [fillers, setFillers] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [found, setFound] = useState<{ items: CutItem[]; silences: number; fillers: number } | null>(null);
-  const [checked, setChecked] = useState<Set<string>>(new Set());
-
-  const analyze = async () => {
-    if (!isPro) return upgrade('智能口播是專業版功能，可以自動剪掉影片中的停頓和口誤。');
-    if (!ensureUnlocked('main')) return;
-    setBusy(true);
-    setFound(null);
-    try {
-      const { data } = useEditor.getState();
-      const media = new Map(data.media.map((m) => [m.id, m]));
-      const items: CutItem[] = [];
-      let silences = 0;
-      for (const clip of layoutMain(data.clips)) {
-        const m = media.get(clip.mediaId);
-        if (m?.kind !== 'video') continue;
-        const buffer = await decodeAudio(m.url).catch(() => null);
-        if (!buffer) continue;
-        const gaps = await detectSilence(buffer, clip.in, clip.out, { thresholdDb: threshold, minSilence, padding });
-        silences += gaps.length;
-        gaps.forEach(([a, b]) => items.push({ id: uid(), kind: 'silence', start: clip.start + (a - clip.in) / clip.speed, end: clip.start + (b - clip.in) / clip.speed }));
-      }
-      const fillerCaps = fillers ? data.captions.filter((c) => isFiller(c.text)) : [];
-      fillerCaps.forEach((c) => items.push({ id: uid(), kind: 'filler', start: c.start, end: c.end }));
-      items.sort((x, y) => x.start - y.start);
-      setFound({ items, silences, fillers: fillerCaps.length });
-      setChecked(new Set(items.map((i) => i.id)));
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const apply = () => {
-    if (!found) return;
-    const spans = checkedSpans(found.items, checked);
-    if (!spans.length) return;
-    const seconds = mergedSeconds(spans.map(([start, end]) => ({ start, end })));
-    void snapshotNow('智能口播前');
-    useEditor.getState().commit((d) => rippleRemove(d, spans));
-    toast(`已剪掉 ${spans.length} 段，共 ${seconds.toFixed(1)} 秒`, 'success');
-    setFound(null);
-  };
-
-  return (
-    <section>
-      <div className="flex items-center gap-2">
-        <span className="grid size-8 place-items-center rounded-xl bg-mint-soft text-mint">
-          <Scissors className="size-4" />
-        </span>
-        <h2 className="text-sm font-extrabold">智能口播</h2>
-      </div>
-      <p className="mt-2 text-xs leading-relaxed text-ink-soft">自動找出沒在說話的空檔，一鍵剪掉。字幕和配音會跟著往前移。</p>
-      <div className="mt-4 space-y-3">
-        <Slider label="靜音判定" value={threshold} min={-60} max={-20} format={(v) => `${v} dB${v > -32 ? '（積極）' : v < -46 ? '（保守）' : ''}`} onChange={(v) => (setThreshold(v), setFound(null))} />
-        <Slider label="停頓超過" value={minSilence} min={0.2} max={2} step={0.05} format={(v) => `${v.toFixed(2)} 秒才剪`} onChange={(v) => (setMinSilence(v), setFound(null))} />
-        <Slider label="前後保留" value={padding} min={0} max={0.4} step={0.02} format={(v) => `${v.toFixed(2)} 秒`} onChange={(v) => (setPadding(v), setFound(null))} />
-        <label className={`flex items-start gap-2 text-xs ${hasCaptions ? 'text-ink' : 'text-ink-mute'}`}>
-          <input type="checkbox" className="mt-0.5 accent-brand" checked={fillers && hasCaptions} disabled={!hasCaptions} onChange={(e) => (setFillers(e.target.checked), setFound(null))} />
-          <span>
-            一併剪掉只有「嗯、啊、呃」的口誤字幕
-            {!hasCaptions && <span className="block text-[11px]">需要先產生字幕</span>}
-          </span>
-        </label>
-      </div>
-      {found ? (
-        <div className="mt-4 rounded-2xl bg-mint-soft/70 p-3">
-          <div className="text-sm font-extrabold text-[#0d6b52]">找到 {found.silences} 段停頓{found.fillers ? `、${found.fillers} 段口誤` : ''}</div>
-          <div className="text-xs text-ink-soft" data-testid="cut-summary">
-            已勾選 {checked.size} 段，共可剪掉 {mergedSeconds(found.items.filter((i) => checked.has(i.id))).toFixed(1)} 秒
-          </div>
-          {found.items.length > 0 && (
-            <>
-              <div className="mt-2 flex gap-3 text-[11px] font-bold">
-                <button type="button" className="text-brand hover:underline" onClick={() => setChecked(new Set(found.items.map((i) => i.id)))}>全選</button>
-                <button type="button" className="text-brand hover:underline" onClick={() => setChecked(new Set())}>全不選</button>
-              </div>
-              <ul className="mt-2 max-h-64 space-y-1.5 overflow-y-auto pr-1" aria-label="可剪掉的段落">
-                {found.items.map((item) => {
-                  const on = checked.has(item.id);
-                  return (
-                    <li key={item.id} data-testid="cut-item" className={`flex items-center gap-2 rounded-xl border bg-surface px-2 py-1.5 text-xs ${on ? 'border-brand/40' : 'border-line opacity-70'}`}>
-                      <input
-                        type="checkbox"
-                        className="accent-brand"
-                        aria-label={`剪掉 ${formatTime(item.start, true)} 這段`}
-                        checked={on}
-                        onChange={(e) => setChecked((prev) => { const next = new Set(prev); e.target.checked ? next.add(item.id) : next.delete(item.id); return next; })}
-                      />
-                      <button type="button" className="min-w-0 flex-1 text-left" onClick={() => seek(item.start)} title="移到這裡">
-                        <span className="font-mono">{formatTime(item.start, true)}</span>
-                        <span className="ml-1.5 text-ink-mute">{(item.end - item.start).toFixed(1)} 秒</span>
-                        <span className={`ml-1.5 rounded px-1 text-[10px] font-bold ${item.kind === 'filler' ? 'bg-brand-soft text-brand' : 'bg-sunken text-ink-soft'}`}>{item.kind === 'filler' ? '口誤' : '停頓'}</span>
-                      </button>
-                      <button type="button" className="shrink-0 font-bold text-brand hover:underline" title="播放剪掉之前的一小段，接著跳到剪掉之後，聽聽接縫自不自然" onClick={() => playRanges(seamPreview(item, useEditor.getState().data.duration))}>
-                        試聽剪後
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <Button variant="secondary" size="sm" onClick={() => setFound(null)}>
-              取消
-            </Button>
-            <Button size="sm" onClick={apply} disabled={!checked.size}>
-              剪掉勾選的 {checked.size} 段
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <Button className="mt-4 w-full" onClick={analyze} disabled={busy}>
-          {busy ? <Loader2 className="size-4 animate-spin" /> : <Scissors className="size-4" />}
-          {busy ? '分析音訊中…' : '分析停頓'}
-        </Button>
-      )}
     </section>
   );
 }
@@ -649,54 +675,4 @@ function merged(ranges: Range[]) {
     else out.push([...r]);
   }
   return out;
-}
-
-function AutoBroll({ isPro }: { isPro: boolean }) {
-  const toast = useToast();
-  const upgrade = useUpgrade();
-  const media = useEditor((s) => s.data.media);
-  const clips = useEditor((s) => s.data.clips);
-  const overlays = useEditor((s) => s.data.overlays);
-  const candidates = brollCandidates({ media, clips, overlays });
-  const placedCount = overlays.filter((o) => o.role === 'broll').length;
-
-  const run = () => {
-    if (!isPro) return upgrade('自動 B-roll 是專業版功能。');
-    if (!ensureUnlocked('overlay')) return;
-    const { data, commit } = useEditor.getState();
-    const result = planBroll(data);
-    if (!result.placed) return toast('找不到適合蓋空鏡的地方：口播要夠長、而且有說話的段落', 'info');
-    commit(() => result.data);
-    toast(`已在講話的地方蓋上 ${result.placed} 段空鏡`, 'success');
-  };
-  const clear = () => {
-    useEditor.getState().commit((d) => ({ ...d, overlays: d.overlays.filter((o) => o.role !== 'broll') }));
-    toast('已移除自動加的空鏡', 'success');
-  };
-
-  return (
-    <section>
-      <div className="flex items-center gap-2">
-        <span className="grid size-8 place-items-center rounded-xl bg-brand-soft text-brand">
-          <Film className="size-4" />
-        </span>
-        <h2 className="text-sm font-extrabold">自動 B-roll</h2>
-      </div>
-      <p className="mt-2 text-xs leading-relaxed text-ink-soft">
-        口播講話的時候，自動把還沒用到的空鏡（其他影片、圖片）蓋在畫面上，口白不會中斷。蓋在疊加軌，每一段都能再移動或刪除。
-      </p>
-      <p className="mt-3 rounded-xl bg-sunken p-3 text-xs text-ink-soft">
-        {candidates.length ? `可用空鏡 ${candidates.length} 個（素材庫裡還沒放上時間軸的影片與圖片）` : '素材庫裡沒有多的影片或圖片。先上傳幾段空鏡素材，不要放上時間軸。'}
-      </p>
-      <Button className="mt-4 w-full" onClick={run} disabled={!candidates.length && !placedCount}>
-        <Film className="size-4" />
-        {placedCount ? '重新安排空鏡' : '自動蓋上空鏡'}
-      </Button>
-      {placedCount > 0 && (
-        <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={clear}>
-          移除自動加的 {placedCount} 段空鏡
-        </Button>
-      )}
-    </section>
-  );
 }

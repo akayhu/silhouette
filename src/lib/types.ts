@@ -375,6 +375,8 @@ export interface Caption {
   words?: CaptionWord[];
   /** 雙語字幕：第二行的翻譯（顯示在原文下方、字小一點） */
   translation?: string;
+  /** 翻譯當下的原文；之後原文改了就提醒翻譯可能過期 */
+  translationOf?: string;
   /** 智能剪輯加上的花字（重新套用模板時會先移除） */
   role?: 'flower' | 'card';
   /** 圖卡種類（role 是 card 時） */

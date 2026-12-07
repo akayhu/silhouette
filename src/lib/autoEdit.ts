@@ -54,6 +54,7 @@ export async function analyzeRange(
   to: number,
   onStage: (stage: AutoEditStage, progress?: number) => void,
   model?: string,
+  signal?: AbortSignal,
 ): Promise<{ keeps: Range[]; segments: Segment[]; hasSpeech: boolean; retakes: number; analysis?: Analysis }> {
   onStage('audio');
   const buffer = await decodeAudio(media.url);
@@ -70,7 +71,7 @@ export async function analyzeRange(
 
   onStage('speech');
   const samples = await sliceMono(buffer, from, end, 16000);
-  const raw = await transcribe(samples, pickedModel, (p) => (p.phase === 'download' ? onStage('download', p.progress) : onStage('speech')), { words: true });
+  const raw = await transcribe(samples, pickedModel, (p) => (p.phase === 'download' ? onStage('download', p.progress) : onStage('speech')), { words: true, signal });
   const all = raw.map((s) => ({
     ...s,
     start: from + s.start,

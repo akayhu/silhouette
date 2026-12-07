@@ -9,28 +9,45 @@ type Progress = (info: { phase: 'download' | 'translating'; progress: number }) 
 
 let worker: Worker | null = null;
 let seq = 0;
+let pending = 0;
 
 function getWorker() {
   worker ??= new Worker(new URL('./translate.worker.ts', import.meta.url), { type: 'module' });
   return worker;
 }
 
-export function translateTexts(texts: string[], target: TranslateTarget, onProgress: Progress): Promise<string[]> {
+export function translateTexts(texts: string[], target: TranslateTarget, onProgress: Progress, signal?: AbortSignal): Promise<string[]> {
   const model = TRANSLATE_TARGETS.find((t) => t.id === target)!.model;
   const w = getWorker();
   const id = ++seq;
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  pending++;
   return new Promise((resolve, reject) => {
+    const done = () => {
+      pending--;
+      w.removeEventListener('message', handler);
+      signal?.removeEventListener('abort', abort);
+    };
+    const abort = () => {
+      done();
+      if (!pending) {
+        w.terminate();
+        worker = null;
+      }
+      reject(signal!.reason);
+    };
+    signal?.addEventListener('abort', abort, { once: true });
     const handler = (e: MessageEvent) => {
       const m = e.data;
       if (m.type === 'download') return onProgress({ phase: 'download', progress: m.progress });
       if (m.id !== id) return;
       if (m.type === 'progress') onProgress({ phase: 'translating', progress: (m.done / m.total) * 100 });
       if (m.type === 'error') {
-        w.removeEventListener('message', handler);
+        done();
         reject(new Error(m.error));
       }
       if (m.type === 'result') {
-        w.removeEventListener('message', handler);
+        done();
         resolve(m.texts);
       }
     };

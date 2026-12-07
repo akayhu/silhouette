@@ -14,7 +14,7 @@ const CONTEXT = 1;
  * 聽寫主軌影片，產生帶逐字時間的字幕（時間軸秒數）。AI 自動字幕與「貼上講稿自動對時」共用。
  * ranges：只辨識這些時間範圍（例如選取的片段或指定的時間），沒給就是整條主軌。
  */
-export async function transcribeTimeline(data: ProjectData, model: string, onStatus: (text: string) => void, ranges?: TimeRange[]): Promise<Caption[]> {
+export async function transcribeTimeline(data: ProjectData, model: string, onStatus: (text: string) => void, ranges?: TimeRange[], signal?: AbortSignal): Promise<Caption[]> {
   const media = new Map(data.media.map((m) => [m.id, m]));
   const clips = layoutMain(data.clips).filter((c) => media.get(c.mediaId)?.kind === 'video');
   if (!clips.length) throw new Error('主軌上還沒有影片');
@@ -29,6 +29,7 @@ export async function transcribeTimeline(data: ProjectData, model: string, onSta
   const out: Caption[] = [];
   for (const [i, { clip, from, to }] of pieces.entries()) {
     const label = pieces.length > 1 ? `（${i + 1}/${pieces.length}）` : '';
+    signal?.throwIfAborted();
     onStatus(`讀取音軌${label}`);
     const buffer = await decodeAudio(media.get(clip.mediaId)!.url);
     const listenFrom = ranges ? Math.max(clip.start, from - CONTEXT) : from;
@@ -40,7 +41,7 @@ export async function transcribeTimeline(data: ProjectData, model: string, onSta
       samples,
       model,
       (p) => onStatus(p.phase === 'download' ? `下載語音模型 ${Math.round(p.progress ?? 0)}%（只有第一次）` : `辨識中${label}…`),
-      { words: true },
+      { words: true, signal },
     );
     const toT = (t: number) => listenFrom + t / clip.speed;
     const within = (a: number, b: number) => (a + b) / 2 >= from && (a + b) / 2 < to;

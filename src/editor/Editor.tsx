@@ -36,6 +36,7 @@ import { saveLocalFile } from '../lib/localMedia';
 import { VoicePanel } from './panels/VoicePanel';
 import type { RecordPlayback } from './panels/RecordCaption';
 import { AIPanel } from './panels/AIPanel';
+import { cancelAiJob } from './panels/aiJob';
 import { ErasePanel } from './panels/ErasePanel';
 import { TransitionPanel } from './panels/TransitionPanel';
 import { StickerPanel } from './panels/StickerPanel';
@@ -84,6 +85,7 @@ const FREEZE_SECONDS = 2;
 
 export default function Editor() {
   const { id } = useParams<{ id: string }>();
+  useEffect(() => cancelAiJob, [id]);
   const { user } = useAuth();
   const [tab, setTab] = useState<Tab>('media');
   const [exporting, setExporting] = useState(false);

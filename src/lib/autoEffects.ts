@@ -2,6 +2,7 @@ import { decodeAudio, sliceMono } from './media';
 import { captionFromWords, captionTrackKeys, clipLength, isLocked, layoutMain, remap, rippleRemove, strip } from './timeline';
 import { analyzeRange, complement, type Range } from './autoEdit';
 import { uid } from './format';
+import { correctCaptions, cutKey } from './aiTools';
 import type { Caption, CaptionWord, ClipMotion, MediaItem, ProjectData, StickerItem, TransitionType, VideoClip } from './types';
 
 /** 字幕依重疊分成好幾列時，整批新增/改寫字幕的流程只要有任何一列被鎖定就不要動，避免蓋過使用者鎖定某一列的用意 */
@@ -25,8 +26,18 @@ export interface AutoEffectOptions {
   stickers: boolean;
 }
 
+export interface AutoEffectRun {
+  signal?: AbortSignal;
+  /** 每段影片的辨識結果，取消勾選某幾刀後重算時不用再辨識一次 */
+  cache?: Map<string, Awaited<ReturnType<typeof analyzeRange>>>;
+  /** 這幾刀不要剪（cutKey） */
+  keep?: Set<string>;
+}
+
 export interface AutoEffectPlan {
   data: ProjectData;
+  /** 找到的空拍（套用前的時間軸秒數），包含被取消勾選的 */
+  cuts: [number, number][];
   counts: { cuts: number; removed: number; subtitles: number; punch: number; shake: number; zoom: number; transitions: number; captions: number; stickers: number };
 }
 
@@ -83,7 +94,7 @@ function shiftAfter(junctions: { at: number; overlap: number }[], t: number) {
 }
 
 /** 第 0 步：分析每段影片的人聲，剪掉空拍、產生字幕 */
-async function cutAndCaption(d: ProjectData, opts: AutoEffectOptions, counts: AutoEffectPlan['counts'], onProgress?: (text: string) => void): Promise<ProjectData> {
+async function cutAndCaption(d: ProjectData, opts: AutoEffectOptions, counts: AutoEffectPlan['counts'], found: [number, number][], onProgress?: (text: string) => void, run: AutoEffectRun = {}): Promise<ProjectData> {
   const doCut = opts.cut && !isLocked(d, 'main');
   const doSubs = opts.subtitles && !anyCaptionLocked(d);
   if (!doCut && !doSubs) return d;
@@ -94,9 +105,13 @@ async function cutAndCaption(d: ProjectData, opts: AutoEffectOptions, counts: Au
   const lines: { start: number; end: number; text: string; words?: CaptionWord[] }[] = [];
   for (const [n, c] of videos.entries()) {
     const label = videos.length > 1 ? `（${n + 1}/${videos.length}）` : '';
-    const r = await analyzeRange(media.get(c.mediaId)!, c.in, c.out, (stage, progress) =>
+    run.signal?.throwIfAborted();
+    const r = run.cache?.get(c.id) ?? await analyzeRange(media.get(c.mediaId)!, c.in, c.out, (stage, progress) =>
       onProgress?.(stage === 'download' ? `下載語音模型 ${Math.round(progress ?? 0)}%（只有第一次）` : stage === 'speech' ? `辨識人聲${label}` : `偵測空拍${label}`),
+      undefined,
+      run.signal,
     );
+    run.cache?.set(c.id, r);
     const toT = (src: number) => c.start + (src - c.in) / c.speed;
     if (doCut && r.hasSpeech) {
       // 不剪進和前後片段重疊的轉場區
@@ -115,6 +130,9 @@ async function cutAndCaption(d: ProjectData, opts: AutoEffectOptions, counts: Au
   }
 
   let out = d;
+  found.push(...cuts);
+  const kept = run.keep;
+  if (kept) cuts.splice(0, cuts.length, ...cuts.filter((cut) => !kept.has(cutKey(cut))));
   if (cuts.length) {
     out = rippleRemove(out, cuts);
     counts.cuts = cuts.length;
@@ -129,17 +147,19 @@ async function cutAndCaption(d: ProjectData, opts: AutoEffectOptions, counts: Au
       return end - start >= 0.2 ? [captionFromWords(start, end, l.text, style, words)] : [];
     });
     // 重新辨識字幕只換字幕，使用者加的圖卡留著
-    out = { ...out, captions: [...captions, ...out.captions.filter((c) => c.role === 'card')].sort((a, b) => a.start - b.start) };
+    const fixed = correctCaptions(captions, d.captionDictionary).captions;
+    out = { ...out, captions: [...fixed, ...out.captions.filter((c) => c.role === 'card')].sort((a, b) => a.start - b.start) };
     counts.subtitles = captions.length;
   }
   return out;
 }
 
-export async function planAutoEffects(input: ProjectData, opts: AutoEffectOptions, onProgress?: (text: string) => void): Promise<AutoEffectPlan> {
+export async function planAutoEffects(input: ProjectData, opts: AutoEffectOptions, onProgress?: (text: string) => void, run: AutoEffectRun = {}): Promise<AutoEffectPlan> {
   const level = LEVEL[opts.intensity];
   const counts = { cuts: 0, removed: 0, subtitles: 0, punch: 0, shake: 0, zoom: 0, transitions: 0, captions: 0, stickers: 0 };
   // 先剪空拍、上字幕，後面的特效依剪好的內容和新字幕來安排
-  const d = await cutAndCaption(input, opts, counts, onProgress);
+  const found: [number, number][] = [];
+  const d = await cutAndCaption(input, opts, counts, found, onProgress, run);
   const media = new Map(d.media.map((m) => [m.id, m]));
   const placed = layoutMain(d.clips);
   const mainOpen = !isLocked(d, 'main');
@@ -151,6 +171,7 @@ export async function planAutoEffects(input: ProjectData, opts: AutoEffectOption
   for (const c of placed) {
     const m = media.get(c.mediaId);
     if (m?.kind !== 'video') continue;
+    run.signal?.throwIfAborted();
     onProgress?.(`分析聲音起伏（${c.index + 1}/${placed.length}）`);
     energy.push({ c, rms: await clipEnergy(m, c.in, c.out) });
   }
@@ -322,5 +343,5 @@ export async function planAutoEffects(input: ProjectData, opts: AutoEffectOption
     stickers = [...stickers, ...added];
   }
 
-  return { data: { ...d, clips, captions, stickers, overlays, audio }, counts };
+  return { data: { ...d, clips, captions, stickers, overlays, audio }, cuts: found, counts };
 }

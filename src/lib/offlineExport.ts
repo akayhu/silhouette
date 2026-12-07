@@ -11,7 +11,7 @@ import { vocalsMedia } from './vocals';
 import type { VoiceEffect } from './types';
 import { createVoiceChain } from './voiceFx';
 import { timeStretch } from './timeStretch';
-import { audioCategoryOf, clipLength, duckAmountOf, duckGainAt, layoutMain, voiceActivityRanges } from './timeline';
+import { audioCategoryOf, clipLength, duckAmountOf, duckGainAt, layoutMain, originalDuckOf, voiceActivityRanges, voiceoverRanges } from './timeline';
 import type { ProjectData } from './types';
 
 /**
@@ -151,6 +151,8 @@ async function audioOf(url: string, required: boolean, name: string): Promise<Au
 
 /** 把整條時間軸的聲音一次混成雙聲道 48kHz；規則和預覽一致（轉場交叉淡化、淡入淡出、各自音量） */
 export async function mixAudio(data: ProjectData, duration: number, signal: AbortSignal): Promise<AudioBuffer> {
+  const narration = voiceoverRanges(data);
+  const originalRatio = originalDuckOf(data);
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(duration * SAMPLE_RATE)), SAMPLE_RATE);
   const media = new Map(data.media.map((m) => [m.id, m]));
   // 人聲、配樂、音效疊在一起可能超過 0dB，先過限幅器，避免編碼時削波爆音
@@ -238,13 +240,14 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
       c.speed,
       (g) => {
         const seam = data.seam ?? 0;
-        if (c.volEnv || seam > 0) {
+        const duckHere = originalRatio < 1 && narration.some((r) => r.end > c.start - 0.3 && r.start < c.end + 0.3);
+        if (c.volEnv || seam > 0 || duckHere) {
           const len = c.end - c.start;
           rampSamples(g, c.start, len, (local) => {
             const fi = fadeIn > 0 ? Math.min(1, local / fadeIn) : 1;
             const fo = fadeOut > 0 ? Math.min(1, (len - local) / fadeOut) : 1;
             const sm = seamGain(local, len, seam, i > 0 && c.overlap === 0, !!placed[i + 1] && placed[i + 1].overlap === 0);
-            return c.volume * Math.max(0, Math.min(fi, fo)) * sm * volumeAt(c.volEnv, (stem ? Math.max(0, c.in - c.vocals!.from) : c.in) + local * c.speed);
+            return c.volume * Math.max(0, Math.min(fi, fo)) * sm * duckGainAt(narration, c.start + local, originalRatio) * volumeAt(c.volEnv, (stem ? Math.max(0, c.in - c.vocals!.from) : c.in) + local * c.speed);
           });
           return;
         }
@@ -268,7 +271,10 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
     const m = media.get(o.mediaId);
     if (m?.kind !== 'video' || o.volume <= 0) continue;
     const buffer = await audioOf(m.url, false, m.name);
-    if (buffer) await play(buffer, o.start, o.in, o.out - o.in, o.speed, (g) => g.setValueAtTime(o.volume, o.start));
+    if (buffer) await play(buffer, o.start, o.in, o.out - o.in, o.speed, (g) => {
+      if (originalRatio < 1) rampSamples(g, o.start, (o.out - o.in) / o.speed, (local) => o.volume * duckGainAt(narration, o.start + local, originalRatio));
+      else g.setValueAtTime(o.volume, o.start);
+    });
   }
   // 配樂自動閃避：匯出跟預覽要用同一套規則，所以用同一個 duckGainAt 取樣出音量曲線
   const voiceRanges = voiceActivityRanges(data);

@@ -83,6 +83,14 @@ export function voiceActivityRanges(d: Pick<ProjectData, 'captions' | 'audio' | 
   return merged;
 }
 
+/** 有旁白（朗讀／錄音音訊）時，影片原聲剩下的比例；1 = 不壓低 */
+export const originalDuckOf = (d: Pick<ProjectData, 'duck'>) => Math.min(1, Math.max(0, d.duck?.original ?? 1));
+
+/** 旁白的時間範圍（只看朗讀／錄音的音訊片段，不看字幕：字幕常常就是原聲在說的話） */
+export function voiceoverRanges(d: Pick<ProjectData, 'audio' | 'media'>): DuckRange[] {
+  return voiceActivityRanges({ captions: [], audio: d.audio, media: d.media });
+}
+
 /** 某個時間點的配樂閃避增益（1 = 原音量，amount = 完全閃避），邊界有淡入淡出不會跳音量 */
 export function duckGainAt(ranges: DuckRange[], t: number, amount = DUCK_AMOUNT): number {
   let gain = 1;

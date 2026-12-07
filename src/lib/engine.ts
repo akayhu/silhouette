@@ -38,7 +38,7 @@ import { createDenoiseChain, type DenoiseChain } from './denoise';
 import { createVoiceChain, type VoiceChain } from './voiceFx';
 import { captionWords } from './captions';
 import { matchEmphasisRanges } from './captionEmphasis';
-import { activeClips, audioCategoryOf, clipLength, duckAmountOf, duckGainAt, layoutMain, overlayEnd, overlayTransform, totalDuration, transformOf, voiceActivityRanges, type PlacedClip } from './timeline';
+import { activeClips, audioCategoryOf, clipLength, duckAmountOf, duckGainAt, originalDuckOf, voiceoverRanges, layoutMain, overlayEnd, overlayTransform, totalDuration, transformOf, voiceActivityRanges, type PlacedClip } from './timeline';
 
 interface MediaNode {
   el: HTMLMediaElement;
@@ -73,6 +73,7 @@ export class Engine {
   private placed: PlacedClip[] = [];
   /** 配樂自動閃避用：有人聲的時間範圍，資料變動時才重算，不用每一格都算 */
   private voiceRanges: ReturnType<typeof voiceActivityRanges> = [];
+  private narration: ReturnType<typeof voiceoverRanges> = [];
   /** 每個影片素材最多兩個播放器（key：素材 id#0／#1），相鄰片段輪流使用，轉場時才能同時播放 */
   private videos = new Map<string, MediaNode>();
   private layers: [HTMLCanvasElement, HTMLCanvasElement] | null = null;
@@ -171,6 +172,7 @@ export class Engine {
     this.data = data;
     this.placed = layoutMain(data.clips);
     this.voiceRanges = voiceActivityRanges(data);
+    this.narration = voiceoverRanges(data);
     this.duration = totalDuration(data);
     const byId = new Map(data.media.map((m) => [m.id, m]));
     this.mediaById = byId;
@@ -480,7 +482,7 @@ export class Engine {
       const fade = (active.length === 2 ? (i === 0 ? 1 - p : p) : 1) * seamMul;
       const source = c.in + (t - c.start) * c.speed;
       const stem = this.stems.get(slotKey(c));
-      const env = volumeAt(c.volEnv, source);
+      const env = volumeAt(c.volEnv, source) * duckGainAt(this.narration, t, originalDuckOf(this.data));
       this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
       if (stem) {
         this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise?.strength ?? 0, false, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
@@ -504,7 +506,7 @@ export class Engine {
     for (const o of this.data.overlays ?? []) {
       const node = this.overlayNodes.get(o.id);
       if (!node) continue;
-      if (t >= o.start && t < overlayEnd(o)) this.syncNode(node, o.in + (t - o.start) * o.speed, o.speed, o.volume);
+      if (t >= o.start && t < overlayEnd(o)) this.syncNode(node, o.in + (t - o.start) * o.speed, o.speed, o.volume * duckGainAt(this.narration, t, originalDuckOf(this.data)));
       else {
         if (!node.el.paused) node.el.pause();
         if (o.start > t && o.start - t < 1.2 && !node.el.seeking && Math.abs(node.el.currentTime - o.in) > 0.05) node.el.currentTime = o.in;

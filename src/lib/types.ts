@@ -481,7 +481,11 @@ export interface ProjectData {
   /** 複合片段的名稱（key 是 group id） */
   groupNames?: Record<string, string>;
   /** 配樂閃避設定；沒設定 = 開啟，壓到原音量的 35% */
-  duck?: { off?: boolean; amount?: number };
+  duck?: { off?: boolean; amount?: number; /** 有旁白（朗讀／錄音）時影片原聲剩下的比例；沒有設定 = 不壓低 */ original?: number };
+  /** 文字朗讀的稿子草稿與最近幾版 */
+  voiceDraft?: { text: string; history: { text: string; at: number }[] };
+  /** 分句重錄保留的多次錄音：字幕 id → 素材 id */
+  voiceTakes?: Record<string, string[]>;
   /** 剪接點音訊淡化秒數（0.01～0.3）；沒有設定 = 不處理 */
   seam?: number;
   /** 沒有設定 = 同一畫面模糊放大 */

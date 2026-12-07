@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
-import { saveLocalFile } from '../../lib/localMedia';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { synthSentences, voiceMedia, VOICE_SR, type SynthItem } from './voiceSynth';
+import { aiWait, estimateScript, joinSegments, parsePrefs, pushDraftVersion, recordVoiceUse, toggleFavorite, ttsKey, voiceOnly } from '../../lib/voiceAssist';
+import { cachedKeys } from '../../lib/ttsCache';
+import { encodeWav } from '../../lib/wav';
+import { mixAudio } from '../../lib/offlineExport';
 import { AudioLines, Info, Lightbulb, Loader2, Mic, Play, Square, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { uid } from '../../lib/format';
-import { probe } from '../../lib/media';
 import { formatOutline, inferOutline } from '../../lib/outline';
 import { applyReading, fitToCaptions, parseReadRules, parseScript, scriptTags, type ScriptItem } from '../../lib/voiceScript';
 import { VoicePolish, RerecordSentence } from './VoiceTools';
-import { newCaption } from '../../lib/timeline';
-import { progressLabel, runTts, type TtsProgress } from '../../lib/tts';
+import { newCaption, totalDuration } from '../../lib/timeline';
+import { progressLabel, type TtsProgress } from '../../lib/tts';
 import type { AudioClip, Caption, MediaItem, Voice } from '../../lib/types';
 import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
 import { Slider } from '../Inspector';
@@ -45,21 +48,8 @@ const voiceLabel = (v: Voice) => {
   return VOICE_NAMES[base] ?? base;
 };
 
-/** 朗讀在伺服器產生，拿到後存到這台裝置（本機優先）；伺服器上的檔案之後會自動清掉 */
-async function toMedia(url: string, name: string): Promise<MediaItem> {
-  const { duration } = await probe(url, 'audio');
-  const id = uid();
-  const base: MediaItem = { id, name: name.slice(0, 18), kind: 'audio', url, duration, origin: 'tts' };
-  try {
-    const blob = await (await fetch(url)).blob();
-    const ext = url.match(/\.[a-z0-9]+$/i)?.[0] ?? '.wav';
-    const saved = await saveLocalFile(id, blob, base.name + ext);
-    return { ...base, url: saved.url, local: saved.local };
-  } catch {
-    // 存不到本機（空間不夠等）就先用伺服器上的檔案
-    return base;
-  }
-}
+const PREF_KEY = 'silhouette.voicePrefs';
+const readPrefs = () => { try { return parsePrefs(localStorage.getItem(PREF_KEY)); } catch { return parsePrefs(null); } };
 
 export function VoicePanel({ playback }: { playback: RecordPlayback }) {
   const [section, setSection] = useState<Section>('tts');
@@ -74,7 +64,22 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
   const [breezy, setBreezy] = useState(false);
   const [voice, setVoice] = useState('');
   const [rate, setRate] = useState(180);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(() => useEditor.getState().data.voiceDraft?.text ?? '');
+  const [prefs, setPrefs] = useState(readPrefs);
+  const savePrefs = (p: ReturnType<typeof readPrefs>) => { setPrefs(p); try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* 存不了就算了 */ } };
+  const history = useEditor((s) => s.data.voiceDraft?.history);
+  const textRef = useRef(text);
+  textRef.current = text;
+  /** 稿子跟著專案存（不進復原紀錄） */
+  const saveDraft = (version = false) => {
+    const t = textRef.current;
+    const cur = useEditor.getState().data.voiceDraft;
+    if (!version && (cur?.text ?? '') === t) return;
+    useEditor.getState().live((d) => ({ ...d, voiceDraft: { text: t, history: version ? pushDraftVersion(d.voiceDraft?.history ?? [], t, Date.now()) : d.voiceDraft?.history ?? [] } }));
+  };
+  useEffect(() => { const h = setTimeout(() => saveDraft(), 600); return () => clearTimeout(h); }, [text]);
+  useEffect(() => () => saveDraft(), []);
+  const [known, setKnown] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<TtsProgress | null>(null);
   const [preview, setPreview] = useState<HTMLAudioElement | null>(null);
@@ -133,9 +138,46 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
   const reading = (t: string) => applyReading(t, rules, readNums);
   const voiceOf = (it: ScriptItem) => (it.tag && tagVoice[it.tag]) || voice;
   const aiOf = (id: string) => voices.find((v) => v.id === id)?.engine === 'breezy';
-  const tts = (segments: string[], v = voice, r = rate) => {
+  /** 一句稿子 → 要合成的內容（AI 人聲不分語速，語速在放進時間軸後用片段速度調） */
+  const synthOf = (it: ScriptItem): SynthItem => {
+    const v = voiceOf(it);
+    return { text: reading(it.speak), voice: v, rate: aiOf(v) ? null : Math.min(300, Math.max(110, Math.round(rate * it.rate))) };
+  };
+  const synth = (list: SynthItem[], force = false) => {
     setProgress(null);
-    return runTts(projectId, { segments, voice: v, rate: r }, setProgress);
+    return synthSentences(projectId, list, { force, onProgress: setProgress });
+  };
+  const refreshKnown = () => void cachedKeys().then(setKnown);
+  useEffect(refreshKnown, []);
+  const estimate = useMemo(() => {
+    const seconds = estimateScript(scriptItems.map((i) => ({ ...i, speak: reading(i.speak) })), rate, gap);
+    const aiLeft = scriptItems.filter((i) => aiOf(voiceOf(i)) && !known.has(ttsKey(voiceOf(i), null, reading(i.speak)))).length;
+    const hit = scriptItems.filter((i) => { const x = synthOf(i); return known.has(ttsKey(x.voice, x.rate, x.text)); }).length;
+    return { seconds, aiLeft, hit };
+  }, [scriptItems, rate, gap, voice, voices, tagVoice, rules, readNums, known]);
+  const videoLength = useEditor((s) => totalDuration(s.data));
+
+  const play = (parts: Float32Array[]) => {
+    preview?.pause();
+    const x = joinSegments(parts, VOICE_SR, gap).samples;
+    const a = new Audio(URL.createObjectURL(encodeWav(x, x, VOICE_SR)));
+    a.onended = () => { URL.revokeObjectURL(a.src); setPreview(null); };
+    void a.play();
+    setPreview(a);
+  };
+
+  const playOne = async (i: number, force: boolean) => {
+    if (!guard()) return;
+    setBusy(`line-${i}`);
+    try {
+      const r = await synth([synthOf(scriptItems[i])], force);
+      play(r.parts);
+      refreshKnown();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setBusy(null);
+    }
   };
 
   const listen = async () => {
@@ -144,14 +186,11 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
     setBusy('preview');
     try {
       // AI 人聲較慢，試聽只念第一句
-      const all = scriptItems.map((s) => reading(s.speak));
-      const first = scriptItems[0];
-      const v = first ? voiceOf(first) : voice;
-      const { url } = await tts(aiOf(v) ? all.slice(0, 1) : all, v, aiOf(v) || !first ? rate : Math.min(300, Math.max(110, Math.round(rate * first.rate))));
-      const a = new Audio(url);
-      a.onended = () => setPreview(null);
-      a.play();
-      setPreview(a);
+      if (!scriptItems.length) return;
+      const list = scriptItems.map(synthOf);
+      const r = await synth(aiOf(list[0].voice) ? list.slice(0, 1) : list);
+      play(r.parts);
+      refreshKnown();
     } catch (e) {
       toast((e as Error).message, 'error');
     } finally {
@@ -165,36 +204,26 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
     if (!scriptItems.length) return;
     setBusy('add');
     try {
-      // 連續、同聲音（系統語音還要同語速）的句子一起合成；每句各成一個片段，句間停頓照稿子或預設間隔
-      const groups: ScriptItem[][] = [];
-      for (const it of scriptItems) {
-        const g = groups[groups.length - 1];
-        const same = g && voiceOf(g[0]) === voiceOf(it) && (aiOf(voiceOf(it)) || g[0].rate === it.rate);
-        if (same) g.push(it); else groups.push([it]);
-      }
+      saveDraft(true);
       const { time, data } = useEditor.getState();
       const style = data.captions[0]?.style;
-      const newMedia: MediaItem[] = [];
+      const r = await synth(scriptItems.map(synthOf));
+      const { media: m, segments } = await voiceMedia(r.parts, scriptItems[0].display);
       const newAudio: AudioClip[] = [];
       const newCaps: Caption[] = [];
       let cursor = time;
-      for (const g of groups) {
-        const v = voiceOf(g[0]);
-        const ai = aiOf(v);
-        const { url, segments } = await tts(g.map((i) => reading(i.speak)), v, ai ? rate : Math.min(300, Math.max(110, Math.round(rate * g[0].rate))));
-        const m = await toMedia(url, g[0].display);
-        newMedia.push(m);
-        segments.forEach((seg, i) => {
-          const speed = ai && g[i].rate !== 1 ? g[i].rate : undefined;
-          const dur = (seg.end - seg.start) / (speed ?? 1);
-          newAudio.push({ id: uid(), mediaId: m.id, start: cursor, in: seg.start, out: seg.end, volume: 1, ...(speed ? { speed } : {}) });
-          if (withCaptions) newCaps.push(newCaption(cursor, cursor + dur, g[i].display, style));
-          cursor += dur + (g[i].pause ?? gap);
-        });
-      }
-      useEditor.getState().commit((d) => ({ ...d, media: [...d.media, ...newMedia], audio: [...d.audio, ...newAudio], captions: [...d.captions, ...newCaps] }));
-      toast(newCaps.length ? `已加入配音和 ${newCaps.length} 句字幕` : '已加入音訊軌', 'success');
-      setText('');
+      segments.forEach((seg, i) => {
+        const it = scriptItems[i];
+        const speed = aiOf(voiceOf(it)) && it.rate !== 1 ? it.rate : undefined;
+        const dur = (seg.end - seg.start) / (speed ?? 1);
+        newAudio.push({ id: uid(), mediaId: m.id, start: cursor, in: seg.start, out: seg.end, volume: 1, ...(speed ? { speed } : {}) });
+        if (withCaptions) newCaps.push(newCaption(cursor, cursor + dur, it.display, style));
+        cursor += dur + (it.pause ?? gap);
+      });
+      useEditor.getState().commit((d) => ({ ...d, media: [...d.media, m], audio: [...d.audio, ...newAudio], captions: [...d.captions, ...newCaps] }));
+      savePrefs(recordVoiceUse(prefs, voice, rate, gap));
+      refreshKnown();
+      toast(`${newCaps.length ? `已加入配音和 ${newCaps.length} 句字幕` : '已加入音訊軌'}${r.cached ? `（${r.cached} 句用了之前念過的）` : ''}`, 'success');
     } catch (e) {
       toast((e as Error).message, 'error');
     } finally {
@@ -208,8 +237,9 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
     const captions = [...useEditor.getState().data.captions].filter((c) => c.text.trim()).sort((a, b) => a.start - b.start);
     setBusy('captions');
     try {
-      const { url, segments } = await tts(captions.map((c) => reading(c.text)));
-      const m = await toMedia(url, '字幕配音');
+      const r = await synth(captions.map((c) => ({ text: reading(c.text), voice, rate: aiOf(voice) ? null : rate })));
+      const { media: m, segments } = await voiceMedia(r.parts, '字幕配音');
+      refreshKnown();
       useEditor.getState().commit((d) => ({
         ...d,
         media: [...d.media, m],
@@ -231,6 +261,27 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
     if (!r.speeds.size) return toast('配音都放得進字幕時間，不需要調整', 'info');
     useEditor.getState().commit((x) => ({ ...x, audio: x.audio.map((a) => (r.speeds.has(a.id) ? { ...a, speed: r.speeds.get(a.id) } : a)) }));
     toast(r.stillLong.length ? `已加快 ${r.speeds.size} 段；其中 ${r.stillLong.length} 段加到上限還是比字幕長，要自己調字幕或改稿` : `已加快 ${r.speeds.size} 段配音`, r.stillLong.length ? 'info' : 'success');
+  };
+
+  const exportVoice = async () => {
+    const d = useEditor.getState().data;
+    const only = voiceOnly(d);
+    if (!only.count) return toast('音訊軌上沒有配音或錄音', 'error');
+    setBusy('export-voice');
+    try {
+      const mixed = await mixAudio(only.data, totalDuration(d), new AbortController().signal);
+      const url = URL.createObjectURL(encodeWav(mixed.getChannelData(0), mixed.getChannelData(1), mixed.sampleRate));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${useEditor.getState().name.replace(/[\\/:*?"<>|]/g, '-') || '專案'}-人聲.wav`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast(`已匯出 ${only.count} 段人聲（不含配樂和原聲）`, 'success');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setBusy(null);
+    }
   };
 
   const removeVoice = async (v: Voice) => {
@@ -287,8 +338,12 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
       <div className="mt-3 space-y-3">
         <label className="block">
           <span className="mb-1 block text-xs font-semibold text-ink-soft">聲音</span>
-          <select className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-sm" value={voice} onChange={(e) => setVoice(e.target.value)}>
+          <select className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-sm" value={voice} onChange={(e) => { const id = e.target.value; setVoice(id); const set = prefs.settings[id]; if (set) { setRate(set.rate); setGap(set.gap); } }}>
             {voices.length === 0 && <option>載入中…</option>}
+            {([['★ 釘選', prefs.favorites], ['最近使用', prefs.recent.filter((id) => !prefs.favorites.includes(id))]] as const).map(([label, ids]) => {
+              const vs = ids.map((id) => voices.find((v) => v.id === id)).filter((v) => !!v);
+              return vs.length ? <optgroup key={label} label={label}>{vs.map((v) => <option key={`${label}-${v!.id}`} value={v!.id}>{voiceLabel(v!)}</option>)}</optgroup> : null;
+            })}
             {grouped.map(([key, vs]) => (
               <optgroup key={key} label={key === 'breezy' ? '台灣腔 AI 人聲（最自然）' : LOCALE[key] ?? key}>
                 {vs.map((v) => (
@@ -300,6 +355,9 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
             ))}
           </select>
         </label>
+        <button type="button" data-testid="fav-voice" aria-pressed={prefs.favorites.includes(voice)} disabled={!voice} className="text-[11px] font-bold text-brand disabled:opacity-40" onClick={() => savePrefs(toggleFavorite(recordVoiceUse(prefs, voice, rate, gap), voice))}>
+          {prefs.favorites.includes(voice) ? '★ 已釘選（按一下取消）' : '☆ 釘選這個聲音和目前語速'}
+        </button>
         {isAI ? (
           <p className="flex gap-2 rounded-xl bg-brand-soft/60 px-3 py-2 text-[11px] leading-relaxed text-ink-soft">
             <Info className="mt-0.5 size-3.5 shrink-0 text-brand" />
@@ -323,6 +381,38 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
           同時加上字幕（依句子自動對齊配音）
         </label>
       </div>
+      {scriptItems.length > 0 && (
+        <p data-testid="tts-estimate" className="mt-2 text-[11px] leading-relaxed text-ink-soft">
+          {scriptItems.length} 句・預估配音約 {Math.round(estimate.seconds)} 秒
+          {videoLength > 0 && estimate.seconds > videoLength + 0.5 ? `，比影片（${Math.round(videoLength)} 秒）長` : ''}
+          {estimate.aiLeft > 0 ? `・AI 人聲還要念 ${estimate.aiLeft} 句，約 ${Math.ceil(aiWait(estimate.aiLeft)[0] / 60)}–${Math.ceil(aiWait(estimate.aiLeft)[1] / 60)} 分鐘` : ''}
+          {estimate.hit > 0 ? `・${estimate.hit} 句之前念過，不用重等` : ''}
+        </p>
+      )}
+      {scriptItems.length > 0 && (
+        <details className="mt-2 text-xs" data-testid="line-list">
+          <summary className="cursor-pointer font-semibold text-ink-soft">逐句清單（單句試聽、改字、重念）</summary>
+          <ul className="mt-1.5 max-h-56 space-y-1 overflow-y-auto">
+            {scriptItems.slice(0, 100).map((it, i) => (
+              <li key={`${i}-${it.speak}`} className="flex items-center gap-1">
+                <input aria-label={`第 ${i + 1} 句`} data-testid={`line-${i}`} className="min-w-0 flex-1 rounded border border-line bg-surface px-1.5 py-1 text-xs" defaultValue={it.speak} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== it.speak) setText(text.replace(it.speak, v)); }} />
+                <button className="rounded px-1.5 py-1 text-[11px] font-bold text-brand hover:bg-brand-soft disabled:opacity-40" data-testid={`line-play-${i}`} disabled={!!busy} onClick={() => void playOne(i, false)}>{busy === `line-${i}` ? '…' : '試聽'}</button>
+                <button className="rounded px-1.5 py-1 text-[11px] font-bold text-ink-soft hover:bg-sunken disabled:opacity-40" data-testid={`line-redo-${i}`} disabled={!!busy} onClick={() => void playOne(i, true)}>重念</button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {!!history?.length && (
+        <details className="mt-2 text-xs" data-testid="draft-history">
+          <summary className="cursor-pointer font-semibold text-ink-soft">最近幾版稿子（{history.length}）</summary>
+          <ul className="mt-1.5 space-y-1">
+            {history.map((h) => (
+              <li key={h.at}><button className="w-full truncate rounded bg-sunken px-2 py-1 text-left hover:bg-brand-soft" onClick={() => { if (!text.trim() || text === h.text || confirm('目前的稿子會被換掉，要用這一版嗎？')) setText(h.text); }}>{h.text}</button></li>
+            ))}
+          </ul>
+        </details>
+      )}
       <div className="mt-4 grid grid-cols-[auto_1fr] gap-2">
         <Button variant="secondary" onClick={preview ? () => (preview.pause(), setPreview(null)) : listen} disabled={!!busy || !text.trim()}>
           {busy === 'preview' ? <Loader2 className="size-4 animate-spin" /> : preview ? <Square className="size-4" /> : <Play className="size-4" />}
@@ -381,6 +471,9 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
           </Button>
           <Button variant="secondary" size="sm" className="mt-2 w-full" data-testid="fit-voice" onClick={fitVoice}>依字幕時間微調配音速度</Button>
           <p className="mt-1 text-[11px] text-ink-mute">配音比字幕長就加快（最多 1.15 倍，音高不變），比字幕短的不動。</p>
+          <Button variant="secondary" size="sm" className="mt-3 w-full" data-testid="export-voice" disabled={!!busy} onClick={() => void exportVoice()}>
+            {busy === 'export-voice' && <Loader2 className="size-3.5 animate-spin" />}單獨匯出人聲（WAV）
+          </Button>
         </div>
       )}
 

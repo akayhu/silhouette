@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Loader2, Mic, Square } from 'lucide-react';
 import { cleanVoice, cutSpans, findBreaths, findPops, removePops, softenSpans, trimSilence, type Span } from '../../lib/voiceClean';
 import { cutAudioRange } from '../../lib/voiceScript';
+import { addTake } from '../../lib/voiceAssist';
 import { decodeAudio, probe, audioPeaks, sliceMono } from '../../lib/media';
 import { saveLocalFile } from '../../lib/localMedia';
 import { encodeWav } from '../../lib/wav';
@@ -151,6 +152,9 @@ export function VoicePolish() {
 export function RerecordSentence({ guard }: { guard: () => boolean }) {
   const toast = useToast();
   const captions = useEditor((s) => s.data.captions);
+  const takes = useEditor((s) => s.data.voiceTakes);
+  const media = useEditor((s) => s.data.media);
+  const audio = useEditor((s) => s.data.audio);
   const plain = useMemo(() => [...captions].filter((c) => !c.role).sort((a, b) => a.start - b.start), [captions]);
   const [recording, setRecording] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -190,10 +194,24 @@ export function RerecordSentence({ guard }: { guard: () => boolean }) {
       useEditor.getState().commit((d) => {
         const voiceMedia = new Set(d.media.filter((v) => v.origin === 'tts' || v.origin === 'record').map((v) => v.id));
         const cut = cutAudioRange(d.audio, voiceMedia, cap.start, cap.end, uid);
-        return { ...d, media: [...d.media, m], audio: [...cut.clips, { id: uid(), mediaId: m.id, start: cap.start, in: 0, out: m.duration, volume: 1 }] };
+        // 這句之前如果已經重錄過，舊的那次也列入可切換的版本
+        const before = d.audio.find((a) => voiceMedia.has(a.mediaId) && Math.abs(a.start - cap.start) < 0.05 && d.media.find((x) => x.id === a.mediaId)?.name === '重錄');
+        let takes = d.voiceTakes ?? {};
+        if (before) takes = addTake(takes, id, before.mediaId);
+        takes = addTake(takes, id, m.id);
+        return { ...d, voiceTakes: takes, media: [...d.media, m], audio: [...cut.clips, { id: uid(), mediaId: m.id, start: cap.start, in: 0, out: m.duration, volume: 1 }] };
       });
       toast(`已換掉「${cap.text.slice(0, 10)}」那一句的聲音；新錄的 ${m.duration.toFixed(1)} 秒從字幕開頭開始，可以按 ⌘Z 復原`, 'success');
     } catch (e) { toast((e as Error).message || '重錄失敗', 'error'); } finally { setBusy(null); }
+  };
+
+  /** 切換成某一次錄音：換掉從這句開頭放的那段 */
+  const pickTake = (capId: string, start: number, mediaId: string) => {
+    const d = useEditor.getState().data;
+    const m = d.media.find((x) => x.id === mediaId);
+    if (!m || !ensureUnlocked('audio-voice')) return;
+    const mine = new Set(d.voiceTakes?.[capId] ?? []);
+    useEditor.getState().commit((x) => ({ ...x, audio: [...x.audio.filter((a) => !(mine.has(a.mediaId) && Math.abs(a.start - start) < 0.05)), { id: uid(), mediaId, start, in: 0, out: m.duration, volume: 1 }] }));
   };
 
   if (!plain.length) return <p className="text-xs text-ink-mute">還沒有字幕。先加字幕或匯入講稿，這裡會照字幕一句一句列出來。</p>;
@@ -203,7 +221,7 @@ export function RerecordSentence({ guard }: { guard: () => boolean }) {
       <label className="flex items-center gap-1.5 text-[11px]"><input type="checkbox" checked={clean} onChange={(e) => setClean(e.target.checked)} />錄完自動美化（修剪空白、標準化）</label>
       <ul className="space-y-1">
         {plain.slice(0, 80).map((c) => (
-          <li key={c.id} className="flex items-center gap-2 rounded-lg bg-sunken/60 px-2 py-1.5 text-xs">
+          <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-sunken/60 px-2 py-1.5 text-xs">
             <span className="w-10 shrink-0 tabular-nums text-ink-mute">{fmt(c.start)}</span>
             <span className="min-w-0 flex-1 truncate">{c.text}</span>
             {recording === c.id ? (
@@ -214,6 +232,23 @@ export function RerecordSentence({ guard }: { guard: () => boolean }) {
             ) : (
               <Button size="sm" variant="secondary" data-testid={`rr-${c.id}`} disabled={!!recording || !!busy} onClick={() => void start(c.id)}>{busy === c.id ? <Loader2 className="size-3 animate-spin" /> : <Mic className="size-3" />}錄這句</Button>
             )}
+            {(() => {
+              const list = (takes?.[c.id] ?? []).map((id) => media.find((m) => m.id === id)).filter((m) => !!m);
+              if (list.length < 2) return null;
+              return (
+                <div data-testid={`takes-${c.id}`} className="flex w-full flex-wrap items-center gap-1 pl-12 text-[11px]">
+                  {list.map((m, i) => {
+                    const on = audio.some((a) => a.mediaId === m!.id && Math.abs(a.start - c.start) < 0.05);
+                    return (
+                      <span key={m!.id} className={`inline-flex items-center rounded-md ${on ? 'bg-brand text-white' : 'bg-surface'}`}>
+                        <button className="px-1.5 py-0.5" aria-label={`試聽第 ${i + 1} 次`} onClick={() => void new Audio(m!.url).play()}>▶</button>
+                        <button className="pr-2 py-0.5 font-bold" data-testid={`take-${c.id}-${i}`} aria-pressed={on} onClick={() => pickTake(c.id, c.start, m!.id)}>第 {i + 1} 次</button>
+                      </span>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </li>
         ))}
       </ul>

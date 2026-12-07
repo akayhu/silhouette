@@ -12,6 +12,7 @@ import { Chips } from '../Inspector';
 import { ensureUnlocked } from '../locks';
 import { useEditor } from '../store';
 import { MicMeter } from './MicMeter';
+import { RecordCheck } from './RecordCheck';
 import { Teleprompter } from './Teleprompter';
 
 /** 錄音時讓畫面跟著播放（由編輯器提供） */
@@ -350,6 +351,7 @@ export function RecordCaption({ isPro, guard, playback }: { isPro: boolean; guar
           )}
         </>
       )}
+      {phase === 'idle' && <RecordCheck />}
       <p className="mt-3 text-[11px] text-ink-mute">語音辨識在你的瀏覽器裡執行，錄音不會傳到外部服務。</p>
     </div>
   );

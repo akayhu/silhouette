@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Loader2, Mic, Square, Upload } from 'lucide-react';
 import { api } from '../../lib/api';
 import { toPromptWav } from '../../lib/tts';
+import { assessClone, type RecordingReport } from '../../lib/voiceAssist';
+import { blobSamples, VOICE_SR } from './voiceSynth';
+import { ReportView } from './RecordCheck';
 import type { Voice } from '../../lib/types';
 import { Button, Field, Modal, inputClass, useToast } from '../../components/ui';
 
@@ -18,6 +21,7 @@ export function VoiceCloneDialog({ onClose, onCreated }: { onClose: () => void; 
   const [elapsed, setElapsed] = useState(0);
   const [consent, setConsent] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [report, setReport] = useState<RecordingReport | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const timer = useRef<number>(0);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -33,6 +37,8 @@ export function VoiceCloneDialog({ onClose, onCreated }: { onClose: () => void; 
       if (seconds < MIN_SECONDS) return toast(`錄音太短了，至少需要 ${MIN_SECONDS} 秒`, 'error');
       if (clip) URL.revokeObjectURL(clip.url);
       setClip({ blob: wav, url: URL.createObjectURL(wav), seconds });
+      // 檢查用原始檔（轉成建立聲音用的 WAV 時會放大音量，看不出原本多小聲）
+      setReport(assessClone((await blobSamples(blob)).slice(0, 15 * VOICE_SR), VOICE_SR));
     } catch {
       toast('無法讀取這個音檔', 'error');
     }
@@ -122,6 +128,7 @@ export function VoiceCloneDialog({ onClose, onCreated }: { onClose: () => void; 
             <div className="mt-3">
               <audio src={clip.url} controls className="w-full" />
               <p className="mt-1 text-xs text-ink-mute">長度 {clip.seconds.toFixed(1)} 秒（超過 15 秒的部分會被截掉）</p>
+              {report && <ReportView r={report} />}
             </div>
           )}
           <p className="mt-3 text-[11px] leading-relaxed text-ink-mute">建議在安靜的地方錄，不要有背景音樂，距離麥克風約一個手掌。</p>

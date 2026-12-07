@@ -230,6 +230,26 @@ export function SoundMixer() {
           )}
         </div>
       )}
+      {tracks.some((a) => groupOfAudio(media.get(a.mediaId)) === 'voice') && (
+        <div className="mt-4 border-t border-line pt-3">
+          <label className="flex items-center gap-2 text-xs font-bold">
+            <input
+              type="checkbox"
+              className="accent-brand"
+              data-testid="duck-original"
+              checked={(data.duck?.original ?? 1) < 1}
+              onChange={(e) => useEditor.getState().commit((d) => ({ ...d, duck: { ...d.duck, original: e.target.checked ? 0.3 : undefined } }))}
+            />
+            有旁白時自動壓低影片原聲
+          </label>
+          {(data.duck?.original ?? 1) < 1 && (
+            <label className="mt-2 block text-[11px] text-ink-mute">
+              <span className="flex justify-between"><span>旁白時原聲剩下</span><span className="font-semibold tabular-nums">{pct(data.duck!.original!)}</span></span>
+              <input type="range" min={0} max={80} step={5} aria-label="旁白時原聲音量" className="mt-1 w-full accent-brand" value={Math.round(data.duck!.original! * 100)} onPointerDown={checkpoint} onKeyDown={checkpoint} onChange={(e) => live((d) => ({ ...d, duck: { ...d.duck, original: Number(e.target.value) / 100 } }))} />
+            </label>
+          )}
+        </div>
+      )}
       <div className="mt-4 border-t border-line pt-3">
         <label className="block text-[11px] text-ink-mute">
           <span className="flex justify-between">

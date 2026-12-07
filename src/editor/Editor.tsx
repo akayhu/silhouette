@@ -590,7 +590,7 @@ export default function Editor() {
       {tab === 'filter' && <FilterPanel />}
       {tab === 'beauty' && <BeautyPanel />}
       {tab === 'denoise' && <DenoisePanel seek={seek} togglePlay={togglePlay} />}
-      {tab === 'transition' && <TransitionPanel />}
+      {tab === 'transition' && <TransitionPanel seek={seek} togglePlay={togglePlay} />}
       {tab === 'ai' && <AIPanel onOpenTranscript={() => changeTab('transcript')} seek={seek} playRanges={playRanges} />}
       {tab === 'erase' && <ErasePanel onCompare={(on) => engineRef.current?.setBypassErase(on)} />}
     </div>

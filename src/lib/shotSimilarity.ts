@@ -19,7 +19,7 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 }
 
 /** 把縮圖切成 GRID x GRID 格，各格平均色，當作這段畫面的色彩指紋 */
-function colorSignature(img: HTMLImageElement): number[] | null {
+function colorSignature(img: CanvasImageSource): number[] | null {
   const canvas = document.createElement('canvas');
   canvas.width = SAMPLE_SIZE;
   canvas.height = SAMPLE_SIZE;
@@ -75,4 +75,47 @@ export async function findSimilarAdjacentShots(clips: VideoClip[], mediaById: Ma
     if (distance(a, b) <= SIMILAR_THRESHOLD) pairs.push({ prevId: prev.id, nextId: next.id, at: next.start });
   }
   return pairs;
+}
+
+/** 素材在第 time 秒畫面的色彩指紋（影片會跳到那一格）；讀不到回傳 null */
+export async function frameSignatureReader(media: MediaItem) {
+  if (media.kind !== 'video') {
+    const img = await loadImage(media.url);
+    return { at: async () => (img ? colorSignature(img) : null), close: () => {} };
+  }
+  const video = document.createElement('video');
+  video.muted = true;
+  video.preload = 'auto';
+  video.src = media.url;
+  const wait = (event: string) =>
+    new Promise<boolean>((resolve) => {
+      const done = (ok: boolean) => {
+        clearTimeout(timer);
+        video.removeEventListener(event, yes);
+        video.removeEventListener('error', no);
+        resolve(ok);
+      };
+      const yes = () => done(true);
+      const no = () => done(false);
+      const timer = setTimeout(no, 8000);
+      video.addEventListener(event, yes);
+      video.addEventListener('error', no);
+    });
+  const ready = await wait('loadeddata');
+  return {
+    at: async (time: number) => {
+      if (!ready) return null;
+      const to = Math.max(0, Math.min(time, (video.duration || time) - 0.05));
+      if (Math.abs(video.currentTime - to) > 0.01) {
+        const seeked = wait('seeked');
+        video.currentTime = to;
+        if (!(await seeked)) return null;
+      }
+      return colorSignature(video);
+    },
+    close: () => {
+      video.removeAttribute('src');
+      video.load();
+    },
+  };
 }

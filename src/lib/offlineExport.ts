@@ -1,3 +1,4 @@
+import { edgeLevel } from './transitionTools';
 import { seamGain } from './seam';
 import { createToneChain, normalizeTone, type Tone } from './tone';
 import { fadeGain } from './fade';
@@ -12,7 +13,7 @@ import { vocalsMedia } from './vocals';
 import type { VoiceEffect, ClipDenoise } from './types';
 import { createVoiceChain } from './voiceFx';
 import { timeStretch } from './timeStretch';
-import { audioCategoryOf, clipLength, duckAmountOf, duckGainAt, layoutMain, originalDuckOf, voiceActivityRanges, voiceoverRanges } from './timeline';
+import { audioCategoryOf, clipLength, duckAmountOf, duckGainAt, layoutMain, totalDuration, originalDuckOf, voiceActivityRanges, voiceoverRanges } from './timeline';
 import type { ProjectData } from './types';
 
 /**
@@ -163,7 +164,13 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
   limiter.ratio.value = 20;
   limiter.attack.value = 0.003;
   limiter.release.value = 0.12;
-  limiter.connect(ctx.destination);
+  // 片頭淡入、片尾淡出套在整個混音上（時間依整支影片，試匯出只取前幾秒也一致）
+  const master = ctx.createGain();
+  if (data.edgeFade) {
+    const full = totalDuration(data);
+    rampSamples(master.gain, 0, Math.min(duration, full), (t) => edgeLevel(data.edgeFade, t, full));
+  }
+  limiter.connect(master).connect(ctx.destination);
   const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoise?: ClipDenoise, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone) => {
     if (length <= 0 || at >= duration) return;
     const src = ctx.createBufferSource();

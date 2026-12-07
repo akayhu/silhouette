@@ -173,6 +173,8 @@ export type TransitionType = (typeof TRANSITION_TYPES)[number];
 export interface Transition {
   type: TransitionType;
   duration: number;
+  /** 速度曲線；沒有設定 = 平順 */
+  ease?: import('./transitionTools').TransitionEase;
 }
 
 /** 美肌：0–100，0 代表不處理 */
@@ -299,6 +301,8 @@ export interface AudioClip {
   speed?: number;
   /** 人聲清理的降噪設定；volumeBefore 是清理前的音量，取消時還原 */
   denoise?: ClipDenoise & { volumeBefore?: number };
+  /** 手動替某個轉場接點配的音效（值是後一段片段的 id） */
+  junction?: string;
   /** 用了 AI 降噪的檔：處理前的素材和這個檔的起點秒數 */
   ai?: { mediaId: string; from: number };
   /** 在時間軸上標出節拍，裁剪時吸附（卡點） */
@@ -560,6 +564,8 @@ export interface ProjectData {
   voiceDraft?: { text: string; history: { text: string; at: number }[] };
   /** 分句重錄保留的多次錄音：字幕 id → 素材 id */
   voiceTakes?: Record<string, string[]>;
+  /** 整支影片的片頭淡入、片尾淡出 */
+  edgeFade?: import('./transitionTools').EdgeFade;
   /** 剪接點音訊淡化秒數（0.01～0.3）；沒有設定 = 不處理 */
   seam?: number;
   /** 沒有設定 = 同一畫面模糊放大 */

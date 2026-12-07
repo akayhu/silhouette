@@ -1,3 +1,4 @@
+import { easeValue, edgeLevel } from './transitionTools';
 import { seamGain } from './seam';
 import { createToneChain, type Tone, type ToneChain } from './tone';
 import { lineOffsets, runsForLine } from './captionSpans';
@@ -27,7 +28,7 @@ import { createCompChain, type CompChain } from './compressor';
 import { drawVisualizer, levelsAt, normalizeViz, type Pcm, type VizSource } from './visualizer';
 import { IDENTITY_LUT } from './lutCore';
 import type { Eq } from './eq';
-import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, ClipDenoise, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
+import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, ClipDenoise, OverlayClip, ProjectData, StickerItem, Transition, TransitionType } from './types';
 import { stickerImage, prepareStickers, customImage, prepareCustomStickers } from './stickers';
 import { effectStrength, fitBox } from './stickerTools';
 import { skinLayer } from './skinProtect';
@@ -464,7 +465,7 @@ export class Engine {
 
   private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise?: ClipDenoise, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone, progress = 0) {
     const { el } = node;
-    node.gain.gain.value = this.muted ? 0 : volume;
+    node.gain.gain.value = this.muted ? 0 : volume * edgeLevel(this.data.edgeFade, this.time, this.duration);
     node.denoise?.set(this.denoiseBypass && !this.offline ? undefined : denoise);
     node.voice?.set(voice);
     node.eq?.set(eq);
@@ -649,7 +650,7 @@ export class Engine {
       });
       this.drawClip(la.getContext('2d')!, active[0], sources[0]!, W, H);
       this.drawClip(lb.getContext('2d')!, active[1], sources[1]!, W, H);
-      composite(ctx, la, lb, active[1].transition?.type ?? 'fade', transitionProgress(active, this.time), W, H);
+      composite(ctx, la, lb, active[1].transition, transitionProgress(active, this.time), W, H);
     }
 
     // 疊加軌：依層級由下往上畫在主軌之上
@@ -700,6 +701,14 @@ export class Engine {
     const yOffsets = activeCaptions.length > 1 ? resolveCaptionOverlap(activeCaptions, W, H) : null;
     for (const c of activeCaptions) {
       drawCaption(ctx, c, this.time, W, H, this.playing || this.offline, yOffsets?.get(c.id) ?? 0);
+    }
+    const level = edgeLevel(this.data.edgeFade, this.time, this.duration);
+    if (level < 1) {
+      ctx.save();
+      ctx.globalAlpha = 1 - level;
+      ctx.fillStyle = this.data.edgeFade?.white ? '#ffffff' : '#000000';
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
     }
     if (this.opts.watermark) drawWatermark(ctx, W, H);
     ctx.restore();
@@ -1081,8 +1090,6 @@ function transitionProgress(active: PlacedClip[], t: number) {
   return span > 0 ? Math.min(1, Math.max(0, (t - b.start) / span)) : 1;
 }
 
-const ease = (x: number) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
-
 let pixelateTile: HTMLCanvasElement | null = null;
 function pixelateScratch() {
   if (!pixelateTile) pixelateTile = document.createElement('canvas');
@@ -1090,8 +1097,11 @@ function pixelateScratch() {
 }
 
 /** 依轉場效果把前一段（a）與下一段（b）合成到畫布上 */
-function composite(ctx: CanvasRenderingContext2D, a: HTMLCanvasElement, b: HTMLCanvasElement, type: TransitionType, raw: number, W: number, H: number) {
-  const p = ease(raw);
+function composite(ctx: CanvasRenderingContext2D, a: HTMLCanvasElement, b: HTMLCanvasElement, transition: Transition | undefined, linear: number, W: number, H: number) {
+  const type: TransitionType = transition?.type ?? 'fade';
+  const p = easeValue(transition?.ease, linear);
+  // 閃白、故障這類原本照等速走的效果：有指定速度曲線才跟著變
+  const raw = transition?.ease ? p : linear;
   ctx.save();
   switch (type) {
     case 'fade':
@@ -1168,7 +1178,7 @@ function composite(ctx: CanvasRenderingContext2D, a: HTMLCanvasElement, b: HTMLC
       for (let i = 0; i < stripes; i++) {
         const delay = i * 0.06;
         const local = Math.min(1, Math.max(0, (raw - delay) / (1 - delay)));
-        const eh = sh * ease(local);
+        const eh = sh * easeValue(undefined, local);
         if (eh <= 0) continue;
         ctx.save();
         ctx.beginPath();

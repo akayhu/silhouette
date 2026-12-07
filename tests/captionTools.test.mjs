@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { convertText, convertCaptions, detectScript } from '../src/lib/captionConvert.ts';
-import { addEmojis, removeEmojis, pickEmoji, stripEmoji } from '../src/lib/captionEmoji.ts';
+import { removeEmojis, stripEmoji } from '../src/lib/captionEmoji.ts';
 import { SAFE_ZONES, checkSafeZone, moveToSafe } from '../src/lib/captionSafe.ts';
 import { speakerOf, applySpeakers, turnsFromGaps } from '../src/lib/captionSpeakers.ts';
 import { splitText, reflowLong, mergeShort, toParagraphs } from '../src/lib/captionReflow.ts';
@@ -23,16 +23,10 @@ test('簡繁轉換：字形與兩岸用語', () => {
   assert.equal(r.captions[0].text, '開始');
 });
 
-test('表情符號：依關鍵字加、不重複、可移除', () => {
-  assert.equal(pickEmoji('今天去喝咖啡'), '☕');
-  assert.equal(pickEmoji('就是這樣的句子'), null);
-  assert.equal(pickEmoji('已經有了☕'), null);
-  const r = addEmojis([cap('a', 0, 1, '喝咖啡'), cap('b', 1, 2, '再來一杯咖啡'), cap('c', 2, 3, '好便宜')]);
-  assert.equal(r.added, 2);
-  assert.equal(r.captions[1].text, '再來一杯咖啡');
-  assert.ok(r.captions[2].text.endsWith('💰'));
-  const back = removeEmojis(r.captions);
-  assert.equal(back.captions[0].text, '喝咖啡');
+test('表情符號：可從字幕移除，花字不動', () => {
+  const r = removeEmojis([cap('a', 0, 1, '喝咖啡☕'), cap('b', 1, 2, '沒有'), { ...cap('f', 0, 1, '花字🔥'), role: 'flower' }]);
+  assert.equal(r.removed, 1);
+  assert.deepEqual(r.captions.map((c) => c.text), ['喝咖啡', '沒有', '花字🔥']);
   assert.equal(stripEmoji('好❤️ 的'), '好 的');
 });
 

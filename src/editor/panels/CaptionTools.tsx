@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AlertOctagon, Languages, Loader2, Mic, MoveVertical, Palette, Scissors, Smile, Timer, Users, Wand2 } from 'lucide-react';
 import { convertCaptions, detectScript, type ConvertDir } from '../../lib/captionConvert';
-import { addEmojis, removeEmojis } from '../../lib/captionEmoji';
+import { hasEmoji, removeEmojis } from '../../lib/captionEmoji';
 import { checkSafeZone, moveToSafe, SAFE_ZONES } from '../../lib/captionSafe';
 import { applySpeakers, speakerOf, SPEAKER_COLORS, turnsFromGaps, type SpeakerTurn } from '../../lib/captionSpeakers';
 import { mergeShort, reflowLong, toParagraphs } from '../../lib/captionReflow';
@@ -24,7 +24,7 @@ const chip = (on: boolean) => `rounded-lg px-2.5 py-1 text-[11px] font-bold ${on
 const TPL_KEY = 'silhouette.captionTemplates';
 const readTemplates = () => { try { return parseTemplates(localStorage.getItem(TPL_KEY)); } catch { return []; } };
 
-/** 字幕工具：簡繁轉換、表情符號、安全區、說話者配色、斷句重排、逐字微調、文字統一、樣式範本、疑點檢查 */
+/** 字幕工具：簡繁轉換、安全區、說話者配色、斷句重排、逐字微調、文字統一、樣式範本、疑點檢查 */
 export function CaptionTools({ seek }: { seek: (t: number) => void }) {
   const toast = useToast();
   const captions = useEditor((s) => s.data.captions);
@@ -56,8 +56,6 @@ export function CaptionTools({ seek }: { seek: (t: number) => void }) {
     return { captions: r.captions, msg: `已轉換 ${r.changed} 句；可以按 ⌘Z 復原` };
   });
 
-  // 表情
-  const [emojiPos, setEmojiPos] = useState<'end' | 'start'>('end');
   // 安全區
   const [platform, setPlatform] = useState('tiktok');
   const { width: W, height: H } = aspectSize(aspect, 1080);
@@ -131,14 +129,11 @@ export function CaptionTools({ seek }: { seek: (t: number) => void }) {
         <p className="mt-1.5 text-[11px] text-ink-mute">只收常用字詞，沒收的字會保留原樣，轉完請看一遍。</p>
       </Card>
 
-      <Card icon={Smile} title="自動加表情符號" desc="依關鍵字（咖啡、價格、驚喜…）在句尾或句首加一個表情，不連續重複。">
-        <div className="flex flex-wrap items-center gap-2">
-          <button className={chip(emojiPos === 'end')} onClick={() => setEmojiPos('end')}>加在句尾</button>
-          <button className={chip(emojiPos === 'start')} onClick={() => setEmojiPos('start')}>加在句首</button>
-          <Button size="sm" variant="secondary" disabled={empty} data-testid="emoji-add" onClick={() => edit('加表情', (l) => { const r = addEmojis(l, { ids, position: emojiPos }); return r.added ? { captions: r.captions, msg: `已加到 ${r.added} 句` } : (toast('沒有找到合適的關鍵字', 'info'), null); })}>加表情</Button>
-          <Button size="sm" variant="ghost" disabled={empty} data-testid="emoji-remove" onClick={() => edit('移除表情', (l) => { const r = removeEmojis(l); return r.removed ? { captions: r.captions, msg: `已移除 ${r.removed} 句的表情` } : (toast('字幕裡沒有表情符號', 'info'), null); })}>全部移除</Button>
-        </div>
-      </Card>
+      {plain.some((c) => hasEmoji(c.text)) && (
+        <Card icon={Smile} title="移除表情符號" desc="系統表情的圖像有著作權，燒進影片商用可能有疑慮。這裡把字幕裡的表情一次清掉。">
+          <Button size="sm" variant="secondary" data-testid="emoji-remove" onClick={() => edit('移除表情', (l) => { const r = removeEmojis(l); return r.removed ? { captions: r.captions, msg: `已移除 ${r.removed} 句的表情` } : null; })}>全部移除</Button>
+        </Card>
+      )}
 
       <Card icon={MoveVertical} title="平台安全區檢查" desc="標出會被平台標題、按鈕或進度條蓋住的字幕，一鍵移進安全位置。範圍是保守估計，各平台改版後會有出入。">
         <div className="flex flex-wrap items-center gap-2">

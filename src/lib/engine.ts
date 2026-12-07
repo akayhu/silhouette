@@ -28,7 +28,8 @@ import { drawVisualizer, levelsAt, normalizeViz, type Pcm, type VizSource } from
 import { IDENTITY_LUT } from './lutCore';
 import type { Eq } from './eq';
 import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, OverlayClip, ProjectData, StickerItem, TransitionType } from './types';
-import { stickerImage, prepareStickers } from './stickers';
+import { stickerImage, prepareStickers, customImage, prepareCustomStickers } from './stickers';
+import { effectStrength, fitBox } from './stickerTools';
 import { waitForReady } from './exportSupport';
 import type { DecodedFrame, FrameDecoder } from './frameDecoder';
 import { drawFilterOverlays, filterCss, resolveFilter, type ClipFilter } from './filters';
@@ -345,7 +346,8 @@ export class Engine {
     };
     const images = [...this.images.values()];
     await Promise.all([
-      prepareStickers(this.data.stickers.filter((s) => !s.shape && !s.effect && !s.viz && !s.meter).map((s) => s.stickerId), signal),
+      prepareStickers(this.data.stickers.filter((s) => !s.shape && !s.effect && !s.viz && !s.meter && !s.mediaId).map((s) => s.stickerId), signal),
+      prepareCustomStickers(this.data.stickers.flatMap((s) => (s.mediaId ? this.mediaById.get(s.mediaId)?.url ?? [] : [])), signal),
       preloadLuts(lutIdsIn(this.data)),
       this.preloadPcm(),
       ...nodes.map(mediaWait),
@@ -579,7 +581,7 @@ export class Engine {
     // 畫面特效只作用在影像上，之後畫的貼紙和字幕不受影響
     for (const fx of hidden.sticker ? [] : this.data.stickers ?? []) {
       if (!fx.effect || this.time < fx.start || this.time >= fx.end) continue;
-      drawScreenEffect(ctx, fx.effect, this.time - fx.start, W, H, () => {
+      drawScreenEffect(ctx, { ...fx.effect, strength: effectStrength(fx.effect, this.time - fx.start, fx.end - fx.start) }, this.time - fx.start, W, H, () => {
         this.fxCanvas ??= document.createElement('canvas');
         if (this.fxCanvas.width !== W) this.fxCanvas.width = W;
         if (this.fxCanvas.height !== H) this.fxCanvas.height = H;
@@ -592,7 +594,9 @@ export class Engine {
       if (st.effect || this.time < st.start || this.time >= st.end) continue;
       const viz = normalizeViz(st.viz);
       const meter = normalizeMeter(st.meter);
-      const img = st.shape || viz || meter ? null : stickerImage(st.stickerId, () => !this.destroyed && !this.playing && this.render());
+      const redraw = () => !this.destroyed && !this.playing && this.render();
+      const own = st.mediaId ? this.mediaById.get(st.mediaId)?.url : undefined;
+      const img = st.shape || viz || meter ? null : st.mediaId ? (own ? customImage(own, redraw) : null) : stickerImage(st.stickerId, redraw);
       if (!img && !st.shape && !viz && !meter) continue;
       const pose = stickerPose(st, this.time, W, H, this.playing || this.offline);
       ctx.save();
@@ -606,7 +610,10 @@ export class Engine {
         drawMeter(ctx, meter, progressOf(this.time - st.start, length), countdownNumber(this.time - st.start, length), pose.size);
       } else if (viz) drawVisualizer(ctx, viz, levelsAt(this.vizSources(this.time), viz.count), pose.size);
       else if (st.shape) drawShape(ctx, st.shape, pose.size);
-      else ctx.drawImage(img!, -pose.size / 2, -pose.size / 2, pose.size, pose.size);
+      else {
+        const [w, h] = fitBox(img!.naturalWidth, img!.naturalHeight, pose.size);
+        ctx.drawImage(img!, -w / 2, -h / 2, w, h);
+      }
       ctx.restore();
     }
 

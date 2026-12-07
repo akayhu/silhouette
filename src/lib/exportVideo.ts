@@ -144,6 +144,8 @@ async function exportOffline(
 ): Promise<ExportResult> {
   const { signal, onStage, onProgress } = options;
   const used = new Set([...source.clips, ...source.audio, ...source.overlays].map((c) => c.mediaId));
+  // 自己上傳的貼紙圖片
+  for (const k of source.stickers ?? []) if (k.mediaId) used.add(k.mediaId);
   // 封面用的圖片不在時間軸上，也要保留
   if (source.cover?.mediaId) used.add(source.cover.mediaId);
   // 圖片、影片背景用的素材也不在時間軸上
@@ -229,6 +231,8 @@ async function exportRealtime(canvas: HTMLCanvasElement, source: ProjectData, op
   if (document.visibilityState === 'hidden') throw new Error('請回到這個分頁後再開始匯出。');
   signal.throwIfAborted();
   const used = new Set([...source.clips, ...source.audio, ...source.overlays].map((c) => c.mediaId));
+  // 自己上傳的貼紙圖片
+  for (const k of source.stickers ?? []) if (k.mediaId) used.add(k.mediaId);
   // 封面用的圖片不在時間軸上，也要保留
   if (source.cover?.mediaId) used.add(source.cover.mediaId);
   // 圖片、影片背景用的素材也不在時間軸上

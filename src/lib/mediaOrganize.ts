@@ -7,6 +7,7 @@ export const MAX_FOLDER = 16;
 
 /** 只取需要的欄位，讓這個檔案不必依賴整個專案資料型別 */
 export interface UsageData {
+  stickers?: { mediaId?: string }[];
   clips: { id: string; mediaId: string; vocals?: { mediaId: string }; reversed?: { mediaId: string; vocals?: { mediaId: string } } }[];
   overlays?: { id: string; mediaId: string; start: number }[];
   audio: { id: string; mediaId: string; start: number }[];
@@ -33,6 +34,7 @@ export function referencedIds(d: UsageData): Set<string> {
     }
   }
   for (const o of d.overlays ?? []) s.add(o.mediaId);
+  for (const k of d.stickers ?? []) if (k.mediaId) s.add(k.mediaId);
   for (const a of d.audio) s.add(a.mediaId);
   if (d.backdrop?.mediaId) s.add(d.backdrop.mediaId);
   if (d.cover?.mediaId) s.add(d.cover.mediaId);

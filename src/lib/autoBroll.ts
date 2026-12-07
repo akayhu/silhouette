@@ -18,7 +18,7 @@ export const BROLL_TRANSFORM = { x: 0, y: 0, scale: 1, rotation: 0, fit: 'cover'
 /** 還沒用到的影片／圖片素材（不在主軌、也不是使用者自己疊的疊加），可以當空鏡 */
 export function brollCandidates(d: Pick<ProjectData, 'media' | 'clips' | 'overlays'>): MediaItem[] {
   const used = new Set([...d.clips.map((c) => c.mediaId), ...d.overlays.filter((o) => o.role !== 'broll').map((o) => o.mediaId)]);
-  return d.media.filter((m) => (m.kind === 'video' || m.kind === 'image') && !used.has(m.id) && (m.kind === 'image' || m.duration >= 1));
+  return d.media.filter((m) => (m.kind === 'video' || m.kind === 'image') && !m.sticker && !used.has(m.id) && (m.kind === 'image' || m.duration >= 1));
 }
 
 /** 連續說話的時段：依字幕合併，沒有字幕就視為整支都在說話 */

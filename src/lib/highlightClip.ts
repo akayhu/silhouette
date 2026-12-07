@@ -47,6 +47,7 @@ export function sliceProject(input: ProjectData, start: number, end: number): Pr
   const overlays = d.overlays.flatMap((o) => sliceOverlay(o, from, to) ?? []);
   const result = { ...cut, audio, overlays };
   const used = new Set([...result.clips, ...result.audio, ...result.overlays].map((c) => c.mediaId));
+  for (const k of result.stickers ?? []) if (k.mediaId) used.add(k.mediaId);
   for (const c of result.clips) {
     if (c.vocals) used.add(c.vocals.mediaId);
     // 倒放的片段要留著原素材才能還原

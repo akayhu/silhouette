@@ -18,7 +18,7 @@ const BEEP_NAME = '嗶聲';
 const DING_NAME = '強調音';
 
 /** 提示音只做一次，存在這台裝置，之後重複使用 */
-async function toneMedia(name: string, samples: () => Float32Array): Promise<MediaItem> {
+export async function toneMedia(name: string, samples: () => Float32Array): Promise<MediaItem> {
   const found = useEditor.getState().data.media.find((m) => m.name === name && m.cat === 'sfx');
   if (found) return found;
   const data = samples();
@@ -28,7 +28,7 @@ async function toneMedia(name: string, samples: () => Float32Array): Promise<Med
   const { url, local } = await saveLocalFile(id, blob, `${name}.wav`);
   return { id, name, kind: 'audio', url, local, origin: 'upload', cat: 'sfx', duration: data.length / SR, peaks };
 }
-const withMedia = (d: ProjectData, m: MediaItem) => (d.media.some((x) => x.id === m.id) ? d : { ...d, media: [...d.media, m] });
+export const withMedia = (d: ProjectData, m: MediaItem) => (d.media.some((x) => x.id === m.id) ? d : { ...d, media: [...d.media, m] });
 
 /** 把範圍內的影片原聲關掉；beep=true 再蓋上嗶聲。回傳實際處理幾段 */
 export async function muteSelection(ranges: Range[], beep: boolean): Promise<number> {

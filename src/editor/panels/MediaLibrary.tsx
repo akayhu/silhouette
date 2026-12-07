@@ -48,7 +48,7 @@ export function MediaLibrary() {
   const media = useEditor((s) => s.data.media);
   const data = useEditor((s) => s.data);
   const scenes = useEditor((s) => s.data.scenes);
-  const listed = useMemo(() => media.filter((m) => m.origin !== 'stem'), [media]);
+  const listed = useMemo(() => media.filter((m) => m.origin !== 'stem' && !m.sticker), [media]);
   const refs = useMemo(() => referencedIds(data), [data]);
   const uses = useMemo(() => useCounts(data), [data]);
   const [filter, setFilter] = useState<MediaFilter>(NO_FILTER);
@@ -98,6 +98,7 @@ export function MediaLibrary() {
       clips: d.clips.filter((c) => !ids.has(c.mediaId)),
       audio: d.audio.filter((a) => !ids.has(a.mediaId)),
       overlays: d.overlays.filter((o) => !ids.has(o.mediaId)),
+      stickers: d.stickers.filter((k) => !k.mediaId || !ids.has(k.mediaId)),
       scenes: d.scenes?.filter((s) => !ids.has(s.of)),
     }));
   const removePicked = () => {

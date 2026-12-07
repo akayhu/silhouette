@@ -17,6 +17,8 @@ export const SCREEN_EFFECTS: { id: ScreenEffectKind; label: string }[] = [
   { id: 'strobe', label: '頻閃' },
   { id: 'flicker', label: '閃爍' },
   { id: 'rgbflash', label: 'RGB 閃光' },
+  { id: 'spotlight', label: '聚光燈' },
+  { id: 'magnify', label: '局部放大' },
 ];
 
 export const screenEffectName = (kind: ScreenEffectKind) => SCREEN_EFFECTS.find((e) => e.id === kind)?.label ?? '特效';
@@ -144,6 +146,33 @@ export function drawScreenEffect(ctx: CanvasRenderingContext2D, effect: ScreenEf
         ctx.fillStyle = ring;
         ctx.fillRect(gx - radius, gy - radius, radius * 2, radius * 2);
       });
+      break;
+    }
+    case 'spotlight': {
+      const cx = (effect.x ?? 0.5) * W, cy = (effect.y ?? 0.45) * H;
+      const r = (effect.size ?? 0.28) * Math.min(W, H);
+      const hole = ctx.createRadialGradient(cx, cy, r * 0.75, cx, cy, r * 1.25);
+      hole.addColorStop(0, 'rgba(0,0,0,0)');
+      hole.addColorStop(1, `rgba(0,0,0,${0.9 * k})`);
+      ctx.fillStyle = hole;
+      ctx.fillRect(0, 0, W, H);
+      break;
+    }
+    case 'magnify': {
+      // 圈起來的那塊放大顯示，強度決定放大倍率（最多 2.5 倍）
+      const source = copy();
+      const cx = (effect.x ?? 0.5) * W, cy = (effect.y ?? 0.45) * H;
+      const r = (effect.size ?? 0.22) * Math.min(W, H);
+      const zoom = 1 + 1.5 * k;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.save();
+      ctx.clip();
+      ctx.drawImage(source, cx - cx * zoom, cy - cy * zoom, W * zoom, H * zoom);
+      ctx.restore();
+      ctx.lineWidth = Math.max(2, Math.min(W, H) * 0.008);
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
       break;
     }
     case 'mirror': {

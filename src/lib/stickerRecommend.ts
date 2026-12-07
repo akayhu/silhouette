@@ -3,7 +3,7 @@ import { STICKERS, type StickerDef } from './stickers';
 import type { Caption } from './types';
 
 // 貼紙 id → 會觸發推薦的關鍵字；大多數標籤貼紙的名字本身就是關鍵字，表情類另外列情緒詞
-const KEYWORDS: Record<string, string[]> = {
+export const STICKER_KEYWORDS: Record<string, string[]> = {
   'face-laugh': ['哈哈', '笑死', '太好笑', '爆笑'],
   'face-smile': ['很開心', '心情很好', '微笑'],
   'face-love': ['好喜歡', '愛死', '最愛的'],
@@ -47,7 +47,7 @@ export function recommendStickers(captions: Pick<Caption, 'text' | 'role'>[], co
 
   const matched: StickerRecommendation[] = [];
   for (const sticker of STICKERS) {
-    const words = KEYWORDS[sticker.id];
+    const words = STICKER_KEYWORDS[sticker.id];
     if (!words) continue;
     const hit = words.find((w) => text.includes(w));
     if (hit) matched.push({ sticker, reason: `內容提到「${hit}」` });

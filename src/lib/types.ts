@@ -80,6 +80,8 @@ export interface MediaItem {
   reverseOf?: string;
   /** 音訊歸類（配樂／音效／人聲）；沒有設定時依來源判斷。倒放檔沿用原本的歸類 */
   cat?: 'music' | 'voice' | 'sfx';
+  /** 自己上傳的貼紙用的圖片：不列在素材庫 */
+  sticker?: boolean;
   /** 收藏：固定排在素材庫最前面 */
   fav?: boolean;
   /** 素材庫的資料夾名稱 */
@@ -371,12 +373,21 @@ export interface OverlayClip {
 
 export type VoiceEffect = 'chipmunk' | 'deep' | 'robot' | 'telephone' | 'echo' | 'room' | 'hall';
 
-export type ScreenEffectKind = 'shake' | 'flash' | 'pulse' | 'vhs' | 'glitch' | 'leak' | 'oldfilm' | 'flare' | 'mirror' | 'kaleido' | 'blur' | 'duotone' | 'strobe' | 'flicker' | 'rgbflash';
+export type ScreenEffectKind = 'shake' | 'flash' | 'pulse' | 'vhs' | 'glitch' | 'leak' | 'oldfilm' | 'flare' | 'mirror' | 'kaleido' | 'blur' | 'duotone' | 'strobe' | 'flicker' | 'rgbflash' | 'spotlight' | 'magnify';
 
 export interface ScreenEffect {
   kind: ScreenEffectKind;
   /** 0～100 */
   strength: number;
+  /** 淡入、淡出秒數 */
+  fadeIn?: number;
+  fadeOut?: number;
+  /** 聚光燈與局部放大：中心位置與半徑（畫面比例） */
+  x?: number;
+  y?: number;
+  size?: number;
+  /** 「跟著節拍」自動加的，重做時會先移除 */
+  auto?: 'beat';
 }
 
 export interface ElementAnim {
@@ -407,6 +418,8 @@ export interface StickerShape {
 export interface StickerItem {
   id: string;
   stickerId: string;
+  /** 有值就是自己上傳的貼紙：圖片存成專案素材（只在這台裝置） */
+  mediaId?: string;
   /** 有值就是圖形，不是貼紙圖片 */
   shape?: StickerShape;
   /** 有值就是畫面特效：和貼紙放同一軌，作用在整個畫面 */

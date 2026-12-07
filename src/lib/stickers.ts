@@ -381,6 +381,29 @@ export function stickerImage(id: string, onLoad?: () => void) {
   return img.complete && img.naturalWidth ? img : null;
 }
 
+/** 自己上傳的貼紙：依素材網址快取 */
+const custom = new Map<string, HTMLImageElement>();
+function customAsset(url: string) {
+  let img = custom.get(url);
+  if (!img) {
+    img = new Image();
+    img.src = url;
+    custom.set(url, img);
+  }
+  return img;
+}
+export function customImage(url: string, onLoad?: () => void) {
+  const img = customAsset(url);
+  if (!img.complete && onLoad && !img.onload) img.onload = onLoad;
+  return img.complete && img.naturalWidth ? img : null;
+}
+export async function prepareCustomStickers(urls: string[], signal?: AbortSignal) {
+  await Promise.all([...new Set(urls)].map((url) => {
+    const img = customAsset(url);
+    return waitForReady(img, ['load'], () => img.complete && img.naturalWidth > 0, () => img.complete && !img.naturalWidth, '貼紙', signal);
+  }));
+}
+
 export async function prepareStickers(ids: string[], signal?: AbortSignal) {
   await Promise.all([...new Set(ids)].map((id) => {
     const img = stickerAsset(id);

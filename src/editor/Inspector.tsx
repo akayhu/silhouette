@@ -898,7 +898,18 @@ function StickerInspector({ id }: { id: string }) {
       <div>
         <Section title="畫面特效" aside={<span className="text-[11px] text-ink-mute">{formatTime(st.start, true)} – {formatTime(st.end, true)}</span>}>
           <div className="mb-3 text-sm font-bold">{screenEffectName(effect.kind)}</div>
-          <Slider label="強度" value={effect.strength} min={10} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(strength) => set({ effect: { ...effect, strength } })} />
+          <div className="space-y-3">
+            <Slider label="強度" value={effect.strength} min={10} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(strength) => set({ effect: { ...effect, strength } })} />
+            <Slider label="淡入" value={Math.round((effect.fadeIn ?? 0) * 10)} min={0} max={20} format={(v) => `${(v / 10).toFixed(1)} 秒`} onStart={checkpoint} onChange={(v) => set({ effect: { ...effect, fadeIn: v / 10 || undefined } })} />
+            <Slider label="淡出" value={Math.round((effect.fadeOut ?? 0) * 10)} min={0} max={20} format={(v) => `${(v / 10).toFixed(1)} 秒`} onStart={checkpoint} onChange={(v) => set({ effect: { ...effect, fadeOut: v / 10 || undefined } })} />
+            {(effect.kind === 'spotlight' || effect.kind === 'magnify') && (
+              <>
+                <Slider label="中心（水平）" value={Math.round((effect.x ?? 0.5) * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ effect: { ...effect, x: v / 100 } })} />
+                <Slider label="中心（垂直）" value={Math.round((effect.y ?? 0.45) * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ effect: { ...effect, y: v / 100 } })} />
+                <Slider label="範圍大小" value={Math.round((effect.size ?? (effect.kind === 'spotlight' ? 0.28 : 0.22)) * 100)} min={8} max={60} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ effect: { ...effect, size: v / 100 } })} />
+              </>
+            )}
+          </div>
           <p className="mt-2 text-[11px] text-ink-mute">在時間軸的貼紙軌拖曳調整時間；按播放看效果。字幕和貼紙不受影響。</p>
         </Section>
         <div className="p-4">

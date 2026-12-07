@@ -10,7 +10,7 @@ import { decodeAudio } from '../../lib/media';
 import { addCard } from '../../lib/cards';
 import { ctaFor, PLATFORMS } from '../../lib/platforms';
 import { DEFAULT_CLIP_FILTER } from '../../lib/filters';
-import { layoutMain, mainDuration, splitMainAt } from '../../lib/timeline';
+import { layoutMain, mainDuration, patchRanges } from '../../lib/timeline';
 import { removeRange } from '../../lib/range';
 import { formatTime } from '../../lib/format';
 import type { ProjectData } from '../../lib/types';
@@ -23,14 +23,6 @@ import { AssistCard as Card } from './AssistCard';
 const chip = (on: boolean) => `rounded-lg px-2.5 py-1 text-[11px] font-bold ${on ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-ink'}`;
 
 /** 把 [a,b] 範圍內的主軌片段改成 patch（會先在邊界切開） */
-function patchRanges(d: ProjectData, ranges: [number, number][], patch: (c: ProjectData['clips'][number]) => ProjectData['clips'][number]): ProjectData {
-  let x = d;
-  for (const [a, b] of ranges) x = splitMainAt(splitMainAt(x, a), b);
-  const placed = layoutMain(x.clips);
-  const ids = new Set(placed.filter((p) => ranges.some(([a, b]) => p.start >= a - 0.05 && p.end <= b + 0.05)).map((p) => p.id));
-  return { ...x, clips: x.clips.map((c) => (ids.has(c.id) ? patch(c) : c)) };
-}
-
 const copyText = async (t: string, ok: () => void) => {
   try {
     await navigator.clipboard.writeText(t);

@@ -126,7 +126,7 @@ test('疑點檢查：重複、疊字、同音字、稀疏', () => {
 });
 
 // ---- 文字剪輯輔助 ----
-import { findPauses, shortenPauses, matchText, findPhrases, findStutters, complement, mergeRanges, speechStats, lineSpeed, seamFades } from '../src/lib/transcriptTools.ts';
+import { findPauses, shortenPauses, matchText, findPhrases, findStutters, complement, mergeRanges, speechStats, lineSpeed } from '../src/lib/transcriptTools.ts';
 const tk = (words) => { let t = 0; return words.map(([text, gap = 0, len = 0.3], i) => { t += gap; const o = { key: `c#${i}`, text, start: t, end: t + len }; t += len; return o; }); };
 
 test('文字剪輯：停頓與縮短', () => {
@@ -171,17 +171,6 @@ test('文字剪輯：語速統計', () => {
   assert.ok(s.pauseSeconds >= 1.4 && s.cpm > 0);
   assert.equal(lineSpeed(tk([['好']])), null);
   assert.equal(lineSpeed(tk([['一', 0, 0.1], ['二', 0, 0.1], ['三', 0, 0.1], ['四', 0, 0.1], ['五', 0, 0.1], ['六', 0, 0.1], ['七', 0, 0.1], ['八', 0, 0.1]])).level, 'fast');
-});
-
-test('文字剪輯：剪接處補音量淡化', () => {
-  const clips = [{ mediaId: 'm', in: 0, out: 3 }, { mediaId: 'm', in: 5, out: 8 }, { mediaId: 'm', in: 8, out: 9 }, { mediaId: 'n', in: 0, out: 2 }];
-  const r = seamFades(clips);
-  assert.equal(r.seams, 1);
-  assert.deepEqual(r.clips[0].volEnv, [{ t: 2.96, v: 1 }, { t: 3, v: 0 }]);
-  assert.deepEqual(r.clips[1].volEnv, [{ t: 5, v: 0 }, { t: 5.04, v: 1 }]);
-  assert.equal(r.clips[2].volEnv, undefined);
-  const pre = [{ mediaId: 'm', in: 0, out: 3, volEnv: [{ t: 0, v: 0.5 }] }, { mediaId: 'm', in: 5, out: 8 }];
-  assert.equal(seamFades(pre).clips[0].volEnv[0].v, 0.5);
 });
 
 // ---- 語音 ----

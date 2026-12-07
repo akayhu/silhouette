@@ -473,7 +473,23 @@ export interface Backdrop {
   dim?: number;
 }
 
+/** 文字剪輯剪掉的一段：保留素材位置與字幕，之後可以單獨救回 */
+export interface CutEntry {
+  id: string;
+  at: number;
+  text: string;
+  duration: number;
+  /** 剪掉處前面、後面那一格在素材裡的位置，救回時用來找原處 */
+  before: { mediaId: string; t: number } | null;
+  after: { mediaId: string; t: number } | null;
+  clips: VideoClip[];
+  /** 字幕時間是相對於剪掉範圍的開頭 */
+  captions: { whole: boolean; words?: CaptionWord[]; caption: Caption }[];
+}
+
 export interface ProjectData {
+  /** 文字剪輯剪掉的紀錄（新的在前） */
+  cutLog?: CutEntry[];
   /** 長素材自動分段出來的片段（列在素材庫裡的來源素材底下，點一下加到時間軸） */
   scenes?: import('./sceneDetect').SceneClip[];
   /** 隱藏的軌道：預覽和匯出都不畫（只有字幕、貼紙、疊加能隱藏） */

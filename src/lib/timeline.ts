@@ -268,6 +268,14 @@ export function splitMainAt(d: ProjectData, t: number): ProjectData {
   return { ...d, clips };
 }
 
+/** 在範圍兩端切開主軌，只改範圍內的片段 */
+export function patchRanges(d: ProjectData, ranges: Range[], patch: (c: VideoClip) => VideoClip): ProjectData {
+  let x = d;
+  for (const [a, b] of ranges) x = splitMainAt(splitMainAt(x, a), b);
+  const ids = new Set(layoutMain(x.clips).filter((p) => ranges.some(([a, b]) => p.start >= a - 0.05 && p.end <= b + 0.05)).map((p) => p.id));
+  return { ...x, clips: x.clips.map((c) => (ids.has(c.id) ? patch(c) : c)) };
+}
+
 export function splitAudioAt(d: ProjectData, id: string, t: number): ProjectData {
   const a = d.audio.find((x) => x.id === id);
   if (!a) return d;

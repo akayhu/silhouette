@@ -38,7 +38,7 @@ export function sliceProject(input: ProjectData, start: number, end: number): Pr
   const from = Math.max(0, start);
   const to = Math.min(total, end);
   // 鎖定只是原專案的編輯保護，新專案不需要；標記和封面都綁在原本的時間點上，也不帶過去
-  const d: ProjectData = { ...input, locks: undefined, markers: [], cover: undefined };
+  const d: ProjectData = { ...input, locks: undefined, markers: [], cover: undefined, cutLog: undefined };
   const ranges: [number, number][] = [];
   if (from > 0) ranges.push([0, from]);
   if (to < total) ranges.push([to, total]);

@@ -125,22 +125,3 @@ export function lineSpeed(toks: Tok[]): { cps: number; level: 'fast' | 'slow' | 
   const cps = Math.round((chars / span) * 10) / 10;
   return { cps, level: cps >= 7 ? 'fast' : cps <= 2.5 ? 'slow' : 'ok' };
 }
-
-export interface SeamClip { mediaId: string; in: number; out: number; volEnv?: { t: number; v: number }[] }
-/**
- * 剪接處補聲音淡化：同一份素材前後兩段、接起來的位置在素材裡不連續，
- * 就在前一段結尾和後一段開頭各補一小段音量斜坡（素材秒數）。已經有音量曲線的片段不動。
- */
-export function seamFades<T extends SeamClip>(clips: T[], dur = 0.04): { clips: T[]; seams: number } {
-  let seams = 0;
-  const out = clips.map((c) => ({ ...c }));
-  for (let i = 0; i + 1 < out.length; i++) {
-    const a = out[i], b = out[i + 1];
-    if (a.mediaId !== b.mediaId || Math.abs(a.out - b.in) < 0.02) continue;
-    let did = false;
-    if (!a.volEnv && a.out - a.in > dur * 3) { a.volEnv = [{ t: a.out - dur, v: 1 }, { t: a.out, v: 0 }]; did = true; }
-    if (!b.volEnv && b.out - b.in > dur * 3) { b.volEnv = [{ t: b.in, v: 0 }, { t: b.in + dur, v: 1 }]; did = true; }
-    if (did) seams++;
-  }
-  return { clips: out, seams };
-}

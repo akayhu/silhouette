@@ -98,6 +98,12 @@ export class Engine {
   /** 預覽比較用：before 顯示沒調色的原圖，split 左邊原圖右邊調色後；匯出時一律是 after */
   lookView: 'after' | 'before' | 'split' = 'after';
   private splitCanvas?: HTMLCanvasElement;
+  /** 比較原圖時要拿掉哪些處理 */
+  private compare: 'filter' | 'beauty' | 'all' = 'filter';
+  /** 正在檢視美肌處理範圍的片段 */
+  private beautyShow: string | null = null;
+  /** 這一格每個片段畫在哪裡（給點畫面取位置用） */
+  private placements = new Map<string, { matrix: DOMMatrix; dw: number; dh: number; crop?: { l: number; t: number; r: number; b: number } }>();
   private raf = 0;
   private clockStartWall = 0;
   /** 錄口白時暫時讓專案聲音靜音（避免被麥克風收進去） */
@@ -147,9 +153,10 @@ export class Engine {
     if (!this.playing) this.render();
   }
 
-  setLookView(view: 'after' | 'before' | 'split') {
-    if (this.lookView === view) return;
+  setLookView(view: 'after' | 'before' | 'split', compare: 'filter' | 'beauty' | 'all' = 'filter') {
+    if (this.lookView === view && this.compare === compare) return;
     this.lookView = view;
+    this.compare = compare;
     if (!this.playing) this.render();
   }
 
@@ -566,7 +573,36 @@ export class Engine {
 
   /** 原圖比較時整個略過調色 */
   private lookOf(f: ClipFilter | undefined, t: number) {
-    return this.lookView === 'before' && !this.offline ? undefined : filterAt(f, t);
+    return this.lookView === 'before' && this.compare !== 'beauty' && !this.offline ? undefined : filterAt(f, t);
+  }
+
+  /** 美肌；比較原圖時略過，檢視處理範圍只在預覽 */
+  private beautified(el: CanvasImageSource, item: PlacedClip | OverlayClip, w: number, h: number): CanvasImageSource {
+    const b = item.beauty;
+    if (!b || (this.lookView === 'before' && this.compare !== 'filter' && !this.offline)) return el;
+    return applyBeauty(el, w, h, b, {
+      time: item.in + (this.time - item.start) * item.speed,
+      person: b.person ? this.cutouts.maskOf(item.id) : undefined,
+      show: !this.offline && this.beautyShow === item.id,
+    });
+  }
+
+  /** 畫布上的點（像素）落在這個片段原始畫面的哪裡（0～1）；沒畫出這個片段或點在外面回傳 null */
+  sourcePointAt(id: string, x: number, y: number): { u: number; v: number } | null {
+    const p = this.placements.get(id);
+    if (!p) return null;
+    const at = p.matrix.inverse().transformPoint({ x, y });
+    const c = p.crop ?? { l: 0, t: 0, r: 0, b: 0 };
+    const nu = at.x / p.dw + 0.5;
+    const nv = at.y / p.dh + 0.5;
+    if (nu < 0 || nu > 1 || nv < 0 || nv > 1) return null;
+    return { u: c.l + nu * (1 - c.l - c.r), v: c.t + nv * (1 - c.t - c.b) };
+  }
+
+  setBeautyShow(id: string | null) {
+    if (this.beautyShow === id) return;
+    this.beautyShow = id;
+    if (!this.playing && !this.offline) this.render();
   }
 
   private paint(): boolean {
@@ -574,6 +610,7 @@ export class Engine {
     const { ctx, canvas } = this;
     const W = canvas.width;
     const H = canvas.height;
+    this.placements.clear();
     const active = activeClips(this.placed, this.time);
     const sources = active.map((c) => this.frameSource(c));
     // 影片還在跳轉時保留上一格畫面，避免閃白
@@ -723,7 +760,7 @@ export class Engine {
     overlaySources: ({ el: CanvasImageSource } | null)[],
   ) {
     return [...clips.map((c, i) => [c, sources[i]] as const), ...overlays.map((o, i) => [o, overlaySources[i]] as const)].flatMap(([item, source]) => {
-      if (!item.cutout || !source) return [];
+      if (!(item.cutout || (item.beauty?.person && isBeautyOn(item.beauty))) || !source) return [];
       const frame = this.offline ? this.time : ((source.el as Partial<HTMLVideoElement>).currentTime ?? 0);
       return [{ id: item.id, source: source.el, key: `${item.mediaId}:${frame.toFixed(3)}` }];
     });
@@ -745,7 +782,7 @@ export class Engine {
       el = applyErase(source.el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), regions);
     }
     // 美肌：在 GPU 上處理，尺寸同去浮水印（不超過原始解析度）
-    if (isBeautyOn(clip.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.beauty!);
+    el = this.beautified(el, clip, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))));
     if (clip.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), clip.chroma);
     if (clip.cutout) el = this.cutouts.apply(clip.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), normalizeFix(clip.cutoutFix));
     const flt = this.lookOf(clip.filter, clip.in + (this.time - clip.start) * clip.speed);
@@ -810,6 +847,7 @@ export class Engine {
       ctx.drawImage(bokeh, ...sourceRect(bokeh, tf.crop), -dw * 0.52, -dh * 0.52, dw * 1.04, dh * 1.04);
       ctx.restore();
     }
+    this.placements.set(clip.id, { matrix: ctx.getTransform(), dw, dh, crop: tf.crop });
     if (mask) ctx.drawImage(maskedLayer(el, from, dw, dh, mask), -dw / 2, -dh / 2, dw, dh);
     else ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();
@@ -857,7 +895,7 @@ export class Engine {
     if (regions?.length && !this.bypassErase) {
       el = applyErase(source.el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), regions);
     }
-    if (isBeautyOn(o.beauty)) el = applyBeauty(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.beauty!);
+    el = this.beautified(el, o, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))));
     if (o.chroma) el = applyChroma(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), o.chroma);
     if (o.cutout) el = this.cutouts.apply(o.id, el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), normalizeFix(o.cutoutFix));
     const oflt = this.lookOf(o.filter, o.in + (this.time - o.start) * o.speed);
@@ -909,6 +947,7 @@ export class Engine {
         ctx.clip();
       }
     }
+    this.placements.set(o.id, { matrix: ctx.getTransform(), dw, dh, crop: tf.crop });
     if (mask) ctx.drawImage(maskedLayer(el, from, dw, dh, mask), -dw / 2, -dh / 2, dw, dh);
     else ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();

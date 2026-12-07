@@ -46,13 +46,13 @@ function tryProps(clipId: string, filter: ClipFilter) {
   };
 }
 
-export function CompareBar() {
+export function CompareBar({ target = 'filter' }: { target?: 'filter' | 'beauty' }) {
   const view = useEditor((s) => s.lookView);
   const setLook = useEditor((s) => s.setLook);
   const hold = (on: boolean) => {
     const now = useEditor.getState().lookView;
-    if (on && now !== 'before') setLook({ lookView: 'before' });
-    else if (!on && now === 'before') setLook({ lookView: 'after', eyedrop: null });
+    if (on && now !== 'before') setLook({ lookView: 'before', compare: target });
+    else if (!on && now === 'before') setLook({ lookView: 'after', pickMode: null });
   };
   const holdKey = (e: React.KeyboardEvent, on: boolean) => {
     if (e.key !== ' ' && e.key !== 'Enter') return;
@@ -78,7 +78,7 @@ export function CompareBar() {
       <button
         className={`flex items-center justify-center gap-1.5 rounded-xl border-2 py-1.5 text-xs font-bold ${view === 'split' ? 'border-brand bg-brand-soft/40 text-brand' : 'border-line text-ink-soft'}`}
         aria-pressed={view === 'split'}
-        onClick={() => setLook({ lookView: view === 'split' ? 'after' : 'split', eyedrop: null })}
+        onClick={() => setLook({ lookView: view === 'split' ? 'after' : 'split', compare: target, pickMode: null })}
       >
         <Columns2 className="size-3.5" /> 左右對比
       </button>
@@ -260,7 +260,7 @@ interface Finding {
 /** 白平衡吸管，以及整支影片的曝光與偏色檢查 */
 export function ColorFixSection({ clipId }: { clipId: string }) {
   const toast = useToast();
-  const eyedrop = useEditor((s) => s.eyedrop);
+  const eyedrop = useEditor((s) => s.pickMode?.kind === 'white');
   const setLook = useEditor((s) => s.setLook);
   const [found, setFound] = useState<Finding[] | null>(null);
   const [skip, setSkip] = useState<string[]>([]);
@@ -314,7 +314,7 @@ export function ColorFixSection({ clipId }: { clipId: string }) {
         size="sm"
         className="mt-2 w-full"
         aria-pressed={!!eyedrop}
-        onClick={() => setLook(eyedrop ? { eyedrop: null, lookView: 'after' } : { eyedrop: clipId, lookView: 'before' })}
+        onClick={() => setLook(eyedrop ? { pickMode: null, lookView: 'after' } : { pickMode: { kind: 'white', id: clipId }, compare: 'filter', lookView: 'before' })}
       >
         <Pipette className="size-3.5" /> {eyedrop ? '取消吸管' : '點一下畫面上該是白色的地方'}
       </Button>
@@ -348,11 +348,12 @@ export function ColorFixSection({ clipId }: { clipId: string }) {
   );
 }
 
-/** 離開濾鏡面板或換片段時，把試套、對比、吸管收掉 */
+/** 離開濾鏡、美肌面板或換片段時，把試套、對比、吸管收掉 */
 export function useResetLook(clipId: string | undefined) {
-  useEffect(() => () => useEditor.getState().setLook({ tryLook: null, lookView: 'after', eyedrop: null }), []);
+  useEffect(() => () => useEditor.getState().setLook({ tryLook: null, lookView: 'after', pickMode: null, beautyShow: null }), []);
   useEffect(() => {
-    const { eyedrop, setLook } = useEditor.getState();
-    if (eyedrop && eyedrop !== clipId) setLook({ eyedrop: null, lookView: 'after' });
+    const { pickMode, beautyShow, setLook } = useEditor.getState();
+    if (pickMode && pickMode.id !== clipId) setLook({ pickMode: null, lookView: 'after' });
+    if (beautyShow && beautyShow !== clipId) setLook({ beautyShow: null });
   }, [clipId]);
 }

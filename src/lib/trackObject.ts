@@ -30,31 +30,8 @@ function placementAt(clip: PlacedClip, mediaW: number, mediaH: number, sourceTim
   return { cx: r.cx, cy: r.cy, dw: r.dw, dh: r.dh, rotation: tf.rotation, flipX: tf.flipX, flipY: tf.flipY, crop: { l: c.l, t: c.t, r: c.r, b: c.b } };
 }
 
-export interface TrackRequest {
-  media: MediaItem;
-  /** 播放頭所在的主軌片段 */
-  clip: PlacedClip;
-  sticker: StickerItem;
-  /** 播放頭時間（時間軸秒數）：貼紙這一刻蓋住的地方就是要追蹤的物體 */
-  time: number;
-  aspect: Parameters<typeof aspectSize>[0];
-  size: TrackSize;
-}
-
-/**
- * 從播放頭那一刻往後和往前追蹤，只追蹤這一個主軌片段和貼紙重疊的時間。
- * 回傳的位置已經換算成畫布位置（考慮片段縮放、位置、旋轉、翻轉、裁切和關鍵影格）。
- */
-export async function trackSticker(req: TrackRequest, onProgress?: (p: number) => void, signal?: AbortSignal): Promise<Track> {
-  const { media, clip, sticker, time } = req;
-  const { width: W, height: H } = aspectSize(req.aspect, 540);
-  const lo = Math.max(sticker.start, clip.start, time - TRACK_MAX_SECONDS);
-  const hi = Math.min(sticker.end, clip.end, time + TRACK_MAX_SECONDS);
-  if (time < lo || time >= hi) throw new Error('播放頭要在貼紙的時間範圍內，而且下面要有主軌影片');
-  const before = Math.floor((time - lo) * TRACK_FPS);
-  const after = Math.max(1, Math.floor((hi - time) * TRACK_FPS));
-  const times = Array.from({ length: before + after + 1 }, (_, i) => time + (i - before) / TRACK_FPS);
-  const sourceTime = (t: number) => clip.in + (t - clip.start) * clip.speed;
+/** 解出素材在這些秒數的灰階小畫格，給樣板比對用 */
+export async function grayFrames(media: MediaItem, stamps: number[], onProgress?: (p: number) => void, signal?: AbortSignal) {
   const blob = blobForUrl(media.proxy ?? media.url) ?? blobForUrl(media.url);
   if (!blob) throw new Error('找不到素材檔案，請先重新提供素材');
 
@@ -68,7 +45,6 @@ export async function trackSticker(req: TrackRequest, onProgress?: (p: number) =
     const sink = new CanvasSink(track, { width: FRAME_WIDTH, fit: 'fill', poolSize: 2 });
     const scratch = document.createElement('canvas');
     let i = 0;
-    const stamps = times.map((t) => Math.max(0, sourceTime(t)));
     for await (const frame of sink.canvasesAtTimestamps(stamps)) {
       signal?.throwIfAborted();
       if (!frame) {
@@ -95,7 +71,36 @@ export async function trackSticker(req: TrackRequest, onProgress?: (p: number) =
   } finally {
     input.dispose();
   }
-  if (!fw || !fh || grays.length !== times.length) throw new Error('讀不到影片畫面');
+  if (!fw || !fh || grays.length !== stamps.length) throw new Error('讀不到影片畫面');
+  return { grays, fw, fh };
+}
+
+export interface TrackRequest {
+  media: MediaItem;
+  /** 播放頭所在的主軌片段 */
+  clip: PlacedClip;
+  sticker: StickerItem;
+  /** 播放頭時間（時間軸秒數）：貼紙這一刻蓋住的地方就是要追蹤的物體 */
+  time: number;
+  aspect: Parameters<typeof aspectSize>[0];
+  size: TrackSize;
+}
+
+/**
+ * 從播放頭那一刻往後和往前追蹤，只追蹤這一個主軌片段和貼紙重疊的時間。
+ * 回傳的位置已經換算成畫布位置（考慮片段縮放、位置、旋轉、翻轉、裁切和關鍵影格）。
+ */
+export async function trackSticker(req: TrackRequest, onProgress?: (p: number) => void, signal?: AbortSignal): Promise<Track> {
+  const { media, clip, sticker, time } = req;
+  const { width: W, height: H } = aspectSize(req.aspect, 540);
+  const lo = Math.max(sticker.start, clip.start, time - TRACK_MAX_SECONDS);
+  const hi = Math.min(sticker.end, clip.end, time + TRACK_MAX_SECONDS);
+  if (time < lo || time >= hi) throw new Error('播放頭要在貼紙的時間範圍內，而且下面要有主軌影片');
+  const before = Math.floor((time - lo) * TRACK_FPS);
+  const after = Math.max(1, Math.floor((hi - time) * TRACK_FPS));
+  const times = Array.from({ length: before + after + 1 }, (_, i) => time + (i - before) / TRACK_FPS);
+  const sourceTime = (t: number) => clip.in + (t - clip.start) * clip.speed;
+  const { grays, fw, fh } = await grayFrames(media, times.map((t) => Math.max(0, sourceTime(t))), onProgress, signal);
 
   // 起點：貼紙這一刻的中心，換算成原始畫面上的位置
   const mw = media.width ?? fw;

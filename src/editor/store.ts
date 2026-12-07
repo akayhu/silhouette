@@ -30,8 +30,11 @@ interface EditorState {
   /** 濾鏡面板的暫時預覽，不會存進專案：滑過試套、原圖比較、白平衡取色 */
   tryLook: { id: string; filter: ClipFilter } | null;
   lookView: 'after' | 'before' | 'split';
-  eyedrop: string | null;
-  setLook: (patch: Partial<{ tryLook: { id: string; filter: ClipFilter } | null; lookView: 'after' | 'before' | 'split'; eyedrop: string | null }>) => void;
+  /** 等使用者在畫面上點一下：白平衡、取膚色、點痘痘（r 是半徑，相對畫面寬） */
+  pickMode: { kind: 'white' | 'skin' | 'spot'; id: string; r?: number } | null;
+  compare: 'filter' | 'beauty' | 'all';
+  beautyShow: string | null;
+  setLook: (patch: Partial<Pick<EditorState, 'tryLook' | 'lookView' | 'pickMode' | 'compare' | 'beautyShow'>>) => void;
   /** 選中的轉場接點：轉場套用在這個片段（和它前一段之間） */
   junction: string | null;
   setJunction: (clipId: string | null) => void;
@@ -90,7 +93,9 @@ export const useEditor = create<EditorState>((set, get) => ({
   setEraseEdit: (eraseEdit) => set({ eraseEdit }),
   tryLook: null,
   lookView: 'after',
-  eyedrop: null,
+  pickMode: null,
+  compare: 'filter',
+  beautyShow: null,
   setLook: (patch) => set(patch),
   junction: null,
   setJunction: (junction) => set({ junction }),
@@ -111,7 +116,8 @@ export const useEditor = create<EditorState>((set, get) => ({
       eraseEdit: null,
       tryLook: null,
       lookView: 'after',
-      eyedrop: null,
+      pickMode: null,
+      beautyShow: null,
       junction: null,
       save: 'saved',
     }),

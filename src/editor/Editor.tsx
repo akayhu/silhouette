@@ -138,6 +138,8 @@ export default function Editor() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tryLook = useEditor((s) => s.tryLook);
   const lookView = useEditor((s) => s.lookView);
+  const compare = useEditor((s) => s.compare);
+  const beautyShow = useEditor((s) => s.beautyShow);
   const engineRef = useRef<Engine | null>(null);
   const persistence = useProjectPersistence(user?.id, id, () => useEditor.getState().data.cover?.thumb ?? thumbnail(canvasRef.current));
   const projectLoaded = useEditor((s) => s.projectId === id);
@@ -200,7 +202,9 @@ export default function Editor() {
     engineRef.current?.setData(tryLook ? { ...data, clips: swap(data.clips), overlays: swap(data.overlays) } : data);
   }, [data, layout.mode, previewSide, tryLook]);
 
-  useEffect(() => engineRef.current?.setLookView(lookView), [lookView]);
+  useEffect(() => engineRef.current?.setLookView(lookView, compare), [lookView, compare]);
+  useEffect(() => engineRef.current?.setBeautyShow(beautyShow), [beautyShow]);
+  const sourcePointAt = useCallback((id: string, x: number, y: number) => engineRef.current?.sourcePointAt(id, x, y) ?? null, []);
 
   const togglePlay = useCallback(() => {
     const engine = engineRef.current;
@@ -635,7 +639,7 @@ export default function Editor() {
       onReset={() => setLayout({ preview: LAYOUT_DEFAULT().preview })}
     />
   );
-  const previewPanel = <Preview width={layout.preview} canvasRef={canvasRef} togglePlay={togglePlay} seek={seek} loading={!loaded} />;
+  const previewPanel = <Preview width={layout.preview} sourcePointAt={sourcePointAt} canvasRef={canvasRef} togglePlay={togglePlay} seek={seek} loading={!loaded} />;
   const timelineSplit = (
     <Splitter
       direction="row"

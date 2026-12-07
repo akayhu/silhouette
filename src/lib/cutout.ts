@@ -65,6 +65,11 @@ export class CutoutMasks {
     return entry.busy;
   }
 
+  /** 目前算好的人物遮罩（alpha 是人的程度） */
+  maskOf(id: string) {
+    return this.entries.get(id)?.mask;
+  }
+
   /** 強制下一次重算（匯出時每一格都要對得上） */
   async exact(id: string, source: CanvasImageSource, key: string) {
     await this.entries.get(id)?.busy;

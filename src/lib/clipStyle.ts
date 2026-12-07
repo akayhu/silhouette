@@ -1,5 +1,6 @@
+import { copyBeauty } from './beautyTools.ts';
 /** 複製、貼上「屬性」：把一個片段的外觀（濾鏡、位置大小、美肌、去背、遮罩、動畫…）套到其他片段 */
-import type { ProjectData } from './types';
+import type { ClipBeauty, ProjectData } from './types';
 
 export type StyleKind = 'clip' | 'overlay';
 export interface CopiedStyle {
@@ -36,6 +37,8 @@ export function pasteStyle(d: ProjectData, style: CopiedStyle, targets: { type: 
       const next: Record<string, unknown> = { ...c };
       for (const key of styleKeys(style.kind, kind)) {
         if (style.values[key] === undefined) delete next[key];
+        // 痘痘位置和取樣膚色是來源素材專屬的，不貼過去
+        else if (key === 'beauty') next[key] = copyBeauty(structuredClone(style.values[key]) as ClipBeauty, (c as { beauty?: ClipBeauty }).beauty);
         else next[key] = structuredClone(style.values[key]);
       }
       return next as unknown as T;

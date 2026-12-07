@@ -180,6 +180,35 @@ export interface ClipBeauty {
   smooth: number;
   whiten: number;
   rosy: number;
+  /** 磨皮後加回的細紋理 */
+  texture?: number;
+  /** 膚色冷暖（-50～50） */
+  warm?: number;
+  /** 偏黃（負）↔ 偏粉（正），-50～50 */
+  blush?: number;
+  /** 古銅 */
+  tan?: number;
+  /** 臉部補光：只提亮暗部 */
+  fill?: number;
+  /** 去油光 */
+  matte?: number;
+  /** 只修人像（用人物分割，背景不動） */
+  person?: boolean;
+  /** 點畫面取到的膚色色度（0～1 的 Cb、Cr） */
+  skinAt?: [number, number];
+  spots?: BeautySpot[];
+}
+
+/** 要修掉的痘痘：u、v 是原始畫面上的位置（0～1），r 是半徑（相對畫面寬） */
+export interface BeautySpot {
+  id: string;
+  u: number;
+  v: number;
+  r: number;
+  /** 點下去那一刻的素材秒數（追蹤從這裡開始） */
+  at: number;
+  /** 追蹤結果：t 是素材秒數 */
+  points?: { t: number; u: number; v: number }[];
 }
 
 /** 降噪：0–100，0 代表不處理（見 lib/denoise.ts） */

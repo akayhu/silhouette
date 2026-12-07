@@ -12,6 +12,9 @@ import { useEditor } from './store';
 import { DEFAULT_CLIP_FILTER, type ClipFilter } from '../lib/filters';
 import { whiteBalance } from '../lib/lookTools';
 import { useToast } from '../components/ui';
+import { MAX_SPOTS, skinChroma } from '../lib/beautyTools';
+import { uid } from '../lib/format';
+import type { ClipBeauty } from '../lib/types';
 import { IconBtn } from './Editor';
 import { nextSide, PREVIEW_SIDES, usePreviewQuality } from './previewQuality';
 import { ScopesPanel } from './ScopesPanel';
@@ -26,15 +29,17 @@ export function Preview({
   togglePlay,
   seek,
   loading,
+  sourcePointAt,
 }: {
   width: number;
   canvasRef: RefObject<HTMLCanvasElement | null>;
   togglePlay: () => void;
   seek: (t: number) => void;
   loading: boolean;
+  sourcePointAt: (id: string, x: number, y: number) => { u: number; v: number } | null;
 }) {
   const toast = useToast();
-  const eyedrop = useEditor((x) => x.eyedrop);
+  const picking = useEditor((x) => !!x.pickMode);
   const time = useEditor((s) => s.time);
   const playing = useEditor((s) => s.playing);
   const duration = useEditor((s) => s.data.duration);
@@ -193,21 +198,44 @@ export function Preview({
   };
 
   // 在預覽上拖曳：移動播放頭所在片段的畫面位置；沒有移動就當作點擊播放／暫停
-  // 白平衡取色：畫面此時顯示原圖，直接讀點到的像素
+  // 在畫面上點一下：白平衡和取膚色讀像素（此時顯示原圖），點痘痘換算成素材上的位置
   const pickColor = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const { eyedrop, setLook, commit } = useEditor.getState();
-    if (!eyedrop) return false;
+    const { pickMode, setLook, commit } = useEditor.getState();
+    if (!pickMode) return false;
+    const target = pickMode.id;
     const canvas = e.currentTarget;
     const rect = canvas.getBoundingClientRect();
     const x = Math.round(((e.clientX - rect.left) / rect.width) * canvas.width);
     const y = Math.round(((e.clientY - rect.top) / rect.height) * canvas.height);
+    if (pickMode.kind === 'spot') {
+      const at = sourcePointAt(target, x, y);
+      if (!at) return toast('請點在目前這個片段的畫面上', 'info'), true;
+      const { data, time } = useEditor.getState();
+      const item = layoutMain(data.clips).find((c) => c.id === target) ?? data.overlays.find((o) => o.id === target);
+      if (!item) return true;
+      const spot = { id: uid(), u: at.u, v: at.v, r: pickMode.r ?? 0.018, at: item.in + (time - item.start) * item.speed };
+      const add = <T extends { id: string; beauty?: ClipBeauty }>(list: T[]) =>
+        list.map((c) => (c.id === target ? { ...c, beauty: { smooth: 0, whiten: 0, rosy: 0, ...c.beauty, spots: [...(c.beauty?.spots ?? []), spot].slice(-MAX_SPOTS) } } : c));
+      commit((data) => ({ ...data, clips: add(data.clips), overlays: add(data.overlays) }));
+      return true;
+    }
     // 取 5×5 平均，避免剛好點到雜點
     const d = canvas.getContext('2d')!.getImageData(Math.max(0, x - 2), Math.max(0, y - 2), 5, 5).data;
     const rgb = [0, 1, 2].map((k) => d.reduce((n, v, i) => (i % 4 === k ? n + v : n), 0) / (d.length / 4)) as [number, number, number];
-    setLook({ eyedrop: null, lookView: 'after' });
+    setLook({ pickMode: null, lookView: 'after' });
+    if (pickMode.kind === 'skin') {
+      const skinAt = skinChroma(rgb);
+      if (!skinAt) return toast('這個點不像皮膚，換臉頰或額頭試試', 'info'), true;
+      const take = <T extends { id: string; beauty?: ClipBeauty }>(list: T[]) =>
+        list.map((c) => (c.id === target ? { ...c, beauty: { smooth: 0, whiten: 0, rosy: 0, ...c.beauty, skinAt } } : c));
+      commit((data) => ({ ...data, clips: take(data.clips), overlays: take(data.overlays) }));
+      setLook({ beautyShow: target });
+      toast('已用這個膚色判斷範圍，綠色就是會處理的地方', 'success');
+      return true;
+    }
     const apply = <T extends { id: string; filter?: ClipFilter }>(list: T[]) =>
       list.map((c) => {
-        if (c.id !== eyedrop) return c;
+        if (c.id !== target) return c;
         const curves = whiteBalance(rgb, c.filter?.curves);
         return curves ? { ...c, filter: { ...DEFAULT_CLIP_FILTER, ...c.filter, curves } } : c;
       });
@@ -330,7 +358,7 @@ export function Preview({
             onDoubleClick={() => setZoom(1)}
             title={zoom !== 1 ? '按住 ⌘／Ctrl 滾動可縮放；雙擊還原' : '按住 ⌘／Ctrl 滾動可縮放預覽'}
           >
-            <canvas ref={canvasRef} className={`block h-full w-full touch-none ${eyedrop ? 'cursor-crosshair' : 'cursor-move'}`} onPointerDown={dragFrame} />
+            <canvas ref={canvasRef} className={`block h-full w-full touch-none ${picking ? 'cursor-crosshair' : 'cursor-move'}`} onPointerDown={dragFrame} />
             {showGuides && <GuidesOverlay />}
             {showVertical && <CenterLine axis="vertical" />}
             {showHorizontal && <CenterLine axis="horizontal" />}

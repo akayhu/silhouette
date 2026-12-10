@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useProxyJobs } from '../../lib/proxy';
-import { findDuplicate } from '../../lib/mediaOrganize';
+import { planRelink, unreadableHint, type RelinkGuess } from '../../lib/mediaFiles';
+import { placeMain } from '../../lib/mediaPlace';
+import { audioPeaks } from '../../lib/media';
+import { importOrReuse, withBusy } from '../mediaImport';
+import { FreeSpaceDialog } from './FreeSpaceDialog';
 import { builtinOf } from '../../lib/builtinMedia';
 import { isMissing, isOnServer, moveToDevice, relinkFiles, saveLocalFile, storageUsage } from '../../lib/localMedia';
-import { AlertTriangle, Camera, FolderUp, HardDrive, ImageIcon, Layers, Loader2, Palette, Sparkles, Square, UploadCloud, Video } from 'lucide-react';
+import { AlertTriangle, Camera, FolderUp, HardDrive, ImageIcon, Layers, Palette, Sparkles, Square, UploadCloud, Video } from 'lucide-react';
 import { formatTime, uid } from '../../lib/format';
 import { kindOf, probe, videoPoster } from '../../lib/media';
-import type { MediaItem, ProjectData } from '../../lib/types';
+import type { MediaItem, ProjectData, VideoClip } from '../../lib/types';
 import { Button, Modal, ProBadge, notify, useToast, useUpgrade } from '../../components/ui';
 import { convertAnimatedGif, isGifFile } from '../../lib/gifImport';
 import { useAuth } from '../../lib/auth';
@@ -51,11 +55,7 @@ export function addToTimeline(m: MediaItem, at?: number, range?: { in: number; o
   }
 }
 
-/** 疊加到主軌上方：從播放頭開始，找沒被佔用的最低層；佔滿就往上疊一層 */
-export function addToOverlay(m: MediaItem, at?: number, range?: { in: number; out: number }) {
-  if (!ensureUnlocked('overlay')) return;
-  const { commit, time: playhead, select, data } = useEditor.getState();
-  const time = at ?? playhead;
+function overlayItem(data: ProjectData, m: MediaItem, time: number, range?: { in: number; out: number }) {
   const len = m.kind === 'image' ? 3 : range ? range.out - range.in : m.duration;
   const lane = freeOverlayLane(data.overlays, time, time + len);
   // 每往上一層位置稍微錯開，疊起來看得出層次
@@ -63,7 +63,7 @@ export function addToOverlay(m: MediaItem, at?: number, range?: { in: number; ou
   // 內建的特效素材（顆粒、光斑、漏光…）整個蓋滿畫面，並套上適合的混合模式
   const fx = builtinOf(m.builtin);
   const full = fx?.group === '特效';
-  const item = {
+  return {
     id: uid(),
     mediaId: m.id,
     start: time,
@@ -76,15 +76,76 @@ export function addToOverlay(m: MediaItem, at?: number, range?: { in: number; ou
     ...(fx?.blend ? { blend: fx.blend } : {}),
     transform: full ? { x: 0, y: 0, scale: 1, rotation: 0, fit: 'cover' as const } : { ...DEFAULT_OVERLAY_TRANSFORM, x: 0.18 - offset, y: -0.22 + offset },
   };
+}
+
+/** 疊加到主軌上方：從播放頭開始，找沒被佔用的最低層；佔滿就往上疊一層 */
+export function addToOverlay(m: MediaItem, at?: number, range?: { in: number; out: number }) {
+  if (!ensureUnlocked('overlay')) return;
+  const { commit, time: playhead, select, data } = useEditor.getState();
+  const item = overlayItem(data, m, at ?? playhead, range);
   commit((d) => ({ ...d, overlays: [...d.overlays, item] }));
   select({ type: 'overlay', id: item.id });
+}
+
+/**
+ * 一次放幾個素材，依清單順序接在一起，算一個復原步驟。
+ * overlay：疊加軌；否則影片圖片進主軌（playhead 會切開中間的片段，drop 插在片段交界），音訊進音訊軌。
+ */
+export function placeAt(items: MediaItem[], at: number, how: 'playhead' | 'drop' | 'overlay') {
+  const visual = items.filter((m) => m.kind !== 'audio');
+  const sounds = items.filter((m) => m.kind === 'audio');
+  if (visual.length && !ensureUnlocked(how === 'overlay' ? 'overlay' : 'main')) return false;
+  if (sounds.some((m) => !ensureUnlocked(`audio-${audioCategoryOf(m)}`))) return false;
+  useEditor.getState().commit((d) => {
+    let next = d;
+    if (how === 'overlay') {
+      let t = at;
+      for (const m of visual) {
+        const item = overlayItem(next, m, t);
+        next = { ...next, overlays: [...next.overlays, item] };
+        t += item.out - item.in;
+      }
+    } else {
+      const clips: VideoClip[] = visual.map((m) => ({ id: uid(), mediaId: m.id, in: 0, out: m.duration, speed: 1, volume: 1 }));
+      next = placeMain(next, clips, at, how);
+    }
+    let t = at;
+    for (const m of sounds) {
+      next = { ...next, audio: [...next.audio, { id: uid(), mediaId: m.id, start: t, in: 0, out: m.duration, volume: 1 }] };
+      t += m.duration;
+    }
+    return next;
+  });
+  return true;
+}
+
+/** 拖放或貼上的檔案：加進素材庫並放上時間軸。沒有指定位置時，影片圖片接在主軌最後、音訊放在播放頭 */
+export async function importAndPlace(files: { file: File; folder?: string | null }[], at?: { time: number; overlay: boolean }) {
+  const items: MediaItem[] = [];
+  for (const { file, folder } of files) {
+    try {
+      const { media, reused } = await importOrReuse(file, importMediaFile);
+      if (folder && !reused) useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === media.id ? { ...x, folder } : x)) }));
+      items.push(media);
+    } catch (error) {
+      notify((error as Error).message, 'error');
+    }
+  }
+  if (!items.length) return;
+  if (at) placeAt(items, at.time, at.overlay ? 'overlay' : 'drop');
+  else items.forEach((m) => addToTimeline(m));
+  notify(`已加入 ${items.length} 個素材到時間軸`, 'success');
 }
 
 /**
  * 加入一個素材檔：讀出長度與縮圖、存到這台裝置（本機優先），加進素材庫。
  * 素材面板與首次使用引導共用；不放上時間軸，由呼叫端決定。
  */
-export async function importMediaFile(original: File): Promise<MediaItem> {
+export function importMediaFile(original: File): Promise<MediaItem> {
+  return withBusy(original.name, () => addFileToLibrary(original));
+}
+
+async function addFileToLibrary(original: File): Promise<MediaItem> {
   // 動態 GIF 先在這台電腦轉成影片，才能在時間軸上播放和匯出；轉不了就當一般圖片
   let file = original;
   if (isGifFile(original)) {
@@ -95,14 +156,17 @@ export async function importMediaFile(original: File): Promise<MediaItem> {
     }
   }
   const kind = kindOf(file);
-  if (!kind) throw new Error(`不支援的檔案：${file.name}`);
+  if (!kind) throw new Error(unreadableHint(file.name, file.type));
   const preview = URL.createObjectURL(file);
   try {
-    const meta = await probe(preview, kind);
+    const meta = await probe(preview, kind).catch(() => {
+      throw new Error(unreadableHint(file.name, file.type));
+    });
+    const peaks = kind === 'audio' && file.size < 60 * 1024 * 1024 ? await audioPeaks(file) : undefined;
     const thumb = kind === 'video' ? await videoPoster(preview) : kind === 'image' ? await imageThumb(preview) : undefined;
     const id = uid();
     const { url, local } = await saveLocalFile(id, file, file.name);
-    const m: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind, url, origin: 'upload', thumb, local, added: Date.now(), taken: original.lastModified || undefined, ...meta };
+    const m: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind, url, origin: 'upload', thumb, local, added: Date.now(), taken: original.lastModified || undefined, ...(peaks ? { peaks } : {}), ...meta };
     useEditor.getState().commit((d) => ({ ...d, media: [...d.media, m] }));
     return m;
   } finally {
@@ -115,7 +179,6 @@ export function MediaPanel() {
   const projectId = useEditor((s) => s.projectId)!;
   const media = useEditor((s) => s.data.media);
   const images = useMemo(() => media.filter((m) => m.kind === 'image'), [media]);
-  const [uploading, setUploading] = useState<{ name: string }[]>([]);
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const toast = useToast();
@@ -145,42 +208,24 @@ export function MediaPanel() {
     void addFiles(list, autoEdit);
   };
 
-  const [dupAsk, setDupAsk] = useState<{ name: string; resolve: (v: 'reuse' | 'add') => void } | null>(null);
-  const askDuplicate = (name: string) => new Promise<'reuse' | 'add'>((resolve) => setDupAsk({ name, resolve }));
-  const answerDup = (v: 'reuse' | 'add') => {
-    dupAsk?.resolve(v);
-    setDupAsk(null);
-  };
-
   const addFiles = async (files: File[], autoEdit: boolean) => {
     for (const file of files) {
-      const kind = kindOf(file);
-      if (!kind) {
-        toast(`不支援的檔案：${file.name}`, 'error');
-        continue;
-      }
-      // 同一個檔案（檔名和大小一樣）已經在素材庫了：問要沿用還是再加一份
-      const dup = findDuplicate(useEditor.getState().data.media, { name: file.name, size: file.size });
-      if (dup && (await askDuplicate(file.name)) === 'reuse') {
-        if (useEditor.getState().data.clips.length === 0 && kind !== 'audio') addToTimeline(dup);
-        toast(`沿用素材庫裡的「${dup.name}」`, 'info');
-        continue;
-      }
-      const item = { name: file.name };
-      setUploading((u) => [...u, item]);
       try {
-        const first = useEditor.getState().data.clips.length === 0 && kind !== 'audio';
-        const m = await importMediaFile(file);
+        const first = useEditor.getState().data.clips.length === 0 && kindOf(file) !== 'audio';
+        const { media: m, reused } = await importOrReuse(file, importMediaFile);
         const folder = folderOf.current.get(file);
         folderOf.current.delete(file);
+        if (reused) {
+          if (first) addToTimeline(m);
+          toast(`沿用素材庫裡的「${m.name}」`, 'info');
+          continue;
+        }
         if (folder) useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === m.id ? { ...x, folder } : x)) }));
         // 影片交給自動剪輯，分析完讓使用者選版本後才放上時間軸
-        if (kind === 'video' && autoEdit) useAutoEdit.getState().enqueue(m);
+        if (m.kind === 'video' && autoEdit) useAutoEdit.getState().enqueue(m);
         else if (first) addToTimeline(m);
       } catch (err) {
         toast((err as Error).message, 'error');
-      } finally {
-        setUploading((u) => u.filter((x) => x !== item));
       }
     }
   };
@@ -188,21 +233,41 @@ export function MediaPanel() {
   const missing = media.filter(isMissing);
   const relinkInput = useRef<HTMLInputElement>(null);
   const [relinking, setRelinking] = useState(false);
-  const relink = async (files: FileList) => {
+  /** 只有大小或檔名其中一項對得上的，等使用者確認 */
+  const [guesses, setGuesses] = useState<{ pairs: (RelinkGuess & { picked: boolean })[]; files: File[] } | null>(null);
+  const apply = async (pairs: { id: string; file: File }[]) => {
+    const found = await relinkFiles(pairs);
+    patchMedia(new Map(found.map((f) => [f.id, { url: f.url, local: f.local }])));
+    return found.length;
+  };
+  const report = (found: number) => {
+    const left = useEditor.getState().data.media.filter(isMissing).length;
+    toast(found ? `已找回 ${found} 個素材${left ? `，還有 ${left} 個沒配對到` : ''}` : '選的檔案和找不到的素材對不上，請確認是原本的檔案', found && !left ? 'success' : 'info');
+  };
+  const relink = async (list: FileList) => {
     setRelinking(true);
     try {
-      const found = await relinkFiles(useEditor.getState().data.media, Array.from(files));
-      if (found.length) {
-        patchMedia(new Map(found.map((f) => [f.id, { url: f.url }])));
-      }
-      const left = missing.length - found.length;
-      toast(found.length ? `已找回 ${found.length} 個素材${left ? `，還有 ${left} 個沒配對到` : ''}` : '選的檔案和找不到的素材對不上，請確認是原本的檔案', found.length && !left ? 'success' : 'info');
+      const files = Array.from(list);
+      const plan = planRelink(useEditor.getState().data.media.filter(isMissing) as (MediaItem & { local: NonNullable<MediaItem['local']> })[], files);
+      const found = await apply(plan.sure.map((p) => ({ id: p.id, file: files[p.file] })));
+      if (plan.unsure.length) setGuesses({ pairs: plan.unsure.map((p) => ({ ...p, picked: p.why === 'renamed' })), files });
+      if (found || !plan.unsure.length) report(found);
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
       setRelinking(false);
     }
   };
+  const confirmGuesses = async () => {
+    const g = guesses!;
+    setGuesses(null);
+    try {
+      report(await apply(g.pairs.filter((p) => p.picked).map((p) => ({ id: p.id, file: g.files[p.file] }))));
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+  const [freeing, setFreeing] = useState(false);
 
   // 舊專案還放在伺服器上的素材：移到這台裝置
   const remote = media.filter(isOnServer);
@@ -222,9 +287,8 @@ export function MediaPanel() {
 
   // 這台裝置的瀏覽器空間用量
   const [usage, setUsage] = useState<{ used: number; quota: number } | null>(null);
-  useEffect(() => {
-    void storageUsage().then(setUsage);
-  }, [media.length]);
+  const refreshUsage = () => void storageUsage().then(setUsage);
+  useEffect(refreshUsage, [media.length]);
 
   const folderInput = useRef<HTMLInputElement>(null);
   const grabFrame = async () => {
@@ -271,12 +335,26 @@ export function MediaPanel() {
           </Button>
         </div>
       </Modal>
-      <Modal open={!!dupAsk} onClose={() => answerDup('reuse')}>
-        <h2 className="text-lg font-bold">這個檔案已經在素材庫了</h2>
-        <p className="mt-2 text-sm leading-relaxed text-ink-soft">「{dupAsk?.name}」的檔名和大小跟素材庫裡的一樣。沿用現有的就不會多佔一份空間。</p>
+      <Modal open={!!guesses} onClose={() => setGuesses(null)}>
+        <h2 className="text-lg font-bold">這幾個不完全一樣，要接上嗎？</h2>
+        <p className="mt-2 text-sm leading-relaxed text-ink-soft">接錯檔案的話，剪輯位置會對到別的畫面。確定是同一個檔案再勾。</p>
+        <ul className="mt-3 max-h-60 space-y-2 overflow-auto" data-testid="relink-guesses">
+          {guesses?.pairs.map((p, i) => (
+            <li key={p.id}>
+              <label className="flex items-start gap-2 rounded-xl border border-line p-2 text-xs">
+                <input type="checkbox" className="mt-0.5 accent-brand" checked={p.picked} onChange={() => setGuesses((g) => g && { ...g, pairs: g.pairs.map((x, j) => (j === i ? { ...x, picked: !x.picked } : x)) })} />
+                <span className="min-w-0">
+                  <span className="block truncate font-bold">{media.find((m) => m.id === p.id)?.local?.fileName}</span>
+                  <span className="block truncate text-ink-soft">接到「{guesses.files[p.file].name}」</span>
+                  <span className="text-ink-mute">{p.why === 'renamed' ? '大小一樣、檔名不同' : '檔名一樣、大小不同（可能是重新輸出過的版本）'}</span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
         <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="secondary" onClick={() => answerDup('add')} data-testid="dup-add">還是再加一份</Button>
-          <Button onClick={() => answerDup('reuse')} data-testid="dup-reuse">沿用現有的</Button>
+          <Button variant="secondary" onClick={() => setGuesses(null)}>先不要</Button>
+          <Button data-testid="confirm-relink" disabled={!guesses?.pairs.some((p) => p.picked)} onClick={() => void confirmGuesses()}>接上勾選的</Button>
         </div>
       </Modal>
       <PanelNav sections={SECTIONS} value={section} onChange={setSection} />
@@ -322,6 +400,10 @@ export function MediaPanel() {
           這台裝置已使用 {formatBytes(usage.used)}，瀏覽器可用上限約 {formatBytes(usage.quota)}
         </p>
       )}
+      <button type="button" className="mt-1 pl-5 text-[11px] font-bold text-brand hover:underline" data-testid="open-free-space" onClick={() => setFreeing(true)}>
+        釋放空間：刪掉沒有專案在用的素材檔
+      </button>
+      {freeing && <FreeSpaceDialog onClose={() => setFreeing(false)} onDone={refreshUsage} />}
       {remote.length > 0 && (
         <div className="mt-3 rounded-xl border border-line bg-sunken/60 p-3">
           <div className="text-xs font-bold">{remote.length} 個素材還存在伺服器上</div>
@@ -442,7 +524,7 @@ function formatBytes(n: number) {
  * 換掉素材的網址（重新提供素材、移到這台裝置、接上預覽代理檔）：不算一個編輯動作，
  * 復原紀錄裡的舊版本也一起換，按復原不會又變回找不到或指回伺服器。
  */
-export function patchMedia(changes: Map<string, Pick<Partial<MediaItem>, 'url' | 'local' | 'proxy'>>) {
+export function patchMedia(changes: Map<string, Pick<Partial<MediaItem>, 'url' | 'local' | 'proxy' | 'peaks'>>) {
   if (!changes.size) return;
   const patch = (d: ProjectData) =>
     d.media.some((m) => changes.has(m.id)) ? { ...d, media: d.media.map((m) => (changes.has(m.id) ? { ...m, ...changes.get(m.id) } : m)) } : d;

@@ -90,7 +90,7 @@ export async function saveLocalFile(id: string, file: File | Blob, name: string)
     await run<void>('readwrite', (store) => store.put(record));
   } catch (error) {
     const quota = error instanceof DOMException && error.name === 'QuotaExceededError';
-    throw new Error(quota ? '這台裝置的瀏覽器空間不夠，請刪除不用的專案素材後再試' : '無法把素材存到這台裝置：' + (error as Error).message);
+    throw new Error(quota ? '這台裝置的瀏覽器空間不夠。移除不用的素材後，到素材的「上傳」分頁按「釋放空間」' : '無法把素材存到這台裝置：' + (error as Error).message);
   }
   return { url: register(id, file), local: { fileName: name, size: file.size, type: file.type } };
 }
@@ -155,35 +155,26 @@ export async function hydrateLocalMedia(d: ProjectData): Promise<ProjectData> {
   return { ...d, media };
 }
 
-/**
- * 重新提供素材：把使用者選的檔案配對到找不到的素材。
- * 依序比對「檔名＋大小」、「大小」、「檔名」，每個檔案只配給一個素材。
- */
-export async function relinkFiles(media: MediaItem[], files: File[]): Promise<{ id: string; url: string }[]> {
-  const missing = media.filter(isMissing);
-  const left = [...files];
-  const take = (test: (m: MediaItem, f: File) => boolean, m: MediaItem) => {
-    const i = left.findIndex((f) => test(m, f));
-    return i >= 0 ? left.splice(i, 1)[0] : undefined;
-  };
-  const found: { m: MediaItem; f: File }[] = [];
-  for (const rule of [
-    (m: MediaItem, f: File) => f.name === m.local!.fileName && f.size === m.local!.size,
-    (m: MediaItem, f: File) => f.size === m.local!.size,
-    (m: MediaItem, f: File) => f.name === m.local!.fileName,
-  ]) {
-    for (const m of missing) {
-      if (found.some((x) => x.m.id === m.id)) continue;
-      const f = take(rule, m);
-      if (f) found.push({ m, f });
-    }
-  }
-  const out: { id: string; url: string }[] = [];
-  for (const { m, f } of found) {
-    const { url } = await saveLocalFile(m.id, f, f.name);
-    out.push({ id: m.id, url });
-  }
+/** 重新提供素材：把配好的檔案存回這台裝置（配對規則在 mediaFiles.ts） */
+export async function relinkFiles(pairs: { id: string; file: File }[]): Promise<{ id: string; url: string; local: NonNullable<MediaItem['local']> }[]> {
+  const out: { id: string; url: string; local: NonNullable<MediaItem['local']> }[] = [];
+  for (const { id, file } of pairs) out.push({ id, ...(await saveLocalFile(id, file, file.name)) });
   return out;
+}
+
+/** 這台裝置上存了哪些素材檔（清空間用） */
+export function listStored() {
+  return run<{ key: string; name: string; size: number; savedAt: number }[]>('readonly', (store, done) => {
+    const out: { key: string; name: string; size: number; savedAt: number }[] = [];
+    const req = store.openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return done(out);
+      const f = cursor.value as StoredFile;
+      out.push({ key: f.id, name: f.name, size: f.size, savedAt: f.savedAt });
+      cursor.continue();
+    };
+  });
 }
 
 /** 舊專案的素材還在伺服器上（/uploads/…）；本機素材與音樂庫（/music/…）不算 */

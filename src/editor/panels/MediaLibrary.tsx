@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpDown, Bookmark, ChevronDown, ChevronRight, Eye, Film, FolderInput, ImageIcon, Info, LayoutGrid, Layers, List, Loader2, Music, Pencil, Plus, Scissors, Search, Star, Tag, Trash2, Brush, Download } from 'lucide-react';
+import { ArrowUpDown, Bookmark, ListPlus, ChevronDown, ChevronRight, Eye, Film, FolderInput, ImageIcon, Info, LayoutGrid, Layers, List, Loader2, Music, Pencil, Plus, Scissors, Search, Star, Tag, Trash2, Brush, Download } from 'lucide-react';
 import { isMissing } from '../../lib/localMedia';
 import { allTags, filterMedia, isFiltering, NO_FILTER, withTag, withoutTag, type KindFilter, type MediaFilter } from '../../lib/mediaFilter';
 import { folderNames, normalizeFolder, referencedIds, renamed, sizeText, SORT_LABELS, sortMedia, unusedMedia, useCounts, usageOf, withFolder, type SortKey } from '../../lib/mediaOrganize';
@@ -13,7 +13,8 @@ import type { MediaItem } from '../../lib/types';
 import { Button, Modal, useToast } from '../../components/ui';
 import { MediaPreview } from '../MediaPreview';
 import { useEditor } from '../store';
-import { addToOverlay, addToTimeline, MEDIA_DRAG_TYPE, ProxyTag } from './MediaPanel';
+import { addToOverlay, addToTimeline, MEDIA_DRAG_TYPE, patchMedia, placeAt, ProxyTag } from './MediaPanel';
+import { audioPeaks } from '../../lib/media';
 import { useCommon } from './CommonLibrary';
 
 const VIEW_KEY = 'silhouette.mediaView';
@@ -69,6 +70,7 @@ export function MediaLibrary() {
   const [info, setInfo] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState<MediaItem | null>(null);
   const [cleaning, setCleaning] = useState(false);
+  const [removing, setRemoving] = useState<Set<string> | null>(null);
   const pickedItems = listed.filter((m) => picked.has(m.id));
   const cleanup = useMemo(() => unusedMedia(listed, data), [listed, data]);
 
@@ -101,10 +103,20 @@ export function MediaLibrary() {
       stickers: d.stickers.filter((k) => !k.mediaId || !ids.has(k.mediaId)),
       scenes: d.scenes?.filter((s) => !ids.has(s.of)),
     }));
-  const removePicked = () => {
-    removeIds(new Set(pickedItems.map((m) => m.id)));
-    toast(`已移除 ${pickedItems.length} 個素材`, 'success');
+  /** 時間軸上用到的素材先問；沒用到的直接移除 */
+  const requestRemove = (ids: Set<string>) => {
+    if ([...ids].some((id) => refs.has(id))) return setRemoving(ids);
+    finishRemove(ids);
+  };
+  const finishRemove = (ids: Set<string>) => {
+    removeIds(ids);
+    setRemoving(null);
+    toast(`已移除 ${ids.size} 個素材，按復原可以找回`, 'success');
     clearPicked();
+  };
+  const removePicked = () => requestRemove(new Set(pickedItems.map((m) => m.id)));
+  const insertAtPlayhead = (items: MediaItem[]) => {
+    if (placeAt(items, useEditor.getState().time, 'playhead')) toast(`已插在播放頭，後面的內容往後移`, 'success');
   };
   const addPicked = (overlay: boolean) => {
     const items = pickedItems.filter((m) => (overlay ? m.kind !== 'audio' : true));
@@ -129,7 +141,7 @@ export function MediaLibrary() {
     const ids = new Set(cleanup.items.map((m) => m.id));
     removeIds(ids);
     setCleaning(false);
-    toast(`已清掉 ${ids.size} 個沒用到的素材（約 ${sizeText(cleanup.bytes)}），按復原可以全部找回`, 'success');
+    toast(`已清掉 ${ids.size} 個沒用到的素材，按復原可以全部找回`, 'success');
   };
 
   const card = (m: MediaItem) => (
@@ -162,7 +174,9 @@ export function MediaLibrary() {
       }}
       onInfo={() => setInfo(info === m.id ? null : m.id)}
       onPatch={(fn) => patchOne(m.id, fn)}
-      onRemove={() => removeIds(new Set([m.id]))}
+      onRemove={() => requestRemove(new Set([m.id]))}
+      onInsert={() => insertAtPlayhead([m])}
+      dragIds={() => (picked.has(m.id) ? visible.filter((x) => picked.has(x.id)).map((x) => x.id) : [m.id])}
     />
   );
 
@@ -285,6 +299,7 @@ export function MediaLibrary() {
             <span className="mr-auto text-xs font-bold">已選 {pickedItems.length} 個</span>
             <Button size="sm" variant="secondary" onClick={() => addPicked(false)}>加入主軌</Button>
             <Button size="sm" variant="secondary" onClick={() => addPicked(true)}>疊加</Button>
+            <Button size="sm" variant="secondary" data-testid="picked-insert" onClick={() => (insertAtPlayhead(pickedItems), clearPicked())}>插在播放頭</Button>
             <button type="button" className={iconBtn} aria-label="收藏選取的素材" title="收藏／取消收藏" onClick={favPicked}><Star className="size-3.5" /></button>
             <button type="button" className={iconBtn} aria-label="批次改名" title="批次改名" data-testid="picked-rename" onClick={() => setBatch((v) => !v)}><Pencil className="size-3.5" /></button>
             <button type="button" className={iconBtn} aria-label="移到資料夾" title="移到資料夾" data-testid="picked-folder" onClick={() => setFoldering(foldering === '*' ? null : '*')}><FolderInput className="size-3.5" /></button>
@@ -349,7 +364,17 @@ export function MediaLibrary() {
           );
         })}
       </div>
-      <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">可以把素材直接拖到時間軸：影片和圖片丟在主軌會插在丟的位置，丟在疊加軌就疊上去，音訊丟哪裡都會放進音訊軌。點名稱兩下可以改名，星號收藏的會固定排在最前面。</p>
+      <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">可以把素材直接拖到時間軸（多選後拖其中一個就一起放）：影片和圖片丟在主軌會插在丟的位置，丟在疊加軌就疊上去，音訊丟哪裡都會放進音訊軌。點名稱兩下可以改名，星號收藏的會固定排在最前面。</p>
+      <Modal open={!!removing} onClose={() => setRemoving(null)}>
+        <h2 className="text-lg font-bold">時間軸上還在用</h2>
+        <p className="mt-2 text-sm leading-relaxed text-ink-soft" data-testid="remove-warning">
+          {[...(removing ?? [])].filter((id) => refs.has(id)).map((id) => `「${media.find((m) => m.id === id)?.name}」用了 ${Math.max(1, uses.get(id) ?? 0)} 處`).join('、')}。移除素材會把時間軸上這些片段一起拿掉（可以按復原）。
+        </p>
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={() => setRemoving(null)}>先不要</Button>
+          <Button variant="danger" data-testid="confirm-remove" onClick={() => finishRemove(removing!)}>一起移除</Button>
+        </div>
+      </Modal>
       <Modal open={cleaning} onClose={() => setCleaning(false)}>
         <h2 className="text-lg font-bold">清理沒用到的素材</h2>
         <p className="mt-2 text-sm leading-relaxed text-ink-soft">
@@ -363,7 +388,7 @@ export function MediaLibrary() {
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-[11px] text-ink-mute">清完可以按復原（Ctrl／⌘+Z）全部找回。</p>
+        <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">清完可以按復原（Ctrl／⌘+Z）全部找回，所以檔案還留著。要真的空出空間，到「上傳」分頁按「釋放空間」。</p>
         <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="secondary" onClick={() => setCleaning(false)}>先不要</Button>
           <Button variant="danger" data-testid="confirm-cleanup" onClick={doCleanup}>清掉 {cleanup.items.length} 個</Button>
@@ -401,6 +426,63 @@ function FolderPicker({ folders, onPick }: { folders: string[]; onPick: (f: stri
 
 /** 影片縮圖：滑鼠在上面左右移動就快速預覽整支影片 */
 function Thumb({ m, big }: { m: MediaItem; big: boolean }) {
+  if (m.kind === 'audio') return <AudioThumb m={m} big={big} />;
+  return <PictureThumb m={m} big={big} />;
+}
+
+/** 一次只解碼一個音訊檔，素材多時不會一起搶記憶體 */
+let peakQueue: Promise<unknown> = Promise.resolve();
+const peaksTried = new Set<string>();
+
+function AudioThumb({ m, big }: { m: MediaItem; big: boolean }) {
+  const [frac, setFrac] = useState<number | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (m.peaks || !m.url || m.duration > 900 || peaksTried.has(m.id)) return;
+    peaksTried.add(m.id);
+    peakQueue = peakQueue.then(async () => {
+      const peaks = await fetch(m.url).then((r) => r.blob()).then((b) => audioPeaks(b)).catch(() => undefined);
+      // 不算一個編輯動作
+      if (peaks) patchMedia(new Map([[m.id, { peaks }]]));
+    });
+  }, [m.id, m.url, m.peaks, m.duration]);
+  const stop = () => {
+    audio.current?.pause();
+    audio.current = null;
+    setFrac(null);
+  };
+  useEffect(() => stop, []);
+  return (
+    <div
+      className={`relative flex shrink-0 items-center justify-center gap-px overflow-hidden rounded-lg bg-sunken px-1 ${big ? 'aspect-video w-full' : 'h-12 w-16'}`}
+      data-testid="audio-thumb"
+      title="滑過試聽，左右移動可以換位置"
+      onMouseMove={(e) => {
+        if (!m.url) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+        setFrac(f);
+        const t = f * m.duration;
+        if (!audio.current) {
+          audio.current = new Audio(m.url);
+          audio.current.currentTime = t;
+          // 瀏覽器還不准自動出聲時就安靜地不播
+          void audio.current.play().catch(() => {});
+        } else if (Math.abs(audio.current.currentTime - t) > Math.max(2, m.duration / 12)) audio.current.currentTime = t;
+      }}
+      onMouseLeave={stop}
+    >
+      {m.peaks ? (
+        m.peaks.map((p, i) => <span key={i} className={`min-w-0 flex-1 rounded-full ${frac !== null && i / m.peaks!.length <= frac ? 'bg-brand' : 'bg-mint'}`} style={{ height: `${Math.max(6, p * 70)}%` }} />)
+      ) : (
+        <Music className="size-5 text-mint" />
+      )}
+      <span className="absolute right-0.5 bottom-1 rounded bg-white/90 px-1 text-[9px] font-bold text-[#16171b]">{formatTime(m.duration)}</span>
+    </div>
+  );
+}
+
+function PictureThumb({ m, big }: { m: MediaItem; big: boolean }) {
   const [frac, setFrac] = useState<number | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const src = m.proxy || m.url;
@@ -423,7 +505,7 @@ function Thumb({ m, big }: { m: MediaItem; big: boolean }) {
       onMouseLeave={() => setFrac(null)}
       data-testid={canScrub ? 'scrub-thumb' : undefined}
     >
-      {m.thumb ? <img src={m.thumb} alt="" className="h-full w-full object-cover" /> : m.kind === 'audio' ? <Music className="size-5 text-mint" /> : m.kind === 'image' ? <ImageIcon className="size-5 text-ink-mute" /> : <Film className="size-5 text-ink-mute" />}
+      {m.thumb ? <img src={m.thumb} alt="" className="h-full w-full object-cover" /> : m.kind === 'image' ? <ImageIcon className="size-5 text-ink-mute" /> : <Film className="size-5 text-ink-mute" />}
       {frac !== null && canScrub && (
         <>
           <video ref={video} src={src} muted preload="auto" playsInline className="absolute inset-0 h-full w-full object-cover" onLoadedMetadata={() => seek(frac)} />
@@ -463,6 +545,8 @@ interface CardProps {
   onInfo: () => void;
   onPatch: (fn: (m: MediaItem) => MediaItem) => void;
   onRemove: () => void;
+  onInsert: () => void;
+  dragIds: () => string[];
 }
 
 function MediaCard(p: CardProps) {
@@ -474,7 +558,7 @@ function MediaCard(p: CardProps) {
     <div
       draggable
       onDragStart={(e) => {
-        e.dataTransfer.setData(MEDIA_DRAG_TYPE, m.id);
+        e.dataTransfer.setData(MEDIA_DRAG_TYPE, p.dragIds().join(','));
         e.dataTransfer.effectAllowed = 'copy';
       }}
       aria-selected={p.picked}
@@ -548,6 +632,9 @@ function MediaCard(p: CardProps) {
               <Star className={`size-3.5 ${m.fav ? 'fill-amber-400' : ''}`} />
             </button>
             <button type="button" onClick={p.onPreview} className={`${iconBtn} !p-1`} aria-label="預覽素材" title="預覽：先看一遍、選一段再加到時間軸"><Eye className="size-3.5" /></button>
+            {m.kind !== 'audio' && (
+              <button type="button" onClick={p.onInsert} data-testid={`media-insert-${m.id}`} className={`${iconBtn} !p-1`} aria-label="插在播放頭位置" title="插在播放頭位置，後面的內容往後移"><ListPlus className="size-3.5" /></button>
+            )}
             <button type="button" onClick={p.onRename} className={`${iconBtn} !p-1`} aria-label="改名" title="改名（也可以點名稱兩下）"><Pencil className="size-3.5" /></button>
             <button type="button" onClick={p.onTag} className={`${iconBtn} !p-1`} aria-label="加標籤" title="加標籤，之後可以用標籤篩選"><Tag className="size-3.5" /></button>
             <button type="button" onClick={p.onFolder} className={`${iconBtn} !p-1`} aria-label="放進資料夾" title="放進資料夾"><FolderInput className="size-3.5" /></button>

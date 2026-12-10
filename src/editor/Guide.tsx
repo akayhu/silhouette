@@ -11,6 +11,7 @@ import type { LibraryTrack } from '../lib/types';
 import { StylePreview } from '../components/StylePreview';
 import { Button, ProBadge, useToast, useUpgrade } from '../components/ui';
 import { addToTimeline, importMediaFile } from './panels/MediaPanel';
+import { importOrReuse } from './mediaImport';
 import { useEditor } from './store';
 
 /**
@@ -156,7 +157,7 @@ function AddStep({ onNext }: { onNext: () => void }) {
       }
       setBusy((b) => [...b, file.name]);
       try {
-        const m = await importMediaFile(file);
+        const { media: m } = await importOrReuse(file, importMediaFile);
         // 依加入的順序接在主軌後面
         addToTimeline(m);
       } catch (err) {

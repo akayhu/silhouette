@@ -69,6 +69,11 @@ async function transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectSt
     ]);
   } finally { clearTimeout(timeout); }
 }
+/** 這個瀏覽器裡所有帳號的本機草稿（清空間前要確認哪些素材還在用） */
+export const allDrafts = () => transaction<Draft[]>('readonly', (store, result) => {
+  const req = store.getAll();
+  req.onsuccess = () => result(req.result);
+});
 export const projectDrafts: DraftStorage = {
   emergency(draft) { localStorage.setItem(PREFIX + draft.key, JSON.stringify(draft)); },
   async put(draft) {

@@ -64,7 +64,7 @@ npm run dev
 | 圖片／影片背景 | `Backdrop` 加 `image`／`video`；影片背景是一個無聲、循環的播放器，逐格匯出時當作 `b:bg` 目標解碼 |
 | 同時匯出多比例 | 主要這支完成後，依序用其他比例匯出（不記續傳進度） |
 | 素材庫搜尋與標籤 | `MediaItem.tags`（最多 8 個）；名稱／標籤搜尋、類型與「沒用到的」篩選 |
-| 素材整理 | `MediaItem.fav／folder／added`；`mediaOrganize.ts` 純函數：排序（收藏固定最前）、資料夾分組、改名、用量與「用在哪裡」、重複偵測（檔名＋大小）、沒用到素材清理（參照含主軌／疊加／音訊／背景／封面／分離人聲／倒放備份） |
+| 素材整理 | `MediaItem.fav／folder／added`；`mediaOrganize.ts` 純函數：排序（收藏固定最前）、資料夾分組、改名、用量與「用在哪裡」、重複偵測（同大小的檔案取樣比內容，`mediaImport.ts`）、沒用到素材清理（參照含主軌／疊加／音訊／背景／封面／分離人聲／倒放備份） |
 | 內建背景與特效素材 | `builtinMedia.ts` 以 Canvas 畫成 PNG 存成本機素材（固定種子，每次一樣）；特效類疊加時自動蓋滿並套混合模式 |
 | 長影片自動分段 | `sceneDetect.ts`＋`mediaProbe.ts`：取樣縮小灰階畫面算差異，用中位數＋MAD 找切點；結果存在 `ProjectData.scenes`，原檔不動 |
 | 縮圖大小與滑過預覽 | 列表／大縮圖切換（記在 localStorage）；影片縮圖依滑鼠位置 seek 預覽 |
@@ -93,7 +93,8 @@ npm run dev
 | 跨專案複製貼上 | `crossClip.ts`：複製時把項目與用到的素材資料暫存 `localStorage`，貼上時補進缺的素材並用 `hydrateLocalMedia` 接回本機檔案（僅限同一台電腦） |
 | ASS 與逐字稿匯出 | `serializeAss`（樣式、位置、雙語第二行縮小，不含動畫）與 `serializeTranscript` |
 | 隱藏軌道、縮放到全部 | `ProjectData.hidden`（字幕／貼紙／疊加）引擎跳過繪製，預覽與匯出一致；`Shift+Z` 由時間軸量寬度計算 zoom |
-| 拖放與貼上素材 | 素材卡片 `draggable`，時間軸 `onDrop` 依落點算主軌插入位置；`paste` 事件匯入剪貼簿圖片 |
+| 拖放與貼上素材 | 素材卡片 `draggable`，時間軸 `onDrop` 依落點算主軌插入位置；`paste` 事件與桌面檔案拖放走 `importAndPlace`；多選拖放與「插在播放頭」用 `mediaPlace.placeMain` |
+| 素材檔案管理 | `mediaFiles.ts`：讀不了的格式說明、重新提供的配對（不完全符合要確認）；`freeSpace.ts` 比對所有專案、草稿、常用、版本紀錄後列出可刪的本機檔案 |
 | 進度條與倒數計時 | 貼紙軌 `meter` 項目，依貼紙長度畫出，預覽與逐格匯出一致 |
 | 人聲壓縮器 | `DynamicsCompressorNode` 加補償增益，單一 0～100 強度；接在降噪→變聲→等化器之後 |
 | 直方圖與亮度波形 | 每 0.25 秒取預覽畫面縮圖算 RGB／亮度直方圖與波形，只讀不影響匯出 |

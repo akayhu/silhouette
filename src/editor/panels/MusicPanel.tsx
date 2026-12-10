@@ -7,6 +7,8 @@ import { loadPrefs, pushRecent, savePrefs, toggleFav } from '../../lib/soundPref
 import { api } from '../../lib/api';
 import { formatTime, uid } from '../../lib/format';
 import { audioPeaks, probe } from '../../lib/media';
+import { unreadableHint } from '../../lib/mediaFiles';
+import { importOrReuse } from '../mediaImport';
 import { alignedTrackOffset } from '../../lib/musicAlign';
 import { recommendMusic } from '../../lib/musicRecommend';
 import { mainDuration } from '../../lib/timeline';
@@ -180,13 +182,18 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
       setUploading((u) => [...u, file.name]);
       const local = URL.createObjectURL(file);
       try {
-        const [meta, peaks] = await Promise.all([probe(local, 'audio'), audioPeaks(file)]);
-        // 本機優先：音樂檔只存在這台裝置，不上傳到伺服器
-        const id = uid();
-        const { url, local: stored } = await saveLocalFile(id, file, file.name);
-        const m: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind: 'audio', url, origin: 'upload', peaks, local: stored, ...meta };
-        useEditor.getState().commit((d) => ({ ...d, media: [...d.media, m] }));
-        toast(`已加入「${m.name}」`, 'success');
+        const { media: m, reused } = await importOrReuse(file, async () => {
+          const [meta, peaks] = await Promise.all([probe(local, 'audio'), audioPeaks(file)]).catch(() => {
+            throw new Error(unreadableHint(file.name, file.type));
+          });
+          // 本機優先：音樂檔只存在這台裝置，不上傳到伺服器
+          const id = uid();
+          const { url, local: stored } = await saveLocalFile(id, file, file.name);
+          const item: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind: 'audio', url, origin: 'upload', peaks, local: stored, ...meta };
+          useEditor.getState().commit((d) => ({ ...d, media: [...d.media, item] }));
+          return item;
+        });
+        toast(reused ? `沿用素材庫裡的「${m.name}」` : `已加入「${m.name}」`, reused ? 'info' : 'success');
       } catch (err) {
         toast((err as Error).message || `無法讀取 ${file.name}`, 'error');
       } finally {

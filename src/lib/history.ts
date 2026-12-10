@@ -43,6 +43,9 @@ export async function addSnapshot(projectId: string, label: string, data: Projec
   return true;
 }
 
+/** 所有專案的版本紀錄（清空間前要確認哪些素材還被版本用到）；讀不到就丟出錯誤 */
+export const allSnapshots = () => store('readonly', (s) => s.getAll() as IDBRequest<Snapshot[]>);
+
 export const removeSnapshot = (id: string) => store('readwrite', (s) => s.delete(id));
 
 export async function clearSnapshots(projectId: string) {

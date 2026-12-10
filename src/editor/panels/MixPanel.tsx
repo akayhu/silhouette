@@ -11,6 +11,7 @@ import type { MediaItem } from '../../lib/types';
 import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
 import { Slider } from '../Inspector';
 import { importMediaFile } from './MediaPanel';
+import { importOrReuse } from '../mediaImport';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
 import { snapshotNow } from '../snapshot';
@@ -59,7 +60,7 @@ export function MixPanel() {
     const added: string[] = [];
     for (const file of list) {
       try {
-        const m = await importMediaFile(file);
+        const { media: m } = await importOrReuse(file, importMediaFile);
         if (m.kind === 'video') added.push(m.id);
       } catch (e) {
         toast((e as Error).message, 'error');
@@ -67,7 +68,7 @@ export function MixPanel() {
         setUploading((n) => Math.max(0, n - 1));
       }
     }
-    if (added.length) setPicked((s) => [...s, ...added]);
+    if (added.length) setPicked((s) => [...new Set([...s, ...added])]);
   };
 
   const chooseStyle = (id: MixStyleId) => {

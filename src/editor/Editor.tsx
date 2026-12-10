@@ -54,7 +54,9 @@ import { Guide, guideEnabled } from './Guide';
 import { CoverDialog } from './CoverDialog';
 import { ShotTable } from './ShotTable';
 import { HistoryDialog } from './HistoryDialog';
-import { addToTimeline, importMediaFile } from './panels/MediaPanel';
+import { importAndPlace } from './panels/MediaPanel';
+import { ImportStatus } from './ImportStatus';
+import { readDropped } from '../lib/dropFiles';
 import { usePreviewQuality } from './previewQuality';
 import { getTimeMode, subscribeTimeMode } from '../lib/format';
 import { snapshotNow } from './snapshot';
@@ -103,23 +105,31 @@ export default function Editor() {
     const onPaste = (e: ClipboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el?.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('[role="dialog"]')) return;
-      const files = [...(e.clipboardData?.files ?? [])].filter((f) => /^(image|video)\//.test(f.type));
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => /^(image|video|audio)\//.test(f.type));
       if (!files.length) return;
       e.preventDefault();
-      void (async () => {
-        for (const file of files) {
-          try {
-            const m = await importMediaFile(file.name ? file : new File([file], `貼上的圖片.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: file.type }));
-            addToTimeline(m);
-          } catch (error) {
-            notify((error as Error).message, 'error');
-          }
-        }
-        notify(`已貼上 ${files.length} 個素材，放在主軌最後面`, 'success');
-      })();
+      void importAndPlace(files.map((file) => ({ file: file.name ? file : new File([file], `貼上的圖片.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: file.type }) })));
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
+  }, []);
+  // 從桌面拖檔案到編輯器任何地方都能加入（有自己接收區的地方各自處理）；不讓瀏覽器直接打開檔案
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files') || e.defaultPrevented) return;
+      e.preventDefault();
+      if (document.querySelector('[role="dialog"]')) return;
+      void readDropped(e.dataTransfer).then((got) => importAndPlace(got));
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('drop', drop);
+    };
   }, []);
   const previewSide = usePreviewQuality((s) => s.side);
   // 時間顯示格式改了，整個編輯器要重畫
@@ -768,6 +778,7 @@ export default function Editor() {
       {coverOpen && <CoverDialog onClose={() => setCoverOpen(false)} />}
       {shotTableOpen && <ShotTable onClose={() => setShotTableOpen(false)} seek={seek} />}
       {historyOpen && <HistoryDialog onClose={() => setHistoryOpen(false)} />}
+      <ImportStatus />
       <AutoEditDialog />
     </div>
   );

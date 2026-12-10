@@ -18,7 +18,8 @@ import { copyStyle, pasteStyle, type CopiedStyle } from '../lib/clipStyle';
 import { groupRuns, moveGroup, runOf, wholeRun } from '../lib/clipGroup';
 import { relinkAfterReorder } from '../lib/relink';
 import { clearRange, deleteRange, setIn, setOut } from './rangeActions';
-import { addToOverlay, addToTimeline, MEDIA_DRAG_TYPE } from './panels/MediaPanel';
+import { importAndPlace, MEDIA_DRAG_TYPE, placeAt } from './panels/MediaPanel';
+import { readDropped } from '../lib/dropFiles';
 import { rangeLength, type TimeRange } from '../lib/range';
 import { groupSelection, ungroupSelection } from './groupActions';
 import { useToast } from '../components/ui';
@@ -827,20 +828,20 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
               onPointerDown={onBackground}
               onContextMenu={openMenu}
               onDragOver={(e) => {
-                if (!e.dataTransfer.types.includes(MEDIA_DRAG_TYPE)) return;
+                if (!e.dataTransfer.types.includes(MEDIA_DRAG_TYPE) && !e.dataTransfer.types.includes('Files')) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'copy';
               }}
               onDrop={(e) => {
-                const id = e.dataTransfer.getData(MEDIA_DRAG_TYPE);
-                const m = id ? data.media.find((x) => x.id === id) : undefined;
-                if (!m) return;
+                const ids = e.dataTransfer.getData(MEDIA_DRAG_TYPE).split(',');
+                const items = ids.flatMap((id) => data.media.find((x) => x.id === id) ?? []);
+                const files = e.dataTransfer.types.includes('Files') && !items.length;
+                if (!items.length && !files) return;
                 e.preventDefault();
-                const at = Math.max(0, (e.clientX - e.currentTarget.getBoundingClientRect().left - PAD) / zoom);
-                const row = (e.target as HTMLElement).closest('[data-drop]')?.getAttribute('data-drop');
-                if (m.kind === 'audio') addToTimeline(m, at);
-                else if (row === 'overlay') addToOverlay(m, at);
-                else addToTimeline(m, at);
+                const time = Math.max(0, (e.clientX - e.currentTarget.getBoundingClientRect().left - PAD) / zoom);
+                const overlay = (e.target as HTMLElement).closest('[data-drop]')?.getAttribute('data-drop') === 'overlay';
+                if (files) void readDropped(e.dataTransfer).then((got) => importAndPlace(got, { time, overlay }));
+                else placeAt(items, time, overlay ? 'overlay' : 'drop');
               }}
             >
               {range && <div className="pointer-events-none absolute inset-y-0 z-[5] border-x border-brand/50 bg-brand/5" style={{ left: x(range.start), width: (range.end - range.start) * zoom }} />}

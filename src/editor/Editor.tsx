@@ -36,6 +36,8 @@ import { saveLocalFile } from '../lib/localMedia';
 import { VoicePanel } from './panels/VoicePanel';
 import type { RecordPlayback } from './panels/RecordCaption';
 import { AIPanel } from './panels/AIPanel';
+import { freezeErase } from '../lib/eraseTools';
+import { cancelEraseJob } from './panels/eraseJob';
 import { cancelAiJob } from './panels/aiJob';
 import { ErasePanel } from './panels/ErasePanel';
 import { TransitionPanel } from './panels/TransitionPanel';
@@ -86,6 +88,7 @@ const FREEZE_SECONDS = 2;
 export default function Editor() {
   const { id } = useParams<{ id: string }>();
   useEffect(() => cancelAiJob, [id]);
+  useEffect(() => cancelEraseJob, [id]);
   const { user } = useAuth();
   const [tab, setTab] = useState<Tab>('media');
   const [exporting, setExporting] = useState(false);
@@ -394,7 +397,7 @@ export default function Editor() {
       const saved = await saveLocalFile(id, frame.blob, '定格畫面.jpg');
       const state = useEditor.getState();
       if (state.projectId !== projectId) return;
-      const image: MediaItem = { id, name: '定格畫面', kind: 'image', url: saved.url, duration: FREEZE_SECONDS, width: frame.width, height: frame.height, thumb: frame.thumb, erase: media.erase, origin: 'upload', local: saved.local };
+      const image: MediaItem = { id, name: '定格畫面', kind: 'image', url: saved.url, duration: FREEZE_SECONDS, width: frame.width, height: frame.height, thumb: frame.thumb, erase: freezeErase(media.erase, hit.in + (time - hit.start) * hit.speed), origin: 'upload', local: saved.local };
       const result = insertFreeze(state.data, time, id, FREEZE_SECONDS);
       if (!result) return;
       state.commit(() => ({ ...result.data, media: [...result.data.media, image] }));

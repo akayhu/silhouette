@@ -4,11 +4,14 @@ import type { EraseRegion } from './types';
  * 去浮水印：把畫面中指定的區域補掉。
  * - blur：高斯模糊
  * - mosaic：馬賽克
+ * - color：純色色塊
  * 每一格畫面即時處理，預覽與匯出共用。
  */
 
 let work: HTMLCanvasElement | null = null;
 let scratch: HTMLCanvasElement | null = null;
+let layer: HTMLCanvasElement | null = null;
+let mask: HTMLCanvasElement | null = null;
 
 const canvas = (ref: HTMLCanvasElement | null, w: number, h: number) => {
   const c = ref ?? document.createElement('canvas');
@@ -17,7 +20,7 @@ const canvas = (ref: HTMLCanvasElement | null, w: number, h: number) => {
   return c;
 };
 
-/** 把 source 畫到 w×h 的工作畫布上並處理各區域，回傳處理後的畫布 */
+/** 把 source 畫到 w×h 的工作畫布上並處理各區域，回傳處理後的畫布。regions 是這一刻要處理的框 */
 export function applyErase(source: CanvasImageSource, w: number, h: number, regions: EraseRegion[]): HTMLCanvasElement {
   work = canvas(work, w, h);
   const ctx = work.getContext('2d', { willReadFrequently: true })!;
@@ -28,14 +31,50 @@ export function applyErase(source: CanvasImageSource, w: number, h: number, regi
     const rw = Math.min(w - x, Math.ceil(r.w * w));
     const rh = Math.min(h - y, Math.ceil(r.h * h));
     if (rw < 2 || rh < 2) continue;
-    if (r.mode === 'blur') blurRegion(ctx, x, y, rw, rh);
-    else mosaicRegion(ctx, x, y, rw, rh);
+    const feather = Math.round(Math.min(rw, rh) * 0.3 * Math.min(1, Math.max(0, r.feather ?? 0)));
+    if (!feather) paint(ctx, r, x, y, rw, rh);
+    else soften(ctx, r, x, y, rw, rh, feather);
   }
   return work;
 }
 
-function blurRegion(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
-  const pad = Math.ceil(Math.max(w, h) * 0.25) + 4;
+function paint(ctx: CanvasRenderingContext2D, r: EraseRegion, x: number, y: number, w: number, h: number) {
+  const strength = r.strength ?? 1;
+  if (r.mode === 'color') {
+    ctx.fillStyle = r.color ?? '#000000';
+    ctx.fillRect(x, y, w, h);
+  } else if (r.mode === 'blur') blurRegion(ctx, x, y, w, h, strength);
+  else mosaicRegion(ctx, x, y, w, h, strength);
+}
+
+/** 邊緣柔化：處理範圍往外擴 feather，用模糊過的遮罩疊回去；框內仍然完全蓋住 */
+function soften(ctx: CanvasRenderingContext2D, r: EraseRegion, x: number, y: number, w: number, h: number, feather: number) {
+  const { width, height } = ctx.canvas;
+  const ox = Math.max(0, x - feather);
+  const oy = Math.max(0, y - feather);
+  const ow = Math.min(width - ox, x + w + feather - ox);
+  const oh = Math.min(height - oy, y + h + feather - oy);
+  layer = canvas(layer, width, height);
+  const l = layer.getContext('2d', { willReadFrequently: true })!;
+  l.globalCompositeOperation = 'source-over';
+  l.clearRect(0, 0, width, height);
+  l.drawImage(ctx.canvas, 0, 0);
+  paint(l, r, ox, oy, ow, oh);
+  mask = canvas(mask, width, height);
+  const m = mask.getContext('2d')!;
+  m.clearRect(0, 0, width, height);
+  m.filter = `blur(${Math.max(1, Math.round(feather / 4))}px)`;
+  m.fillStyle = '#000';
+  m.fillRect(x - feather / 2, y - feather / 2, w + feather, h + feather);
+  m.filter = 'none';
+  l.globalCompositeOperation = 'destination-in';
+  l.drawImage(mask, 0, 0);
+  ctx.drawImage(layer, 0, 0);
+}
+
+function blurRegion(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, strength: number) {
+  const radius = Math.max(4, Math.round((Math.min(w, h) / 4) * strength));
+  const pad = Math.ceil(Math.max(Math.max(w, h) * 0.25, radius * 2)) + 4;
   const sx = Math.max(0, x - pad);
   const sy = Math.max(0, y - pad);
   const sw = Math.min(ctx.canvas.width - sx, w + pad * 2);
@@ -48,13 +87,13 @@ function blurRegion(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
   ctx.beginPath();
   ctx.rect(x, y, w, h);
   ctx.clip();
-  ctx.filter = `blur(${Math.max(4, Math.round(Math.min(w, h) / 4))}px)`;
+  ctx.filter = `blur(${radius}px)`;
   ctx.drawImage(scratch, sx, sy);
   ctx.restore();
 }
 
-function mosaicRegion(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
-  const cell = Math.max(6, Math.round(Math.min(w, h) / 6));
+function mosaicRegion(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, strength: number) {
+  const cell = Math.max(4, Math.round(Math.max(6, Math.min(w, h) / 6) * strength));
   const tw = Math.max(1, Math.round(w / cell));
   const th = Math.max(1, Math.round(h / cell));
   scratch = canvas(scratch, tw, th);
@@ -159,15 +198,30 @@ function findSubtitleBands(freq: Float32Array, rowDens: Float32Array, W: number,
  * 浮水印的特徵：在整支影片中位置固定、邊緣一直存在，而背景在變動。
  * 取樣多格畫面，找「每一格都有明顯邊緣、且亮度幾乎不變」的像素，合併成框。
  */
-export async function detectWatermarks(url: string, from: number, to: number, onProgress?: (p: number) => void) {
+export async function detectWatermarks(url: string, from: number, to: number, onProgress?: (p: number) => void, signal?: AbortSignal) {
+  /** 等影片事件；沒有回應就放棄，取消時立刻停 */
+  const waitFor = (start: (done: () => void, fail: () => void) => void, message: string) =>
+    new Promise<void>((res, rej) => {
+      signal?.throwIfAborted();
+      const end = (error?: unknown) => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+        if (error) rej(error);
+        else res();
+      };
+      const abort = () => end(signal!.reason);
+      const timer = setTimeout(() => end(new Error(message)), 15_000);
+      signal?.addEventListener('abort', abort);
+      start(() => end(), () => end(new Error(message)));
+    });
   const video = document.createElement('video');
   video.muted = true;
   video.preload = 'auto';
   video.src = url;
-  await new Promise<void>((res, rej) => {
-    video.onloadeddata = () => res();
-    video.onerror = () => rej(new Error('無法讀取影片'));
-  });
+  await waitFor((done, fail) => {
+    video.onloadeddata = done;
+    video.onerror = fail;
+  }, '無法讀取影片');
   const W = 320;
   const H = Math.round((W * video.videoHeight) / video.videoWidth);
   const c = document.createElement('canvas');
@@ -185,10 +239,11 @@ export async function detectWatermarks(url: string, from: number, to: number, on
   const rowDens = new Float32Array(SAMPLES * H);
   for (let s = 0; s < SAMPLES; s++) {
     const t = from + ((to - from) * (s + 0.5)) / SAMPLES;
-    await new Promise<void>((res) => {
-      video.onseeked = () => res();
+    await waitFor((done, fail) => {
+      video.onseeked = done;
+      video.onerror = fail;
       video.currentTime = Math.min(t, video.duration - 0.05);
-    });
+    }, '影片沒有回應，請再試一次');
     ctx.drawImage(video, 0, 0, W, H);
     const px = ctx.getImageData(0, 0, W, H).data;
     for (let p = 0; p < n; p++) {

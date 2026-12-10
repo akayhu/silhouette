@@ -1,4 +1,5 @@
 import { Diamond, Loader2, Palette, Trash2, X } from 'lucide-react';
+import { reverseErase } from '../lib/eraseTools';
 import { useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Button, useToast } from '../components/ui';
@@ -614,7 +615,7 @@ async function runReverse(clip: VideoClip, media: MediaItem, toast: ReturnType<t
     const now = state.data.clips.find((c) => c.id === clip.id);
     if (state.projectId !== projectId || !now) return;
     if (now.in !== clip.in || now.out !== clip.out || now.mediaId !== clip.mediaId) return toast('片段剛剛有改過，請再按一次倒放', 'info');
-    const item: MediaItem = { id, name, kind: 'video', url: saved.url, duration: result.duration, width: result.width, height: result.height, thumb: result.thumb, erase: media.erase, origin: 'upload', local: saved.local };
+    const item: MediaItem = { id, name, kind: 'video', url: saved.url, duration: result.duration, width: result.width, height: result.height, thumb: result.thumb, erase: reverseErase(media.erase, clip.in, clip.out), origin: 'upload', local: saved.local };
     state.commit((d) => ({ ...d, media: [...d.media, item], clips: d.clips.map((c) => (c.id === clip.id ? toReversed(c, id, result.duration) : c)) }));
     toast('已倒放；不要的話可以按「取消倒放」', 'success');
   } catch (e) {

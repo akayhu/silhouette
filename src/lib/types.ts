@@ -97,7 +97,7 @@ export interface MediaItem {
   note?: string;
 }
 
-export type EraseMode = 'fill' | 'blur' | 'mosaic';
+export type EraseMode = 'fill' | 'blur' | 'mosaic' | 'color';
 
 /** 座標是相對於原始畫面的比例（0–1） */
 export interface EraseRegion {
@@ -109,6 +109,17 @@ export interface EraseRegion {
   w: number;
   h: number;
   mode: EraseMode;
+  /** 模糊程度／馬賽克格子大小的倍率，沒有就是 1 */
+  strength?: number;
+  /** 邊緣柔化 0–1（往框外漸淡，框內維持完全蓋住） */
+  feather?: number;
+  /** 色塊模式的顏色 */
+  color?: string;
+  /** 只在這段素材時間（秒）蓋住，沒有就是整支 */
+  from?: number;
+  to?: number;
+  /** 跟著物體移動：各素材時間的框左上角位置 */
+  track?: { t: number; x: number; y: number }[];
 }
 
 /** 主軌（影片／圖片）採磁吸排列，start 由前面片段的長度推算 */

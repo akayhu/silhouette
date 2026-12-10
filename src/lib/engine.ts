@@ -36,6 +36,7 @@ import { waitForReady } from './exportSupport';
 import type { DecodedFrame, FrameDecoder } from './frameDecoder';
 import { drawFilterOverlays, filterCss, resolveFilter, type ClipFilter } from './filters';
 import { applyErase } from './erase';
+import { activeErase } from './eraseTools';
 import { applyBeauty, isBeautyOn } from './beauty';
 import { createDenoiseChain, type DenoiseChain } from './denoise';
 import { createVoiceChain, type VoiceChain } from './voiceFx';
@@ -789,8 +790,8 @@ export class Engine {
     const fullH = dh / cropRect(tf.crop, 1, 1).sh;
     // 去浮水印：以輸出大小處理（不超過原始解析度），預覽與匯出都套用
     let el: CanvasImageSource = source.el;
-    const regions = this.mediaById.get(clip.mediaId)?.erase;
-    if (regions?.length && !this.bypassErase) {
+    const regions = activeErase(this.mediaById.get(clip.mediaId)?.erase, clip.in + (this.time - clip.start) * clip.speed);
+    if (regions.length && !this.bypassErase) {
       el = applyErase(source.el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), regions);
     }
     // 美肌：在 GPU 上處理，尺寸同去浮水印（不超過原始解析度）
@@ -903,8 +904,8 @@ export class Engine {
     const fullW = dw / cropRect(tf.crop, 1, 1).sw;
     const fullH = dh / cropRect(tf.crop, 1, 1).sh;
     let el: CanvasImageSource = source.el;
-    const regions = this.mediaById.get(o.mediaId)?.erase;
-    if (regions?.length && !this.bypassErase) {
+    const regions = activeErase(this.mediaById.get(o.mediaId)?.erase, o.in + (this.time - o.start) * o.speed);
+    if (regions.length && !this.bypassErase) {
       el = applyErase(source.el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), regions);
     }
     el = this.beautified(el, o, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))));

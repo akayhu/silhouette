@@ -2,7 +2,10 @@ import { useState, type PointerEvent as RPointerEvent } from 'react';
 import { Check, X } from 'lucide-react';
 import { drawnRect } from '../lib/engine';
 import { uid } from '../lib/format';
-import { clipAt, layoutMain, transformOf } from '../lib/timeline';
+import { clipAt, layoutMain, overlayTransform, transformOf } from '../lib/timeline';
+import { moveRegion, regionAt } from '../lib/eraseTools';
+import { poseAt } from '../lib/pose';
+import { toggleFound, useErase } from './panels/eraseJob';
 import type { EraseRegion, ProjectData } from '../lib/types';
 import { useEditor } from './store';
 
@@ -14,20 +17,42 @@ export function updateErase(mediaId: string, fn: (r: EraseRegion[]) => EraseRegi
   record ? commit(apply) : live(apply);
 }
 
+/**
+ * 智能全消作用在哪個片段（主軌或疊加）。指定 mediaId 時找用到這支素材的片段；
+ * 沒指定時是選取中的片段，否則播放頭所在的片段。
+ */
+export function eraseTarget(data: ProjectData, selection: { type: string; id: string } | null, time: number, mediaId?: string) {
+  const main = layoutMain(data.clips);
+  const over = data.overlays.map((o) => ({ ...o, end: o.start + (o.out - o.in) / o.speed }));
+  const mine = (c: { mediaId: string }) => !mediaId || c.mediaId === mediaId;
+  const picked = selection?.type === 'clip' ? main.find((c) => c.id === selection.id) : undefined;
+  const pickedOver = selection?.type === 'overlay' ? over.find((o) => o.id === selection.id) : undefined;
+  const head = clipAt(main, time);
+  const headOver = over.find((o) => time >= o.start && time < o.end && mine(o));
+  const clip = (picked && mine(picked) ? picked : undefined) ?? (pickedOver && mine(pickedOver) ? undefined : head && mine(head) ? head : undefined);
+  const overlay = clip ? undefined : (pickedOver && mine(pickedOver) ? pickedOver : headOver);
+  const item = clip ?? overlay ?? (mediaId ? main.find(mine) ?? over.find(mine) : undefined);
+  if (!item) return null;
+  const kind = main.some((c) => c.id === item.id) ? ('clip' as const) : ('overlay' as const);
+  const source = item.in + clamp(time - item.start, 0, item.end - item.start) * item.speed;
+  const transform = kind === 'clip' ? transformOf(item as (typeof main)[number]) : overlayTransform(item as (typeof over)[number]);
+  return { kind, item, mediaId: item.mediaId, source, transform: { ...transform, ...poseAt(item.keyframes, source) } };
+}
+
 /** 預覽畫面上的框選圖層：拖曳空白處新增框，拖曳框移動，右下角縮放 */
 export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canvasH: number; cssW: number }) {
   const mediaId = useEditor((s) => s.eraseEdit);
   const data = useEditor((s) => s.data);
   const time = useEditor((s) => s.time);
+  const selection = useEditor((s) => s.selection);
+  const found = useErase((s) => s.found);
   const [draft, setDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   if (!mediaId) return null;
   const media = data.media.find((m) => m.id === mediaId);
-  const placed = layoutMain(data.clips);
-  const atHead = clipAt(placed, time);
-  const clip = atHead?.mediaId === mediaId ? atHead : placed.find((c) => c.mediaId === mediaId);
-  if (!media?.width || !media.height || !clip || !canvasW) return null;
+  const target = eraseTarget(data, selection, time, mediaId);
+  if (!media?.width || !media.height || !target || !canvasW) return null;
 
-  const tf = transformOf(clip);
+  const tf = target.transform;
   const { cx, cy, dw, dh } = drawnRect(tf, media.width, media.height, canvasW, canvasH);
   // 框存的是原始畫面座標；畫面翻轉時，螢幕上的位置要鏡射（鏡射兩次回到原值）
   const mirror = <T extends { x: number; y: number; w: number; h: number }>(r: T): T => ({ ...r, x: tf.flipX ? 1 - r.x - r.w : r.x, y: tf.flipY ? 1 - r.y - r.h : r.y });
@@ -78,7 +103,8 @@ export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canv
     e.stopPropagation();
     const el = (e.currentTarget as HTMLElement).closest('[data-frame]') as HTMLElement;
     const a = toUV(e, el);
-    const shown = mirror(r);
+    const now = regionAt(r, target.source) ?? r;
+    const shown = mirror(now);
     let moved = false;
     track((ev) => {
       const b = toUV(ev, el);
@@ -91,15 +117,13 @@ export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canv
       updateErase(
         mediaId,
         (rs) =>
-          rs.map((x) =>
-            x.id !== r.id
-              ? x
-              : mirror(
-                  mode === 'move'
-                    ? { ...x, x: clamp(shown.x + du, 0, 1 - r.w), y: clamp(shown.y + dv, 0, 1 - r.h) }
-                    : { ...x, x: shown.x, y: shown.y, w: clamp(shown.w + du, 0.01, 1 - shown.x), h: clamp(shown.h + dv, 0.01, 1 - shown.y) },
-                ),
-          ),
+          rs.map((x) => {
+            if (x.id !== r.id) return x;
+            // 追蹤中的框：整條路徑跟著平移
+            if (mode === 'move') return moveRegion(r, tf.flipX ? -du : du, tf.flipY ? -dv : dv);
+            const next = mirror({ ...now, x: shown.x, y: shown.y, w: clamp(shown.w + du, 0.01, 1 - shown.x), h: clamp(shown.h + dv, 0.01, 1 - shown.y) });
+            return moveRegion({ ...r, w: next.w, h: next.h }, next.x - now.x, next.y - now.y);
+          }),
         false,
       );
     });
@@ -118,8 +142,10 @@ export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canv
         {regions.map((r, i) => (
           <div
             key={r.id}
-            className="group absolute cursor-move rounded-sm border-2 border-coral bg-coral/15"
-            style={box(mirror(r))}
+            data-testid="erase-box"
+            // 這一刻沒出現的框畫成淡虛線
+            className={`group absolute cursor-move rounded-sm border-2 border-coral ${regionAt(r, target.source) ? 'bg-coral/15' : 'border-dashed opacity-50'}`}
+            style={box(mirror(regionAt(r, target.source) ?? r))}
             onPointerDown={(e) => startEdit(e, r, 'move')}
           >
             <span className="absolute -top-5 left-0 rounded bg-coral px-1 text-[10px] font-bold text-white">{i + 1}</span>
@@ -134,6 +160,22 @@ export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canv
             <span className="absolute -right-1.5 -bottom-1.5 size-3 cursor-nwse-resize rounded-sm border-2 border-coral bg-white" onPointerDown={(e) => startEdit(e, r, 'resize')} />
           </div>
         ))}
+        {found?.mediaId === mediaId &&
+          found.items.map((r, i) => (
+            <button
+              key={r.id}
+              type="button"
+              data-testid="erase-candidate"
+              aria-pressed={found.checked.has(r.id)}
+              aria-label={`偵測結果 ${i + 1}`}
+              className={`absolute rounded-sm border-2 border-dashed ${found.checked.has(r.id) ? 'border-sun bg-sun/25' : 'border-white/70'}`}
+              style={box(mirror(r))}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => toggleFound(r.id)}
+            >
+              <span className="absolute -top-5 left-0 rounded bg-sun px-1 text-[10px] font-bold text-ink">偵測 {i + 1}</span>
+            </button>
+          ))}
         {draft && <div className="pointer-events-none absolute border-2 border-dashed border-white bg-white/20" style={box(draft)} />}
       </div>
       <div className="absolute inset-x-2 top-2 flex items-center gap-2 rounded-xl bg-surface/95 px-3 py-2 text-[11px] font-semibold text-ink shadow-card">

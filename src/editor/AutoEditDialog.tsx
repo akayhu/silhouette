@@ -35,16 +35,22 @@ interface AutoEditState {
 }
 
 let running = false;
+let current: { id: string; controller: AbortController } | null = null;
+/** 分析過的影片記在這次開啟期間：從素材庫再按一次自動剪輯不用重新辨識 */
+const analyzed = new Map<string, AutoEditResult>();
 
 export const useAutoEdit = create<AutoEditState>((set, get) => ({
   jobs: [],
   autoAll: false,
   setAutoAll: (on) => set({ autoAll: on }),
   enqueue: (media) => {
-    set((s) => ({ jobs: [...s.jobs, { media, stage: 'audio' }] }));
+    if (get().jobs.some((j) => j.media.id === media.id)) return;
+    set((s) => ({ jobs: [...s.jobs, { media, stage: 'audio', result: analyzed.get(media.id) }] }));
     void runNext();
   },
   done: () => {
+    // 略過或關掉視窗時分析還沒跑完：停掉，下一支馬上開始
+    if (current && current.id === get().jobs[0]?.media.id) current.controller.abort();
     set((s) => ({ jobs: s.jobs.slice(1) }));
     void runNext();
   },
@@ -59,13 +65,17 @@ async function runNext() {
   const job = useAutoEdit.getState().jobs.find((j) => !j.result && !j.error);
   if (!job) return;
   running = true;
+  const controller = new AbortController();
+  current = { id: job.media.id, controller };
   try {
-    const result = await analyzeVideo(job.media, (stage, progress) => patchJob(job.media, { stage, progress }));
+    const result = await analyzeVideo(job.media, (stage, progress) => patchJob(job.media, { stage, progress }), undefined, controller.signal);
+    analyzed.set(job.media.id, result);
     patchJob(job.media, { result });
   } catch (e) {
-    patchJob(job.media, { error: (e as Error).message });
+    if (!controller.signal.aborted) patchJob(job.media, { error: (e as Error).message });
   } finally {
     running = false;
+    current = null;
     void runNext();
   }
 }
@@ -98,7 +108,10 @@ export function AutoEditDialog() {
   const analysis = raw?.analysis;
 
   // 離開編輯器時清掉佇列，避免分析結果加到別的專案
-  useEffect(() => () => useAutoEdit.setState({ jobs: [], autoAll: false }), []);
+  useEffect(() => () => {
+    current?.controller.abort();
+    useAutoEdit.setState({ jobs: [], autoAll: false });
+  }, []);
 
   // 換下一支影片時：選了「之後都自動套用」就沿用目前設定，否則回到上次記住的偏好
   useEffect(() => {

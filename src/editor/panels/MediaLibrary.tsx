@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpDown, Bookmark, ListPlus, ChevronDown, ChevronRight, Eye, Film, FolderInput, ImageIcon, Info, LayoutGrid, Layers, List, Loader2, Music, Pencil, Plus, Scissors, Search, Star, Tag, Trash2, Brush, Download } from 'lucide-react';
+import { ArrowUpDown, Bookmark, ListPlus, WandSparkles, ChevronDown, ChevronRight, Eye, Film, FolderInput, ImageIcon, Info, LayoutGrid, Layers, List, Loader2, Music, Pencil, Plus, Scissors, Search, Star, Tag, Trash2, Brush, Download } from 'lucide-react';
 import { isMissing } from '../../lib/localMedia';
 import { allTags, filterMedia, isFiltering, NO_FILTER, withTag, withoutTag, type KindFilter, type MediaFilter } from '../../lib/mediaFilter';
 import { folderNames, normalizeFolder, referencedIds, renamed, sizeText, SORT_LABELS, sortMedia, unusedMedia, useCounts, usageOf, withFolder, type SortKey } from '../../lib/mediaOrganize';
@@ -10,7 +10,9 @@ import { DEFAULT_SCENE, MAX_SCENES, pickCuts, segmentsFrom, type SceneClip } fro
 import { formatTime, uid } from '../../lib/format';
 import { layoutMain } from '../../lib/timeline';
 import type { MediaItem } from '../../lib/types';
-import { Button, Modal, useToast } from '../../components/ui';
+import { Button, Modal, useToast, useUpgrade } from '../../components/ui';
+import { useAuth } from '../../lib/auth';
+import { useAutoEdit } from '../AutoEditDialog';
 import { MediaPreview } from '../MediaPreview';
 import { useEditor } from '../store';
 import { addToOverlay, addToTimeline, MEDIA_DRAG_TYPE, patchMedia, placeAt, ProxyTag } from './MediaPanel';
@@ -71,6 +73,13 @@ export function MediaLibrary() {
   const [previewing, setPreviewing] = useState<MediaItem | null>(null);
   const [cleaning, setCleaning] = useState(false);
   const [removing, setRemoving] = useState<Set<string> | null>(null);
+  const { user } = useAuth();
+  const upgrade = useUpgrade();
+  const autoEdit = (m: MediaItem) => {
+    if (user?.plan !== 'pro') return upgrade('自動剪輯是專業版功能，會自動剪掉空拍並加上字幕。');
+    if (isMissing(m)) return toast('這個素材還沒有檔案，先重新提供素材', 'error');
+    useAutoEdit.getState().enqueue(m);
+  };
   const pickedItems = listed.filter((m) => picked.has(m.id));
   const cleanup = useMemo(() => unusedMedia(listed, data), [listed, data]);
 
@@ -176,6 +185,7 @@ export function MediaLibrary() {
       onPatch={(fn) => patchOne(m.id, fn)}
       onRemove={() => requestRemove(new Set([m.id]))}
       onInsert={() => insertAtPlayhead([m])}
+      onAutoEdit={() => autoEdit(m)}
       dragIds={() => (picked.has(m.id) ? visible.filter((x) => picked.has(x.id)).map((x) => x.id) : [m.id])}
     />
   );
@@ -546,6 +556,7 @@ interface CardProps {
   onPatch: (fn: (m: MediaItem) => MediaItem) => void;
   onRemove: () => void;
   onInsert: () => void;
+  onAutoEdit: () => void;
   dragIds: () => string[];
 }
 
@@ -634,6 +645,9 @@ function MediaCard(p: CardProps) {
             <button type="button" onClick={p.onPreview} className={`${iconBtn} !p-1`} aria-label="預覽素材" title="預覽：先看一遍、選一段再加到時間軸"><Eye className="size-3.5" /></button>
             {m.kind !== 'audio' && (
               <button type="button" onClick={p.onInsert} data-testid={`media-insert-${m.id}`} className={`${iconBtn} !p-1`} aria-label="插在播放頭位置" title="插在播放頭位置，後面的內容往後移"><ListPlus className="size-3.5" /></button>
+            )}
+            {m.kind === 'video' && (
+              <button type="button" onClick={p.onAutoEdit} data-testid={`media-autoedit-${m.id}`} className={`${iconBtn} !p-1`} aria-label="自動剪輯" title="自動剪輯：剪空拍、上字幕，選版本後接到主軌"><WandSparkles className="size-3.5" /></button>
             )}
             <button type="button" onClick={p.onRename} className={`${iconBtn} !p-1`} aria-label="改名" title="改名（也可以點名稱兩下）"><Pencil className="size-3.5" /></button>
             <button type="button" onClick={p.onTag} className={`${iconBtn} !p-1`} aria-label="加標籤" title="加標籤，之後可以用標籤篩選"><Tag className="size-3.5" /></button>

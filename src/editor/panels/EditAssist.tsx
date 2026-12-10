@@ -3,14 +3,13 @@ import { BookOpen, Check, Flame, Loader2, MoveHorizontal, ScanSearch, Smartphone
 import { chapterWarnings, chapterText, stamp } from '../../lib/chapters';
 import { detectChapters, type DetectedChapter } from '../../lib/chapterDetect';
 import { findBoring, FIX_LABELS, type BoringRange, type MotionWindow } from '../../lib/boring';
-import { convertAspect, ASPECT_RATIO } from '../../lib/aspectConvert';
+import { reframeTo } from '../../lib/reframeAll';
 import { isLaugh } from '../../lib/autoScore';
 import { isEmphasis } from '../../lib/autoEffects';
 import { captionsInRange, pickTimelineHook, prependHook, sliceMain } from '../../lib/hookPrepend';
 import { motionScoreAt } from '../../lib/mixEdit';
 import { PLATFORMS, platformWarnings } from '../../lib/platforms';
-import { suggestReframeX } from '../../lib/reframe';
-import { aspectSize, layoutMain, mainDuration, splitMainAt } from '../../lib/timeline';
+import { layoutMain, mainDuration, splitMainAt } from '../../lib/timeline';
 import { formatTime, uid } from '../../lib/format';
 import type { Aspect, ProjectData } from '../../lib/types';
 import { Button, useToast } from '../../components/ui';
@@ -19,7 +18,7 @@ import { snapshotNow } from '../snapshot';
 import { useEditor } from '../store';
 import { AssistCard as Card } from './AssistCard';
 import { AssistMore } from './AssistMore';
-import { faceDetectionSupported, suggestFaceX } from '../../lib/faceReframe';
+import { faceDetectionSupported } from '../../lib/faceReframe';
 
 /** 剪輯輔助：自動章節、預告開頭、畫面太平的段落、橫直轉換、平台檢查（都是針對目前時間軸上的內容） */
 export function EditAssist({ seek }: { seek: (t: number) => void }) {
@@ -111,20 +110,9 @@ export function EditAssist({ seek }: { seek: (t: number) => void }) {
     setConverting(true);
     try {
       const d = useEditor.getState().data;
-      const { width: W, height: H } = aspectSize(target, 1080);
-      const sizes: Record<string, { w: number; h: number }> = {};
-      const xs: Record<string, number> = {};
-      for (const m of d.media) if (m.width && m.height) sizes[m.id] = { w: m.width, h: m.height };
-      for (const c of d.clips) {
-        const m = d.media.find((x) => x.id === c.mediaId);
-        const s = sizes[c.mediaId];
-        if (!m || !s || s.w / s.h <= ASPECT_RATIO[target] * 1.04) continue;
-        const o = { fit: 'cover' as const, scale: 1, W, H };
-        const r = (await suggestFaceX(m, c.in, c.out, o)) ?? (await suggestReframeX(m, c.in, c.out, o).catch(() => null));
-        if (r) xs[c.id] = r.x;
-      }
+      const convertNow = await reframeTo(d, target);
       void snapshotNow('換畫面比例前');
-      const out = convertAspect(useEditor.getState().data, target, xs, sizes);
+      const out = convertNow(useEditor.getState().data);
       useEditor.getState().commit(() => out.data);
       toast(`已轉成 ${target}：${out.info.cropped} 段重新構圖${out.info.letterboxed ? `、${out.info.letterboxed} 段完整放進去補背景` : ''}。字幕、貼紙的位置請再檢查`, 'success');
     } finally {

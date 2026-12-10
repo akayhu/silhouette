@@ -94,6 +94,7 @@ npm run dev
 | ASS 與逐字稿匯出 | `serializeAss`（樣式、位置、雙語第二行縮小，不含動畫）與 `serializeTranscript` |
 | 隱藏軌道、縮放到全部 | `ProjectData.hidden`（字幕／貼紙／疊加）引擎跳過繪製，預覽與匯出一致；`Shift+Z` 由時間軸量寬度計算 zoom |
 | 拖放與貼上素材 | 素材卡片 `draggable`，時間軸 `onDrop` 依落點算主軌插入位置；`paste` 事件與桌面檔案拖放走 `importAndPlace`；多選拖放與「插在播放頭」用 `mediaPlace.placeMain` |
+| 智能剪輯工作 | `smartJob.ts` 在元件外跑（切分頁不中斷、可取消）；`smartParts.ts`：套用項目、沿用自動剪輯偏好、`applyOnto` 只忽略背景欄位變動，使用者改過就不套用；`runSmartEdit` 比較多個模板共用一份辨識快取 |
 | 素材檔案管理 | `mediaFiles.ts`：讀不了的格式說明、重新提供的配對（不完全符合要確認）；`freeSpace.ts` 比對所有專案、草稿、常用、版本紀錄後列出可刪的本機檔案 |
 | 進度條與倒數計時 | 貼紙軌 `meter` 項目，依貼紙長度畫出，預覽與逐格匯出一致 |
 | 人聲壓縮器 | `DynamicsCompressorNode` 加補償增益，單一 0～100 強度；接在降噪→變聲→等化器之後 |

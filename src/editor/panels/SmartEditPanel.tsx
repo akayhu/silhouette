@@ -1,22 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Activity, Check, Download, ExternalLink, Film, FolderPlus, Images, Loader2, Music2, RotateCcw, WandSparkles } from 'lucide-react';
-import { api, ApiError } from '../../lib/api';
-import { sliceProject } from '../../lib/highlightClip';
-import { exportVideo } from '../../lib/exportVideo';
-import { persistableData } from '../../lib/localMedia';
-import { aspectSize } from '../../lib/timeline';
+import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { coverSize, defaultCover, renderCover } from '../../lib/cover';
 import { formatTime } from '../../lib/format';
 import { checkOpeningHook, swapToOpening } from '../../lib/hookCheck';
-import { findHighlights, type HighlightCandidate } from '../../lib/highlightDetect';
 import { findSimilarAdjacentShots, type SimilarShotPair } from '../../lib/shotSimilarity';
 import { brollCandidates } from '../../lib/autoBroll';
 import { takeIntentTemplate } from '../../lib/autoPick';
-import { AUTO_STEPS, nextAutoProgress, type AutoProgress } from '../../lib/autoProgress';
-import { runSmartEdit, type SmartEditResult } from '../../lib/smartEdit';
+import { AUTO_STEPS } from '../../lib/autoProgress';
+import type { SmartEditResult } from '../../lib/smartEdit';
+import { cutKey } from '../../lib/aiTools';
+import { editKey, PART_LABELS, type SmartPart } from '../../lib/smartParts';
+import { applyCandidate, cancelSmart, exportHighlights, findHighlightClips, highlightKey, makeHighlightProjects, previewCuts, runAuto, runTemplates, toggleCut, togglePart, useSmart } from './smartJob';
 import { SMART_TEMPLATES, type SmartTemplate } from '../../lib/templates';
-import type { LibraryTrack, ProjectData } from '../../lib/types';
+import type { LibraryTrack } from '../../lib/types';
 import { StylePreview } from '../../components/StylePreview';
 import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
 import { useEditor } from '../store';
@@ -62,7 +59,7 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
   const toast = useToast();
   const hasClips = useEditor((s) => s.data.clips.length > 0);
   const captionCount = useEditor((s) => s.data.captions.filter((c) => !c.role).length);
-  const clipsKey = useEditor((s) => s.data.clips.map((c) => `${c.id}:${c.mediaId}:${c.in}:${c.out}`).join('|'));
+  const clipsKey = useEditor((s) => highlightKey(s.data));
   const [library, setLibrary] = useState<LibraryTrack[]>([]);
   // 首頁選過「我要剪這種影片」就預先選好對應模板（只用一次）
   const [intent] = useState(() => takeIntentTemplate(SMART_TEMPLATES));
@@ -80,27 +77,17 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
   const [flashSoft, setFlashSoft] = useState(true);
   const [flashMusic, setFlashMusic] = useState(true);
   const [flashDone, setFlashDone] = useState<{ photos: number; duration: number; music: string | null } | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [autoProgress, setAutoProgress] = useState<AutoProgress | null>(null);
-  const [done, setDone] = useState<{ tpl: SmartTemplate; counts: SmartEditResult['counts']; auto?: string[] } | null>(null);
-  // 選 2-3 個模板時，先把每個模板實際跑過一次（真正的剪輯結果，不是猜的），
-  // 列出來比較之後再選一個套用；只選 1 個就跟以前一樣直接套用，不用多一次確認
-  const [candidates, setCandidates] = useState<{ tpl: SmartTemplate; result: SmartEditResult }[] | null>(null);
   const [weakOpening, setWeakOpening] = useState<string | null>(null);
   const [similarPairs, setSimilarPairs] = useState<SimilarShotPair[]>([]);
-  const [findingHighlights, setFindingHighlights] = useState(false);
-  const [highlights, setHighlights] = useState<{ candidate: HighlightCandidate; thumb: string }[] | null>(null);
-  // 精彩片段：勾選要處理的幾段，轉成新專案，或各自匯出成檔案
-  const [picked, setPicked] = useState<Set<number>>(new Set());
-  const [hlBusy, setHlBusy] = useState<string | null>(null);
-  const [madeProjects, setMadeProjects] = useState<{ id: string; name: string }[]>([]);
-  const [madeFiles, setMadeFiles] = useState<{ name: string; url: string; size: number }[]>([]);
-  const exportAbort = useRef<AbortController | null>(null);
-  const fileUrls = useRef<string[]>([]);
-  useEffect(() => () => {
-    exportAbort.current?.abort();
-    fileUrls.current.forEach((u) => URL.revokeObjectURL(u));
-  }, []);
+  const { status, progress: autoProgress, done, candidates, preview, parts, highlights, highlightSec, vertical, highlightBusy: hlBusy, highlightAbort, projects: madeProjects, files: madeFiles } = useSmart();
+  const projectData = useEditor((s) => s.data);
+  // 播放時 store 一直在變，只有專案內容或預覽換了才重算
+  const previewValid = useMemo(() => !!preview && preview.base === editKey(projectData), [preview, projectData]);
+  const aspect = useEditor((s) => s.data.aspect);
+  const shownHighlights = highlights && highlights.key === clipsKey ? highlights : null;
+  const picked = shownHighlights?.picked ?? new Set<number>();
+  const setDone = (v: null) => useSmart.setState({ done: v });
+  const anyPart = Object.values(parts).some(Boolean);
 
   useEffect(() => {
     api.music().then((r) => setLibrary(r.items)).catch(() => setLibrary([]));
@@ -110,7 +97,6 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
   useEffect(() => {
     setWeakOpening(null);
     setSimilarPairs([]);
-    setHighlights(null);
     if (!clipsKey) return;
     let cancelled = false;
     const base = useEditor.getState().data;
@@ -134,110 +120,10 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
     toast('已把動態較大的片段換到開場', 'success');
   };
 
-  // 精彩片段抓取：逐格讀整支影片的畫面動態，比較花時間，不自動跑，按了才分析
-  const findHighlightClips = async () => {
-    setFindingHighlights(true);
-    setHighlights(null);
-    try {
-      const base = useEditor.getState().data;
-      const result = await findHighlights(base);
-      if (useEditor.getState().data !== base) return toast('分析期間專案有變動，請再試一次', 'info');
-      if (!result.length) return toast('沒有找到明顯突出的片段，可能影片本身節奏就很平均', 'info');
-      // 縮圖依序畫（不平行）：好幾個 Engine 同時搶同一段影片解碼容易來不及就緒
-      const { width, height } = coverSize(base);
-      const tw = 96;
-      const th = Math.max(1, Math.round((tw * height) / width));
-      const withThumbs: { candidate: HighlightCandidate; thumb: string }[] = [];
-      for (const candidate of result) {
-        const canvas = await renderCover(base, { ...defaultCover(), time: candidate.start }, tw, th);
-        withThumbs.push({ candidate, thumb: canvas.toDataURL('image/jpeg', 0.75) });
-      }
-      if (useEditor.getState().data !== base) return;
-      setHighlights(withThumbs);
-      setPicked(new Set(withThumbs.map((_, i) => i)));
-      setMadeProjects([]);
-      clearMadeFiles();
-    } finally {
-      setFindingHighlights(false);
-    }
-  };
-
-  const clearMadeFiles = () => {
-    fileUrls.current.forEach((u) => URL.revokeObjectURL(u));
-    fileUrls.current = [];
-    setMadeFiles([]);
-  };
-
-  const pickedList = () => (highlights ?? []).filter((_, i) => picked.has(i)).map((h) => h.candidate);
-  const hlName = (c: HighlightCandidate, n: number) => `${useEditor.getState().name || '未命名專案'}-${c.title?.trim() || `精彩片段${n}`}`.slice(0, 100);
-
-  const makeProjects = async () => {
-    const list = pickedList();
-    if (!list.length) return toast('先勾選要處理的片段', 'info');
-    const base = useEditor.getState().data;
-    setMadeProjects([]);
-    let done = 0;
-    try {
-      for (const [i, c] of list.entries()) {
-        setHlBusy(`建立專案 ${i + 1}/${list.length}`);
-        const name = hlName(c, i + 1);
-        const sliced = sliceProject(base, c.start, c.end);
-        const { project } = await api.createProject({ name, aspect: base.aspect });
-        await api.updateProject(project.id, { data: persistableData(sliced) });
-        setMadeProjects((m) => [...m, { id: project.id, name }]);
-        done++;
-      }
-      toast(`已建立 ${done} 個新專案`, 'success');
-    } catch (e) {
-      if (e instanceof ApiError && e.code === 'UPGRADE_REQUIRED') {
-        upgrade(`免費版每月最多建立 3 個專案${done ? `，已建立 ${done} 個` : ''}。升級專業版就不限專案數。`);
-      } else {
-        toast('建立專案失敗：' + (e as Error).message, 'error');
-      }
-    } finally {
-      setHlBusy(null);
-    }
-  };
-
-  const exportFiles = async () => {
-    const list = pickedList();
-    if (!list.length) return toast('先勾選要處理的片段', 'info');
-    const base = useEditor.getState().data;
-    const quality = isPro ? 1080 : 720;
-    const { width, height } = aspectSize(base.aspect, quality);
-    const controller = new AbortController();
-    exportAbort.current = controller;
-    clearMadeFiles();
-    try {
-      for (const [i, c] of list.entries()) {
-        const label = `匯出 ${i + 1}/${list.length}`;
-        setHlBusy(label);
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const out = await exportVideo(canvas, sliceProject(base, c.start, c.end), {
-          signal: controller.signal,
-          quality,
-          watermark: !isPro,
-          onStage: (s) => setHlBusy(`${label}：${s}`),
-          onProgress: (p) => setHlBusy(`${label}：${Math.round(p * 100)}%`),
-        });
-        const url = URL.createObjectURL(out.blob);
-        fileUrls.current.push(url);
-        setMadeFiles((f) => [...f, { name: `${hlName(c, i + 1)}.${out.ext}`, url, size: out.blob.size }]);
-      }
-      toast(`已匯出 ${list.length} 支短片`, 'success');
-    } catch (e) {
-      if (!controller.signal.aborted) toast('匯出失敗：' + (e as Error).message, 'error');
-    } finally {
-      exportAbort.current = null;
-      setHlBusy(null);
-    }
-  };
+  const makeProjects = () => makeHighlightProjects((n) => upgrade(`免費版每月最多建立 3 個專案${n ? `，已建立 ${n} 個` : ''}。升級專業版就不限專案數。`));
 
   const toggle = (t: SmartTemplate) => {
-    setDone(null);
-    setCandidates(null);
+    useSmart.setState({ done: null, candidates: null });
     setSelected((s) => {
       if (s.some((x) => x.id === t.id)) return s.filter((x) => x.id !== t.id);
       if (s.length >= MAX_COMPARE) return s; // 最多比較 3 個，避免要跑太多次分析
@@ -245,70 +131,20 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
     });
   };
 
-  const applyResult = (tpl: SmartTemplate, result: SmartEditResult, base: ProjectData, auto?: string[]) => {
-    // 分析期間又改了專案就不套用，避免蓋掉修改
-    if (useEditor.getState().data !== base) {
-      toast('剪輯期間專案有變動，請再試一次', 'info');
-      return;
-    }
-    useEditor.getState().commit(() => result.data);
-    setDone({ tpl, counts: result.counts, auto });
-    setCandidates(null);
-    toast(auto ? `已一鍵自動剪輯，挑了「${tpl.name}」模板` : `已套用「${tpl.name}」模板`, 'success');
-  };
-
   // 一鍵自動剪輯：不用選模板，剪空拍、剪掉講錯重講、上字幕，依內容挑模板，花字、配樂、音效一次配好
-  const runAuto = async () => {
+  const startAuto = () => {
     if (!isPro) return upgrade('一鍵自動剪輯是專業版功能，剪輯、字幕、花字、配樂和音效一次完成。');
-    const base = useEditor.getState().data;
-    if (!base.clips.length) return toast('主軌上還沒有影片', 'error');
-    setDone(null);
-    setCandidates(null);
-    try {
-      setStatus('分析影片內容');
-      setAutoProgress({ step: 0, detail: '分析影片內容' });
-      const result = await runSmartEdit(base, 'auto', library, { regenerateCaptions: regen, broll: withBroll && brollPool > 0 }, (message) => {
-        setStatus(message);
-        setAutoProgress((p) => nextAutoProgress(p, message));
-      });
-      applyResult(result.template, result, base, result.matched);
-    } catch (e) {
-      toast('一鍵自動剪輯失敗：' + (e as Error).message, 'error');
-    } finally {
-      setStatus(null);
-      setAutoProgress(null);
-    }
+    void runAuto(library, { regenerateCaptions: regen, broll: withBroll && brollPool > 0 });
   };
 
-  const run = async () => {
+  const run = () => {
     if (!isPro) return upgrade('智能剪輯是專業版功能，一鍵完成剪輯、字幕、花字、配樂和音效。');
-    const base = useEditor.getState().data;
-    if (!base.clips.length) return toast('主軌上還沒有影片', 'error');
-    setDone(null);
-    setCandidates(null);
-    try {
-      if (selected.length === 1) {
-        setStatus('分析影片內容');
-        const result = await runSmartEdit(base, selected[0], library, { regenerateCaptions: regen }, setStatus);
-        applyResult(selected[0], result, base);
-        return;
-      }
-      // 2-3 個模板依序實際跑一次，不會互相干擾（runSmartEdit 不會動到目前的專案，只是算出結果）
-      const results: { tpl: SmartTemplate; result: SmartEditResult }[] = [];
-      for (const tpl of selected) {
-        setStatus(`分析「${tpl.name}」`);
-        results.push({ tpl, result: await runSmartEdit(base, tpl, library, { regenerateCaptions: regen }, setStatus) });
-      }
-      if (useEditor.getState().data !== base) {
-        toast('剪輯期間專案有變動，請再試一次', 'info');
-        return;
-      }
-      setCandidates(results);
-    } catch (e) {
-      toast('智能剪輯失敗：' + (e as Error).message, 'error');
-    } finally {
-      setStatus(null);
-    }
+    void runTemplates(selected, library, regen);
+  };
+
+  const showCuts = () => {
+    if (!isPro) return upgrade('智能剪輯是專業版功能，一鍵完成剪輯、字幕、花字、配樂和音效。');
+    void previewCuts();
   };
 
   const runPhotoFlash = () => {
@@ -376,14 +212,21 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
             <div className="min-w-0 flex-1">
               <div className="text-xs font-bold">精彩片段</div>
               <p className="mt-0.5 text-[11px] leading-relaxed text-ink-soft">依字幕密度、強調詞和畫面動態，抓出影片裡幾段比較突出的時間窗，可以一鍵轉成新專案，或直接匯出成短片檔案。</p>
-              <Button variant="secondary" size="sm" className="mt-2" disabled={findingHighlights} onClick={findHighlightClips}>
-                {findingHighlights ? <Loader2 className="size-3.5 animate-spin" /> : <Film className="size-3.5" />}
-                {findingHighlights ? '分析畫面中…' : '找精彩片段'}
+              <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="片段長度">
+                {[15, 20, 30, 60].map((n) => (
+                  <button key={n} type="button" aria-pressed={highlightSec === n} onClick={() => useSmart.setState({ highlightSec: n })} className={`rounded-lg px-2 py-1 text-[11px] font-bold ${highlightSec === n ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-ink'}`}>
+                    {n} 秒
+                  </button>
+                ))}
+              </div>
+              <Button variant="secondary" size="sm" className="mt-2" disabled={!!hlBusy} onClick={() => void findHighlightClips()}>
+                {hlBusy && !shownHighlights ? <Loader2 className="size-3.5 animate-spin" /> : <Film className="size-3.5" />}
+                {hlBusy && !shownHighlights ? hlBusy : '找精彩片段'}
               </Button>
-              {highlights && (
+              {shownHighlights && (
                 <>
                   <ul className="mt-2.5 space-y-1.5">
-                    {highlights.map(({ candidate: h, thumb }, i) => (
+                    {shownHighlights.items.map(({ candidate: h, thumb }, i) => (
                       <li key={h.start} className="flex items-center gap-2.5 rounded-xl bg-sunken p-2">
                         <input
                           type="checkbox"
@@ -391,7 +234,7 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
                           aria-label={`選取第 ${i + 1} 段`}
                           checked={picked.has(i)}
                           disabled={!!hlBusy}
-                          onChange={(e) => setPicked((p) => { const n = new Set(p); e.target.checked ? n.add(i) : n.delete(i); return n; })}
+                          onChange={(e) => useSmart.setState({ highlights: { ...shownHighlights, picked: new Set(e.target.checked ? [...picked, i] : [...picked].filter((x) => x !== i)) } })}
                         />
                         <img src={thumb} alt="" className="h-12 w-8 shrink-0 rounded-md object-cover" />
                         <div className="min-w-0 flex-1">
@@ -407,19 +250,25 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
                     ))}
                   </ul>
                   <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">勾選的片段會連同字幕、貼紙、配樂一起切出來，不會動到目前的專案。</p>
+                  {aspect !== '9:16' && (
+                    <label className="mt-2 flex items-center gap-2 text-xs">
+                      <input type="checkbox" className="accent-brand" data-testid="highlight-vertical" checked={vertical} disabled={!!hlBusy} onChange={(e) => useSmart.setState({ vertical: e.target.checked })} />
+                      轉成直式 9:16（依畫面重點重新構圖）
+                    </label>
+                  )}
                   <div className="mt-2 grid grid-cols-2 gap-2">
-                    <Button size="sm" disabled={!!hlBusy || !picked.size} onClick={makeProjects}>
+                    <Button size="sm" disabled={!!hlBusy || !picked.size} onClick={() => void makeProjects()}>
                       <FolderPlus className="size-3.5" /> 轉成新專案（{picked.size}）
                     </Button>
-                    <Button variant="secondary" size="sm" disabled={!!hlBusy || !picked.size} onClick={exportFiles}>
+                    <Button variant="secondary" size="sm" disabled={!!hlBusy || !picked.size} onClick={() => void exportHighlights(isPro)}>
                       <Download className="size-3.5" /> 匯出成檔案（{picked.size}）
                     </Button>
                   </div>
                   {hlBusy && (
                     <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-brand-soft/60 px-3 py-2 text-xs text-ink-soft">
                       <span className="flex items-center gap-1.5"><Loader2 className="size-3.5 animate-spin" /> {hlBusy}</span>
-                      {exportAbort.current && (
-                        <button className="font-bold text-brand" onClick={() => exportAbort.current?.abort()}>取消</button>
+                      {highlightAbort && (
+                        <button className="font-bold text-brand" onClick={() => highlightAbort.abort()}>取消</button>
                       )}
                     </div>
                   )}
@@ -530,7 +379,7 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
         <p className="mt-1 text-xs leading-relaxed text-ink-soft">
           不用選模板：自動剪掉空拍和「嗯、啊」、幾乎一樣的整句重講只留後面那次，辨識字幕，依內容挑模板，重點句做成花字，音樂音效一起配好。
         </p>
-        <Button className="mt-2.5 w-full" onClick={runAuto} disabled={!!status || !hasClips}>
+        <Button className="mt-2.5 w-full" onClick={startAuto} disabled={!!status || !hasClips || !anyPart}>
           {status ? <Loader2 className="size-4 animate-spin" /> : <WandSparkles className="size-4" />}
           {autoProgress ? '處理中…' : (status ?? (!hasClips ? '先把影片加到主軌' : '一鍵自動剪輯'))}
         </Button>
@@ -553,6 +402,12 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
             })}
           </ol>
         )}
+        {status && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2 text-xs text-ink-soft" data-testid="smart-job" role="status">
+            <span className="min-w-0 truncate">{status}</span>
+            <button type="button" className="shrink-0 font-bold text-brand" onClick={cancelSmart}>取消</button>
+          </div>
+        )}
         {brollPool > 0 && (
           <label className="mt-2 flex items-start gap-2 text-xs">
             <input type="checkbox" className="mt-0.5 accent-brand" checked={withBroll} onChange={(e) => setWithBroll(e.target.checked)} />
@@ -563,6 +418,39 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
           </label>
         )}
       </div>
+      <details className="mt-3 rounded-xl border border-line px-3 py-2" data-testid="smart-parts">
+        <summary className="cursor-pointer text-xs font-bold">套用哪些項目（{Object.values(parts).filter(Boolean).length}／{Object.keys(PART_LABELS).length}）</summary>
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          {(Object.keys(PART_LABELS) as SmartPart[]).map((k) => (
+            <label key={k} className="flex items-center gap-1.5 text-xs">
+              <input type="checkbox" className="accent-brand" checked={parts[k]} disabled={!!status} onChange={() => togglePart(k)} />
+              {PART_LABELS[k]}
+            </label>
+          ))}
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-ink-mute">沒勾的保持原狀，例如不勾濾鏡就不會動到你調過的顏色。一鍵自動剪輯和模板都照這裡。</p>
+      </details>
+      {parts.cut && (
+        <div className="mt-2 rounded-xl border border-line px-3 py-2">
+          <button type="button" className="text-xs font-bold text-brand disabled:opacity-50" data-testid="preview-cuts" disabled={!!status || !hasClips} onClick={showCuts}>
+            先看會剪掉哪些段落
+          </button>
+          {preview && previewValid && (
+            <div data-testid="cut-preview">
+              <p className="mt-1 text-[11px] text-ink-mute">取消勾選的段落會保留。接著按一鍵自動剪輯或套用模板。</p>
+              <ul className="mt-1.5 max-h-40 space-y-1 overflow-auto">
+                {preview.cuts.map((cut) => (
+                  <li key={cutKey(cut)} className="flex items-center gap-2 text-[11px]">
+                    <input type="checkbox" className="accent-brand" aria-label={`剪掉 ${formatTime(cut[0], true)} 開始的段落`} checked={!preview.keep.has(cutKey(cut))} disabled={!!status} onChange={() => toggleCut(cut)} />
+                    <button type="button" className="font-bold tabular-nums hover:text-brand" onClick={() => seek(cut[0])}>{formatTime(cut[0], true)}–{formatTime(cut[1], true)}</button>
+                    <span className="text-ink-mute">{(cut[1] - cut[0]).toFixed(1)} 秒</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
       {intent && <p className="mt-3 rounded-xl bg-sunken px-3 py-2 text-xs text-ink-soft">依你在首頁選的類型，已預先選好「{intent.name}」模板，可以改選別的。</p>}
       <p className="mt-4 text-xs leading-relaxed text-ink-mute">
         想自己挑風格？選 1 個模板直接套用，或選 2-3 個先比較結果再決定。完成後每一項都能再調整，也能一鍵復原。
@@ -613,7 +501,7 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
 
       {candidates ? (
         <div className="mt-4 space-y-2.5">
-          {candidates.map(({ tpl, result }) => (
+          {candidates.map(({ tpl, result }, i) => (
             <div key={tpl.id} className="rounded-2xl border border-line bg-surface p-3">
               <div className="text-sm font-extrabold">{tpl.name}</div>
               <ul className="mt-1.5 space-y-0.5 text-xs text-ink-soft">
@@ -621,12 +509,12 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
                   <li key={l}>・{l}</li>
                 ))}
               </ul>
-              <Button size="sm" className="mt-2.5 w-full" onClick={() => applyResult(tpl, result, useEditor.getState().data)}>
+              <Button size="sm" className="mt-2.5 w-full" onClick={() => applyCandidate(i)}>
                 套用「{tpl.name}」
               </Button>
             </div>
           ))}
-          <Button variant="secondary" size="sm" className="w-full" onClick={() => setCandidates(null)}>
+          <Button variant="secondary" size="sm" className="w-full" onClick={() => useSmart.setState({ candidates: null })}>
             重新選擇模板
           </Button>
         </div>
@@ -649,7 +537,7 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
           </div>
         </div>
       ) : (
-        <Button className="mt-4 w-full" onClick={run} disabled={!!status || !hasClips || selected.length === 0}>
+        <Button className="mt-4 w-full" onClick={run} disabled={!!status || !hasClips || selected.length === 0 || !anyPart}>
           {status ? <Loader2 className="size-4 animate-spin" /> : <WandSparkles className="size-4" />}
           {status ?? (!hasClips ? '先把影片加到主軌' : selected.length > 1 ? `比較這 ${selected.length} 個模板` : '一鍵智能剪輯')}
         </Button>

@@ -23,14 +23,14 @@ const STEP_SEC = 5;
 /** 候選彼此間隔至少窗口的這個比例，避免同一段反覆入選 */
 const MIN_GAP_RATIO = 0.5;
 
-export async function findHighlights(d: Pick<ProjectData, 'clips' | 'captions' | 'media'>, count = 3): Promise<HighlightCandidate[]> {
+export async function findHighlights(d: Pick<ProjectData, 'clips' | 'captions' | 'media'>, count = 3, windowSec = WINDOW_SEC): Promise<HighlightCandidate[]> {
   const duration = mainDuration(d.clips);
-  if (duration < WINDOW_SEC * 1.5) return [];
+  if (duration < windowSec * 1.5) return [];
   const placed = layoutMain(d.clips);
   const mediaById = new Map(d.media.map((m) => [m.id, m]));
 
   const windows: { start: number; end: number }[] = [];
-  for (let t = 0; t + WINDOW_SEC <= duration; t += STEP_SEC) windows.push({ start: t, end: t + WINDOW_SEC });
+  for (let t = 0; t + windowSec <= duration; t += STEP_SEC) windows.push({ start: t, end: t + windowSec });
   if (!windows.length) return [];
 
   // 字幕密度與強調詞：純文字／時間比對，很快
@@ -50,7 +50,7 @@ export async function findHighlights(d: Pick<ProjectData, 'clips' | 'captions' |
       continue;
     }
     const from = clip.in + (w.start - clip.start);
-    const dur = Math.min(WINDOW_SEC, clip.out - from);
+    const dur = Math.min(windowSec, clip.out - from);
     motion.push(dur > 0.3 ? await motionScoreAt(media, from, dur) : 0);
   }
 
@@ -65,7 +65,7 @@ export async function findHighlights(d: Pick<ProjectData, 'clips' | 'captions' |
   const scored = windows.map((w, i) => ({ ...w, score: nChars[i] * 0.3 + nEmphasis[i] * 0.4 + nMotion[i] * 0.3 }));
   scored.sort((a, b) => b.score - a.score);
 
-  const minGap = WINDOW_SEC * MIN_GAP_RATIO;
+  const minGap = windowSec * MIN_GAP_RATIO;
   const picked: { start: number; end: number; score: number }[] = [];
   for (const c of scored) {
     if (c.score <= 0) break;

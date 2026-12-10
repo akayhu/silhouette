@@ -3,6 +3,7 @@ import { captionFromWords, captionTrackKeys, clipLength, isLocked, layoutMain, r
 import { analyzeRange, complement, type Range } from './autoEdit';
 import { uid } from './format';
 import { correctCaptions, cutKey } from './aiTools';
+import type { Analysis } from './autoPlan';
 import type { Caption, CaptionWord, ClipMotion, MediaItem, ProjectData, StickerItem, TransitionType, VideoClip } from './types';
 
 /** 字幕依重疊分成好幾列時，整批新增/改寫字幕的流程只要有任何一列被鎖定就不要動，避免蓋過使用者鎖定某一列的用意 */
@@ -32,6 +33,8 @@ export interface AutoEffectRun {
   cache?: Map<string, Awaited<ReturnType<typeof analyzeRange>>>;
   /** 這幾刀不要剪（cutKey） */
   keep?: Set<string>;
+  /** 依使用者偏好重新算每段影片要保留的範圍 */
+  replan?: (analysis: Analysis) => Range[];
 }
 
 export interface AutoEffectPlan {
@@ -117,7 +120,7 @@ async function cutAndCaption(d: ProjectData, opts: AutoEffectOptions, counts: Au
       // 不剪進和前後片段重疊的轉場區
       const lo = c.start + c.overlap;
       const hi = c.end - (placed[c.index + 1]?.overlap ?? 0);
-      for (const [a, b] of complement(r.keeps, c.in, c.out)) {
+      for (const [a, b] of complement(run.replan && r.analysis ? run.replan(r.analysis) : r.keeps, c.in, c.out)) {
         const ta = Math.max(lo, toT(a));
         const tb = Math.min(hi, toT(b));
         if (tb - ta >= 0.05) cuts.push([ta, tb]);

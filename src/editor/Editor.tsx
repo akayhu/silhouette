@@ -46,6 +46,7 @@ import { FilterPanel } from './panels/FilterPanel';
 import { BeautyPanel } from './panels/BeautyPanel';
 import { DenoisePanel } from './panels/DenoisePanel';
 import { SmartEditPanel } from './panels/SmartEditPanel';
+import { openSmartProject } from './panels/smartJob';
 import { MixPanel } from './panels/MixPanel';
 import { ExportDialog } from './ExportDialog';
 import { setCaptionEdge, ShortcutsDialog } from './Shortcuts';
@@ -91,6 +92,10 @@ export default function Editor() {
   const { id } = useParams<{ id: string }>();
   useEffect(() => cancelAiJob, [id]);
   useEffect(() => cancelEraseJob, [id]);
+  useEffect(() => {
+    openSmartProject(id ?? null);
+    return () => openSmartProject(null);
+  }, [id]);
   const { user } = useAuth();
   const [tab, setTab] = useState<Tab>('media');
   const [exporting, setExporting] = useState(false);

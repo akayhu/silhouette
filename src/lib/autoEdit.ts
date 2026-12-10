@@ -96,9 +96,9 @@ export async function analyzeRange(
   return { keeps, segments: finalSegments, hasSpeech: true, retakes: retakePairs.length, analysis };
 }
 
-export async function analyzeVideo(media: MediaItem, onStage: (stage: AutoEditStage, progress?: number) => void, model?: string): Promise<AutoEditResult> {
+export async function analyzeVideo(media: MediaItem, onStage: (stage: AutoEditStage, progress?: number) => void, model?: string, signal?: AbortSignal): Promise<AutoEditResult> {
   const duration = media.duration;
-  const { keeps, segments, hasSpeech, retakes, analysis } = await analyzeRange(media, 0, duration, onStage, model);
+  const { keeps, segments, hasSpeech, retakes, analysis } = await analyzeRange(media, 0, duration, onStage, model, signal);
   if (!hasSpeech) return { duration, keeps, segments: [], cuts: 0, removed: 0, hasSpeech: false, retakes: 0 };
   const kept = keeps.reduce((n, [x, y]) => n + y - x, 0);
   return { duration, keeps, segments, cuts: complement(keeps, 0, duration).filter(([x, y]) => y - x > 0.05).length, removed: duration - kept, hasSpeech: true, retakes, analysis };

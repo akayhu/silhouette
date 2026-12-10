@@ -1,7 +1,8 @@
-import { isEmphasis, planAutoEffects, type AutoEffectPlan } from './autoEffects';
+import { isEmphasis, planAutoEffects, type AutoEffectPlan, type AutoEffectRun } from './autoEffects';
+import { ALL_PARTS, type SmartParts } from './smartParts';
 import { DEFAULT_CLIP_FILTER, FILTER_PRESETS } from './filters';
 import { uid } from './format';
-import { captionTrackKeys, isLocked, layoutMain, mainDuration, newCaption } from './timeline';
+import { audioCategoryOf, captionTrackKeys, isLocked, layoutMain, mainDuration, newCaption } from './timeline';
 import { planBroll } from './autoBroll';
 import { pickTemplate } from './autoPick';
 import { recommendMusic } from './musicRecommend';
@@ -42,9 +43,11 @@ export async function runSmartEdit(
   input: ProjectData,
   tplOrAuto: SmartTemplate | 'auto',
   library: LibraryTrack[],
-  opts: { regenerateCaptions: boolean; broll?: boolean },
+  opts: { regenerateCaptions: boolean; broll?: boolean; parts?: SmartParts; run?: AutoEffectRun },
   onProgress?: (text: string) => void,
 ): Promise<SmartEditResult> {
+  // 沒勾的項目保持原狀
+  const parts = opts.parts ?? ALL_PARTS;
   const auto = tplOrAuto === 'auto';
   const needSubs = opts.regenerateCaptions || input.captions.filter((c) => !c.role).length === 0;
   let working = input;
@@ -53,7 +56,7 @@ export async function runSmartEdit(
   let pre: AutoEffectPlan['counts'] | null = null;
   if (auto) {
     // 自動挑模板要先有字幕內容：這一輪只剪空拍、剪口誤與重複口白、辨識字幕（最花時間的語音辨識只跑一次）
-    const first = await planAutoEffects(input, { intensity: 'normal', cut: true, subtitles: needSubs, motion: false, transitions: false, captions: false, stickers: false }, onProgress);
+    const first = await planAutoEffects(input, { intensity: 'normal', cut: parts.cut, subtitles: needSubs, motion: false, transitions: false, captions: false, stickers: false }, onProgress, opts.run);
     working = first.data;
     pre = first.counts;
     const picked = pickTemplate(working.captions, SMART_TEMPLATES);
@@ -68,14 +71,15 @@ export async function runSmartEdit(
     working,
     {
       intensity: tpl.intensity,
-      cut: !pre,
+      cut: !pre && parts.cut,
       subtitles: !pre && needSubs,
-      motion: true,
-      transitions: true,
-      captions: true,
-      stickers: tpl.stickers,
+      motion: parts.effects,
+      transitions: parts.effects,
+      captions: parts.captionStyle,
+      stickers: parts.effects && tpl.stickers,
     },
     onProgress,
+    opts.run,
   );
   let d = plan.data;
   const counts: SmartEditResult['counts'] = { ...plan.counts, flowers: 0, sfx: 0, music: null, filter: null, captionStyled: 0, broll: 0 };
@@ -93,11 +97,11 @@ export async function runSmartEdit(
   // 2. 字幕樣式（保留 AI 依內容挑的進場動畫）＋花字
   if (captionOpen) {
     const lines = d.captions.filter((c) => !c.role);
-    const styled = lines.map((c) => ({ ...c, style: { ...tpl.caption, animation: c.style.animation } }));
-    counts.captionStyled = styled.length;
+    const styled = parts.captionStyle ? lines.map((c) => ({ ...c, style: { ...tpl.caption, animation: c.style.animation } })) : lines;
+    counts.captionStyled = parts.captionStyle ? styled.length : 0;
     const flowers: Caption[] = [];
     for (const [i, c] of styled.entries()) {
-      if (flowers.length >= tpl.flowerMax) break;
+      if (!parts.flowers || flowers.length >= tpl.flowerMax) break;
       if (!isEmphasis(c.text)) continue;
       if (flowers.some((f) => Math.abs(f.start - c.start) < tpl.flowerGap)) continue;
       // 語音辨識常把「哇」單獨切成一句，太短就接上緊跟著的下一句
@@ -116,6 +120,7 @@ export async function runSmartEdit(
       flowers.push({ ...f, role: 'flower' });
     }
     counts.flowers = flowers.length;
+    if (!parts.flowers) flowers.push(...d.captions.filter((c) => c.role === 'flower'));
     // 花字在畫面上方，同時出現的貼紙移到花字下面，不要疊在一起
     const below = tpl.flower.y + 0.15;
     const stickers = isLocked(d, 'sticker')
@@ -127,16 +132,19 @@ export async function runSmartEdit(
   }
 
   // 3. 濾鏡（模板沒有指定就保留原本的）
-  if (tpl.filter && !isLocked(d, 'main')) {
+  if (parts.filter && tpl.filter && !isLocked(d, 'main')) {
     d = { ...d, clips: d.clips.map((c) => ({ ...c, filter: { ...DEFAULT_CLIP_FILTER, preset: tpl.filter!, intensity: 1 } })) };
     counts.filter = FILTER_PRESETS.find((p) => p.id === tpl.filter)?.name ?? null;
   }
 
   // 4. 配樂與音效
-  if (audioOpen) {
+  if (audioOpen && (parts.music || parts.sfx)) {
     const libUrls = new Set(library.map((t) => t.url));
     // 上一次模板加的音樂、音效先拿掉；使用者自己加的音訊（上傳的、從音樂庫加的）都不動
-    const audio: AudioClip[] = d.audio.filter((a) => a.role !== 'template');
+    const audio: AudioClip[] = d.audio.filter((a) => {
+      if (a.role !== 'template') return true;
+      return !parts[audioCategoryOf(d.media.find((m) => m.id === a.mediaId)) === 'sfx' ? 'sfx' : 'music'];
+    });
     let media: MediaItem[] = d.media;
     const mediaFor = (t: LibraryTrack) => {
       const found = media.find((m) => m.url === t.url);
@@ -148,7 +156,7 @@ export async function runSmartEdit(
     const total = mainDuration(d.clips);
     // 自動模式：配樂依字幕內容與語速比對挑；沒有合適的才用模板預設那首
     const song = (auto ? recommendMusic(d, library, 1)[0]?.track : undefined) ?? library.find((t) => t.id === tpl.music);
-    if (song && total > 0.5) {
+    if (parts.music && song && total > 0.5) {
       const m = mediaFor(song);
       // 影片比曲子長就接著重播
       for (let at = 0; at < total - 0.3; at += song.duration) {
@@ -157,12 +165,13 @@ export async function runSmartEdit(
       }
       counts.music = song.title;
     }
-    const sfxAt: { id?: string; t: number }[] = [];
+    let sfxAt: { id?: string; t: number }[] = [];
     if (tpl.sfx.intro) sfxAt.push({ id: tpl.sfx.intro, t: 0 });
     if (tpl.sfx.transition) for (const c of layoutMain(d.clips)) if (c.transition && c.index > 0) sfxAt.push({ id: tpl.sfx.transition, t: Math.max(0, c.start - 0.15) });
     if (tpl.sfx.flower) for (const f of d.captions.filter((c) => c.role === 'flower')) sfxAt.push({ id: tpl.sfx.flower, t: f.start });
     const before = new Set(input.stickers.map((s) => s.id));
     if (tpl.sfx.sticker) for (const s of d.stickers.filter((s) => !before.has(s.id))) sfxAt.push({ id: tpl.sfx.sticker, t: s.start });
+    if (!parts.sfx) sfxAt = [];
     const placed: number[] = [];
     for (const { id, t } of sfxAt.sort((a, b) => a.t - b.t)) {
       const fx = library.find((x) => x.id === id);

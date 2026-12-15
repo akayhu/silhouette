@@ -15,20 +15,23 @@ export interface ScriptItem {
   display: string;
   tag: string | null;
   rate: number;
+  /** 這句的音量倍數（[量0.8] 標記，0.1～2，預設 1） */
+  volume: number;
   /** 這句後面要停多久（秒）；null = 沒有指定，用預設間隔 */
   pause: number | null;
 }
 
-const TOKEN = /【([^】]{1,8})】|[[［]停\s*(\d+(?:\.\d+)?)\s*[\]］]|[[［]速\s*(\d+(?:\.\d+)?)\s*[\]］]|／|\s\/\s/g;
+const TOKEN = /【([^】]{1,8})】|[[［]停\s*(\d+(?:\.\d+)?)\s*[\]］]|[[［]速\s*(\d+(?:\.\d+)?)\s*[\]］]|[[［]量\s*(\d+(?:\.\d+)?)\s*[\]］]|／|\s\/\s/g;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 export function parseScript(text: string): ScriptItem[] {
   const items: ScriptItem[] = [];
   let tag: string | null = null;
   let rate = 1;
+  let volume = 1;
   let buf = '';
   const flush = () => {
-    for (const s of splitSentences(buf)) items.push({ speak: s.speak, display: s.display, tag, rate, pause: null });
+    for (const s of splitSentences(buf)) items.push({ speak: s.speak, display: s.display, tag, rate, volume, pause: null });
     buf = '';
   };
   const pause = (sec: number) => {
@@ -43,6 +46,7 @@ export function parseScript(text: string): ScriptItem[] {
     if (m[1] !== undefined) { flush(); tag = m[1]; }
     else if (m[2] !== undefined) pause(Number(m[2]));
     else if (m[3] !== undefined) { flush(); rate = clamp(Number(m[3]), 0.5, 2); }
+    else if (m[4] !== undefined) { flush(); volume = clamp(Number(m[4]), 0.1, 2); }
     else pause(0.5);
   }
   buf += text.slice(at);
@@ -112,8 +116,13 @@ export function parseReadRules(text: string): ReadRule[] {
   return text.split(/\r?\n/).map((l) => { const at = l.indexOf('=>'); return at > 0 ? { from: l.slice(0, at).trim(), to: l.slice(at + 2).trim() } : null; }).filter((r): r is ReadRule => !!r && !!r.from).slice(0, 100);
 }
 export function applyReading(text: string, rules: ReadRule[], numbers: boolean): string {
+  // 一次掃過：換出來的念法不會再被後面的規則換一次（A=>B、B=>C 時 A 只會變 B）
+  const list = [...rules].filter((r) => r.from).sort((a, b) => b.from.length - a.from.length);
   let out = text;
-  for (const r of [...rules].sort((a, b) => b.from.length - a.from.length)) out = out.split(r.from).join(r.to);
+  if (list.length) {
+    const map = new Map(list.map((r) => [r.from, r.to]));
+    out = text.replace(new RegExp(list.map((r) => r.from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g'), (m) => map.get(m) ?? m);
+  }
   return numbers ? readNumbers(out) : out;
 }
 

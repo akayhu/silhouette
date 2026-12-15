@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { synthSentences, voiceMedia, VOICE_SR, type SynthItem } from './voiceSynth';
 import { aiWait, estimateScript, joinSegments, parsePrefs, pushDraftVersion, recordVoiceUse, toggleFavorite, ttsKey } from '../../lib/voiceAssist';
 import { cachedKeys } from '../../lib/ttsCache';
+import { checkReadRules, COMMON_READINGS, mergeReadings, overlapCount, placeStart, PLACE_LABELS, processParts, type PlaceMode } from '../../lib/voiceExtra';
 import { encodeWav } from '../../lib/wav';
 import { AudioLines, FileText, Info, Lightbulb, Loader2, Mic, Play, Square, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -13,7 +14,7 @@ import { VoicePolish, RerecordSentence } from './VoiceTools';
 import { DubSection, VoiceCompare, type VoiceSettings } from './DubPanel';
 import { cancelVoiceJob, runVoiceJob, setVoiceProgress, useVoiceJob } from './voiceJob';
 import { importScript } from '../../lib/dubbing';
-import { newCaption, totalDuration } from '../../lib/timeline';
+import { audioCategoryOf, newCaption, totalDuration } from '../../lib/timeline';
 import { progressLabel } from '../../lib/tts';
 import type { AudioClip, Caption, MediaItem, Voice } from '../../lib/types';
 import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
@@ -91,6 +92,11 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
   const [readNums, setReadNums] = useState(true);
   const [dictText, setDictText] = useState(() => { try { return localStorage.getItem(DICT_KEY) ?? ''; } catch { return ''; } });
   const [tagVoice, setTagVoice] = useState<Record<string, string>>({});
+  /** 逐句換聲音：句子文字 → 聲音（優先於標籤） */
+  const [lineVoice, setLineVoice] = useState<Record<string, string>>({});
+  const [normalize, setNormalize] = useState(true);
+  const [fade, setFade] = useState(true);
+  const [placeMode, setPlaceMode] = useState<PlaceMode>('playhead');
   const isPro = user?.plan === 'pro';
 
   const loadVoices = async (select?: string) => {
@@ -138,7 +144,9 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
   const scriptItems = useMemo(() => parseScript(text), [text]);
   const tags = useMemo(() => scriptTags(scriptItems), [scriptItems]);
   const reading = (t: string) => applyReading(t, rules, readNums);
-  const voiceOf = (it: ScriptItem) => (it.tag && tagVoice[it.tag]) || voice;
+  const voiceOf = (it: ScriptItem) => lineVoice[it.speak] || (it.tag && tagVoice[it.tag]) || voice;
+  const dictCheck = useMemo(() => checkReadRules(dictText), [dictText]);
+  const polish = (parts: Float32Array[]) => processParts(parts, VOICE_SR, { normalize, fade });
   const aiOf = (id: string) => voices.find((v) => v.id === id)?.engine === 'breezy';
   /** 一句稿子 → 要合成的內容（AI 人聲不分語速，語速在放進時間軸後用片段速度調） */
   const synthOf = (it: ScriptItem): SynthItem => {
@@ -159,7 +167,7 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
 
   const play = (parts: Float32Array[]) => {
     preview?.pause();
-    const x = joinSegments(parts, VOICE_SR, gap).samples;
+    const x = joinSegments(polish(parts), VOICE_SR, gap).samples;
     const a = new Audio(URL.createObjectURL(encodeWav(x, x, VOICE_SR)));
     a.onended = () => { URL.revokeObjectURL(a.src); setPreview(null); };
     void a.play();
@@ -196,25 +204,32 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
       const { time, data } = useEditor.getState();
       const style = data.captions[0]?.style;
       const r = await synth(scriptItems.map(synthOf), signal);
-      const { media: m, segments } = await voiceMedia(r.parts, scriptItems[0].display);
+      const { media: m, segments } = await voiceMedia(polish(r.parts), scriptItems[0].display);
       signal.throwIfAborted();
       // 生成期間換了專案就不套用
       if (useEditor.getState().projectId !== projectId) return;
       const newAudio: AudioClip[] = [];
       const newCaps: Caption[] = [];
-      let cursor = time;
+      // 先算出整段配音多長，再決定放在哪裡
+      const lens = segments.map((seg, i) => (seg.end - seg.start) / (aiOf(voiceOf(scriptItems[i])) && scriptItems[i].rate !== 1 ? scriptItems[i].rate : 1));
+      const total = lens.reduce((n, l, i) => n + l + (i < lens.length - 1 ? scriptItems[i].pause ?? gap : 0), 0);
+      const spans = data.audio.flatMap((a) => (audioCategoryOf(data.media.find((x) => x.id === a.mediaId)) === 'voice' ? [{ start: a.start, end: a.start + (a.out - a.in) / (a.speed ?? 1) }] : []));
+      const begin = placeStart(placeMode, time, total, spans);
+      const clash = overlapCount(spans, begin, total);
+      let cursor = begin;
       segments.forEach((seg, i) => {
         const it = scriptItems[i];
         const speed = aiOf(voiceOf(it)) && it.rate !== 1 ? it.rate : undefined;
         const dur = (seg.end - seg.start) / (speed ?? 1);
-        newAudio.push({ id: uid(), mediaId: m.id, start: cursor, in: seg.start, out: seg.end, volume: 1, ...(speed ? { speed } : {}) });
+        newAudio.push({ id: uid(), mediaId: m.id, start: cursor, in: seg.start, out: seg.end, volume: it.volume, ...(speed ? { speed } : {}) });
         if (withCaptions) newCaps.push(newCaption(cursor, cursor + dur, it.display, style));
         cursor += dur + (it.pause ?? gap);
       });
       useEditor.getState().commit((d) => ({ ...d, media: [...d.media, m], audio: [...d.audio, ...newAudio], captions: [...d.captions, ...newCaps] }));
       savePrefs(recordVoiceUse(prefs, voice, rate, gap));
       refreshKnown();
-      toast(`${newCaps.length ? `已加入配音和 ${newCaps.length} 句字幕` : '已加入音訊軌'}${r.cached ? `（${r.cached} 句用了之前念過的）` : ''}`, 'success');
+      const where = begin !== time ? `，放在 ${begin.toFixed(1)} 秒` : '';
+      toast(`${newCaps.length ? `已加入配音和 ${newCaps.length} 句字幕` : '已加入音訊軌'}${where}${clash ? `；和 ${clash} 段原有的人聲重疊了，可改選「避開已有的人聲」` : ''}${r.cached ? `（${r.cached} 句用了之前念過的）` : ''}`, 'success');
     });
   };
 
@@ -286,7 +301,7 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
         maxLength={2000}
         className="mt-3 h-28 w-full resize-none rounded-xl border border-line bg-surface p-3 text-sm outline-none focus:border-brand"
       />
-      <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">標記：<code>【男】【女】</code>換聲音、<code>[停0.5]</code>或<code>／</code>停頓、<code>[速1.2]</code>語速。</p>
+      <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">標記：<code>【男】【女】</code>換聲音、<code>[停0.5]</code>或<code>／</code>停頓、<code>[速1.2]</code>語速、<code>[量0.8]</code>音量（0.1～2，往後的句子都套用）。</p>
       {tags.length > 0 && (
         <div data-testid="tag-voices" className="mt-2 space-y-1.5">
           {tags.map((t) => (
@@ -338,9 +353,33 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
         <details className="text-xs">
           <summary className="cursor-pointer font-semibold text-ink-soft">讀音字典（多音字、品牌名、英文縮寫）</summary>
           <textarea data-testid="read-dict" aria-label="讀音字典" placeholder={'每行一筆：原文 => 念法\niPhone => 愛風'} className="mt-1 h-20 w-full resize-none rounded-lg border border-line bg-surface p-2 text-xs outline-none focus:border-brand" value={dictText} onChange={(e) => { setDictText(e.target.value); try { localStorage.setItem(DICT_KEY, e.target.value); } catch { /* 存不了就算了 */ } }} />
-          <p className="mt-1 text-[11px] text-ink-mute">只影響念出來的聲音，字幕仍顯示原文。</p>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            <button type="button" data-testid="dict-common" className="rounded-lg border border-line px-2 py-1 text-[11px] font-bold text-brand" onClick={() => { const m = mergeReadings(dictText, COMMON_READINGS); setDictText(m.text); try { localStorage.setItem(DICT_KEY, m.text); } catch { /* 存不了就算了 */ } toast(m.added ? `加入 ${m.added} 條常用讀音` : '常用讀音都已經在字典裡了', m.added ? 'success' : 'info'); }}>加入常用讀音</button>
+            <button type="button" data-testid="dict-export" className="rounded-lg border border-line px-2 py-1 text-[11px] font-bold text-ink-soft disabled:opacity-40" disabled={!dictText.trim()} onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([dictText], { type: 'text/plain;charset=utf-8' })); a.download = '讀音字典.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }}>匯出</button>
+            <label className="cursor-pointer rounded-lg border border-line px-2 py-1 text-[11px] font-bold text-ink-soft">匯入<input type="file" accept=".txt,text/plain" className="sr-only" data-testid="dict-import" onChange={async (e) => { const file = e.target.files?.[0]; e.target.value = ''; if (!file) return; if (file.size > 100_000) return toast('字典檔太大', 'error'); const m = mergeReadings(dictText, (await file.text()).split(/\r?\n/).filter((l) => l.includes('=>'))); setDictText(m.text); try { localStorage.setItem(DICT_KEY, m.text); } catch { /* 存不了就算了 */ } toast(m.added ? `匯入 ${m.added} 條` : '沒有新的讀音可以匯入', m.added ? 'success' : 'info'); }} /></label>
+          </div>
+          {dictCheck.issues.length > 0 && (
+            <ul data-testid="dict-issues" className="mt-1.5 space-y-0.5 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] font-bold text-amber-800">
+              {dictCheck.issues.slice(0, 6).map((it, i) => <li key={i}>{it.line ? `第 ${it.line} 行：` : ''}{it.reason}</li>)}
+            </ul>
+          )}
+          <p className="mt-1 text-[11px] text-ink-mute">只影響念出來的聲音，字幕仍顯示原文。每個字只會換一次，換出來的念法不會再被別條規則換掉。</p>
         </details>
         <VoiceCompare {...settings} sample={scriptItems[0]?.speak ?? ''} onPick={pickVoice} />
+        <label className="flex items-center gap-2 text-xs font-semibold text-ink">
+          <input type="checkbox" className="accent-brand" data-testid="opt-normalize" checked={normalize} onChange={(e) => setNormalize(e.target.checked)} />
+          統一每句的響度（換聲音時不會忽大忽小）
+        </label>
+        <label className="flex items-center gap-2 text-xs font-semibold text-ink">
+          <input type="checkbox" className="accent-brand" data-testid="opt-fade" checked={fade} onChange={(e) => setFade(e.target.checked)} />
+          每句頭尾淡化（避免接縫的細小爆音）
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-ink-soft">放在哪裡</span>
+          <select data-testid="place-mode" className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-sm" value={placeMode} onChange={(e) => setPlaceMode(e.target.value as PlaceMode)}>
+            {(Object.keys(PLACE_LABELS) as PlaceMode[]).map((k) => <option key={k} value={k}>{PLACE_LABELS[k]}</option>)}
+          </select>
+        </label>
         <label className="flex items-center gap-2 text-xs font-semibold text-ink">
           <input type="checkbox" className="accent-brand" checked={withCaptions} onChange={(e) => setWithCaptions(e.target.checked)} />
           同時加上字幕（依句子自動對齊配音）
@@ -360,7 +399,11 @@ export function VoicePanel({ playback }: { playback: RecordPlayback }) {
           <ul className="mt-1.5 max-h-56 space-y-1 overflow-y-auto">
             {scriptItems.slice(0, 100).map((it, i) => (
               <li key={`${i}-${it.speak}`} className="flex items-center gap-1">
-                <input aria-label={`第 ${i + 1} 句`} data-testid={`line-${i}`} className="min-w-0 flex-1 rounded border border-line bg-surface px-1.5 py-1 text-xs" defaultValue={it.speak} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== it.speak) setText(text.replace(it.speak, v)); }} />
+                <input aria-label={`第 ${i + 1} 句`} data-testid={`line-${i}`} className="min-w-0 flex-1 rounded border border-line bg-surface px-1.5 py-1 text-xs" defaultValue={it.speak} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== it.speak) { setText(text.replace(it.speak, v)); if (lineVoice[it.speak]) setLineVoice(({ [it.speak]: keep, ...rest }) => ({ ...rest, [v]: keep })); } }} />
+                <select data-testid={`line-voice-${i}`} aria-label={`第 ${i + 1} 句的聲音`} className="h-7 w-16 shrink-0 rounded border border-line bg-surface px-0.5 text-[11px]" value={lineVoice[it.speak] ?? ''} onChange={(e) => setLineVoice(({ [it.speak]: _old, ...rest }) => (e.target.value ? { ...rest, [it.speak]: e.target.value } : rest))}>
+                  <option value="">同上</option>
+                  {voices.map((v) => <option key={v.id} value={v.id}>{voiceLabel(v)}</option>)}
+                </select>
                 <button className="rounded px-1.5 py-1 text-[11px] font-bold text-brand hover:bg-brand-soft disabled:opacity-40" data-testid={`line-play-${i}`} disabled={!!busy} onClick={() => void playOne(i, false)}>{busy === `line-${i}` ? '…' : '試聽'}</button>
                 <button className="rounded px-1.5 py-1 text-[11px] font-bold text-ink-soft hover:bg-sunken disabled:opacity-40" data-testid={`line-redo-${i}`} disabled={!!busy} onClick={() => void playOne(i, true)}>重念</button>
               </li>

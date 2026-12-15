@@ -8,6 +8,8 @@ import type { AutoEffectOptions, AutoEffectPlan, AutoEffectRun } from '../../lib
 import type { BrollDensity } from '../../lib/autoBroll';
 import type { CutItem } from '../../lib/cutItems';
 import type { Caption, ProjectData } from '../../lib/types';
+import { pushLog, type AiLogEntry, type EffectPart } from '../../lib/aiExtra';
+import { uid } from '../../lib/format';
 
 export type AiJobKey = 'effects' | 'captions' | 'script' | 'bilingual' | 'cut';
 
@@ -65,7 +67,7 @@ const write = (key: string, value: string) => {
 interface AiState {
   project: string | null;
   effectOpts: AutoEffectOptions | null;
-  effectPlan: { base: ProjectData; opts: AutoEffectOptions; result: AutoEffectPlan; cache: NonNullable<AutoEffectRun['cache']>; skip: Set<string> } | null;
+  effectPlan: { base: ProjectData; opts: AutoEffectOptions; result: AutoEffectPlan; cache: NonNullable<AutoEffectRun['cache']>; skip: Set<string>; off: Set<EffectPart> } | null;
   cutSettings: CutSettings;
   found: { key: string; fillerCheck: boolean; items: CutItem[]; checked: Set<string> } | null;
   script: string;
@@ -73,6 +75,8 @@ interface AiState {
   weak: string[];
   broll: { density: BrollDensity; len: number };
   /** 辨識好但還沒套用的字幕：逐句勾選要不要 */
+  /** 最近的 AI 工作（套用前的專案留在這次開啟期間，可以還原） */
+  log: AiLogEntry<ProjectData>[];
   captionPreview: { key: string; out: Caption[]; ranges?: [number, number][]; picked: Set<string>; note: string } | null;
 }
 
@@ -86,12 +90,18 @@ export const useAiState = create<AiState>(() => ({
   weak: [],
   broll: { density: 'normal', len: 3 },
   captionPreview: null,
+  log: [],
 }));
+
+/** 記一筆已套用的 AI 工作，before 是套用前的專案 */
+export function logAi(label: string, detail: string, before: ProjectData) {
+  useAiState.setState((s) => ({ log: pushLog(s.log, { id: uid(), label, detail, at: Date.now(), before }) }));
+}
 
 export function openAiProject(project: string | null) {
   if (useAiState.getState().project === project) return;
   cancelAiJob();
-  useAiState.setState({ project, effectOpts: null, effectPlan: null, found: null, captionPreview: null, weak: [], script: project ? read(scriptKey(project)) ?? '' : '' });
+  useAiState.setState({ project, effectOpts: null, effectPlan: null, found: null, captionPreview: null, log: [], weak: [], script: project ? read(scriptKey(project)) ?? '' : '' });
 }
 
 export function setScript(script: string) {

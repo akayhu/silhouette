@@ -12,6 +12,11 @@ const MIN_PIECE = 0.3;
 /** 只辨識一段範圍時，前後多聽這麼多秒（同一段影片內），從句子中間開始也聽得出來；超出範圍的字不保留 */
 const CONTEXT = 1;
 
+/** 已辨識完的片段（這次開啟網頁期間有效）：辨識中途取消或失敗，再按一次不用從頭來 */
+const done = new Map<string, Caption[]>();
+export const cachedPieces = () => done.size;
+export const clearPieceCache = () => done.clear();
+
 /**
  * 聽寫主軌影片，產生帶逐字時間的字幕（時間軸秒數）。AI 自動字幕與「貼上講稿自動對時」共用。
  * ranges：只辨識這些時間範圍（例如選取的片段或指定的時間），沒給就是整條主軌。
@@ -32,6 +37,13 @@ export async function transcribeTimeline(data: ProjectData, model: string, onSta
   for (const [i, { clip, from, to }] of pieces.entries()) {
     const label = pieces.length > 1 ? `（${i + 1}/${pieces.length}）` : '';
     signal?.throwIfAborted();
+    const key = JSON.stringify([clip.mediaId, clip.in, clip.speed, Math.round(from * 1000), Math.round(to * 1000), !!ranges, model, opts.language ?? '', !!opts.denoise]);
+    const have = done.get(key);
+    if (have) {
+      out.push(...structuredClone(have));
+      continue;
+    }
+    const before = out.length;
     onStatus(`讀取音軌${label}`);
     const buffer = await decodeAudio(media.get(clip.mediaId)!.url);
     const listenFrom = ranges ? Math.max(clip.start, from - CONTEXT) : from;
@@ -67,6 +79,9 @@ export async function transcribeTimeline(data: ProjectData, model: string, onSta
         if (within(toT(s.start), toT(s.end)) && end - start > 0.05) out.push(captionFromWords(start, end, s.text, style));
       }
     }
+    done.set(key, structuredClone(out.slice(before)));
   }
+  // 全部完成才算數，下次重新辨識不沿用
+  done.clear();
   return out;
 }

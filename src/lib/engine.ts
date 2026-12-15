@@ -1470,7 +1470,7 @@ const TRANSLATION_SCALE = 0.6;
 function layoutCaption(ctx: CanvasRenderingContext2D, c: Caption, W: number, H: number) {
   const s = c.style;
   const size = s.size * (Math.min(W, H) / 1080);
-  const tSize = size * TRANSLATION_SCALE;
+  const tSize = size * TRANSLATION_SCALE * (c.translationScale ?? 1);
   const translation = c.translation?.trim() ?? '';
   ctx.font = captionFont(s, tSize);
   const tLines = translation ? wrap(ctx, translation, W * 0.86) : [];

@@ -407,6 +407,12 @@ export interface Caption {
   translation?: string;
   /** 翻譯當下的原文；之後原文改了就提醒翻譯可能過期 */
   translationOf?: string;
+  /** 目前顯示的翻譯是哪種語言（en、zh…） */
+  translationLang?: string;
+  /** 翻過、但目前沒顯示的其他語言 */
+  translationStash?: Record<string, { text: string; of: string }>;
+  /** 翻譯行字級的縮放（0.6～1），翻得太長時縮小用 */
+  translationScale?: number;
   /** 智能剪輯加上的花字（重新套用模板時會先移除） */
   role?: 'flower' | 'card';
   /** 圖卡種類（role 是 card 時） */

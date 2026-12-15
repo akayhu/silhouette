@@ -312,7 +312,7 @@ export function serializeAss(captions: Caption[], width: number, height: number)
     const style = nameOf(c.style);
     const x = Math.round((c.style.x ?? 0.5) * width);
     const y = Math.round(c.style.y * height);
-    const second = c.translation?.trim() ? `\\N{\\fs${Math.round(c.style.size * 0.72)}}${assText(c.translation.trim())}` : '';
+    const second = c.translation?.trim() ? `\\N{\\fs${Math.round(c.style.size * 0.72 * (c.translationScale ?? 1))}}${assText(c.translation.trim())}` : '';
     return `Dialogue: 0,${assTime(c.start)},${assTime(c.end)},${style},,0,0,0,,{\\an5\\pos(${x},${y})}${assText(c.text.trim())}${second}`;
   });
   const styleLines = [...styles.values()].map(({ name, s }) => {

@@ -11,7 +11,7 @@ import { Chips, Slider } from '../Inspector';
 import { ensureUnlocked } from '../locks';
 import { snapshotNow } from '../snapshot';
 import { useEditor } from '../store';
-import { runAiJob, setCutSettings, useAiJob, useAiState } from './aiJob';
+import { logAi, runAiJob, setCutSettings, useAiJob, useAiState } from './aiJob';
 
 type Range = [number, number];
 
@@ -81,7 +81,9 @@ export function SmartCut({ isPro, seek, playRanges }: { isPro: boolean; seek: (t
     if (!spans.length) return;
     const seconds = mergedSeconds(spans.map(([start, end]) => ({ start, end })));
     void snapshotNow('智能口播前');
+    const before = useEditor.getState().data;
     useEditor.getState().commit((d) => rippleRemove(d, spans));
+    logAi('智能口播', `剪掉 ${spans.length} 段`, before);
     toast(`已剪掉 ${spans.length} 段，共 ${seconds.toFixed(1)} 秒`, 'success');
     useAiState.setState({ found: null });
   };
@@ -215,6 +217,7 @@ export function AutoBroll({ isPro, seek }: { isPro: boolean; seek: (t: number) =
     const { data, commit } = useEditor.getState();
     const result = planBroll(data, options);
     if (!result.placed) return toast('找不到適合蓋空鏡的地方：口播要夠長、而且有說話的段落', 'info');
+    logAi('自動空鏡', `${result.placed} 段`, useEditor.getState().data);
     commit(() => result.data);
     toast(`已在講話的地方蓋上 ${result.placed} 段空鏡`, 'success');
   };

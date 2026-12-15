@@ -14,6 +14,8 @@ import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 import { BackdropSection } from './BackdropSection';
 import { ColorCurvesSection } from './ColorCurvesSection';
 import { ColorBandsSection } from './ColorBandsSection';
+import { KeepColor, LookTransfer } from './FilterExtras';
+import { hasLook } from '../../lib/filterExtra';
 import { ColorWheelsSection } from './ColorWheelsSection';
 import { AutoColorSection, type ColorSource } from './AutoColorSection';
 import { EnvelopeEditor } from '../EnvelopeEditor';
@@ -31,12 +33,18 @@ const SECTIONS: { id: Section; label: string }[] = [
 ];
 
 const ADJUSTMENTS: { key: keyof ClipFilter; label: string; min: number; max: number; format?: (v: number) => string }[] = [
+  { key: 'exposure', label: '曝光', min: -100, max: 100, format: (v) => (v === 0 ? '0' : `${v > 0 ? '+' : ''}${(v / 50).toFixed(1)} 級`) },
+  { key: 'highlights', label: '亮部', min: -100, max: 100 },
+  { key: 'shadows', label: '陰影', min: -100, max: 100 },
+  { key: 'tint', label: '色調', min: -50, max: 50, format: (v) => (v === 0 ? '0' : v > 0 ? `洋紅 ${v}` : `綠 ${-v}`) },
   { key: 'brightness', label: '亮度', min: -50, max: 50 },
   { key: 'contrast', label: '對比', min: -50, max: 50 },
   { key: 'saturation', label: '飽和度', min: -50, max: 50 },
   { key: 'temperature', label: '色溫', min: -50, max: 50, format: (v) => (v === 0 ? '0' : v > 0 ? `暖 ${v}` : `冷 ${-v}`) },
   { key: 'vignette', label: '暗角', min: 0, max: 100 },
+  { key: 'vignetteSize', label: '暗角範圍', min: -50, max: 50, format: (v) => (v === 0 ? '預設' : v > 0 ? `縮小 ${v}` : `放大 ${-v}`) },
   { key: 'grain', label: '顆粒', min: 0, max: 100 },
+  { key: 'grainSize', label: '顆粒粗細', min: 0, max: 100, format: (v) => (v === 0 ? '預設' : `${v}`) },
   { key: 'sharpen', label: '銳化', min: 0, max: 100 },
 ];
 
@@ -200,7 +208,22 @@ export function FilterPanel() {
   const mainOpen = !data.locks?.main;
   const overlayOpen = !data.locks?.overlay;
   const allCount = (mainOpen ? data.clips.length : 0) + (overlayOpen ? data.overlays.length : 0);
+  const selectedIds = useEditor((s) => s.selected).filter((i) => i.type === 'clip' || i.type === 'overlay').map((i) => i.id);
+  const applySelected = () => {
+    const ids = new Set(selectedIds.filter((id) => id !== clip.id));
+    if (!ids.size) return;
+    const others = [...data.clips, ...data.overlays].filter((c) => ids.has(c.id) && hasLook(c.filter)).length;
+    if (others && !window.confirm(`${others} 個選取的片段已經有自己的濾鏡，套用後會被這組設定取代。要繼續嗎？`)) return;
+    commit((d) => ({
+      ...d,
+      clips: mainOpen ? d.clips.map((c) => (ids.has(c.id) ? { ...c, filter: { ...filter } } : c)) : d.clips,
+      overlays: overlayOpen ? d.overlays.map((o) => (ids.has(o.id) ? { ...o, filter: { ...filter } } : o)) : d.overlays,
+    }));
+    toast(`已套用到選取的 ${ids.size} 個片段`, 'success');
+  };
   const applyAll = () => {
+    const others = [...(mainOpen ? data.clips : []), ...(overlayOpen ? data.overlays : [])].filter((c) => c.id !== clip.id && hasLook(c.filter)).length;
+    if (others && !window.confirm(`${others} 個片段已經有自己的濾鏡，套用後會全部被這組設定取代。要繼續嗎？（可以按 ⌘Z 復原）`)) return;
     commit((d) => ({
       ...d,
       clips: mainOpen ? d.clips.map((c) => ({ ...c, filter: { ...filter } })) : d.clips,
@@ -273,7 +296,7 @@ export function FilterPanel() {
           <ColorCurvesSection filter={filter} set={set} checkpoint={checkpoint} />
         </>
       )}
-      {section === 'bands' && <ColorBandsSection filter={filter} set={set} checkpoint={checkpoint} />}
+      {section === 'bands' && <><ColorBandsSection filter={filter} set={set} checkpoint={checkpoint} /><KeepColor filter={filter} set={set} /></>}
       {section === 'wheels' && <ColorWheelsSection filter={filter} set={set} checkpoint={checkpoint} />}
 
       {section === 'adjust' && (
@@ -293,6 +316,7 @@ export function FilterPanel() {
         </div>
       )}
       {section === 'adjust' && <ColorFixSection clipId={clip.id} />}
+      {section === 'adjust' && <LookTransfer filter={filter} clipId={clip.id} />}
 
       <div className="mt-5 grid grid-cols-2 gap-2">
         <Button variant="secondary" size="sm" onClick={() => commit((d) => update(d, () => undefined))}>
@@ -301,6 +325,11 @@ export function FilterPanel() {
         <Button size="sm" onClick={applyAll} disabled={allCount < 2}>
           套用到全部片段
         </Button>
+        {selectedIds.filter((id) => id !== clip.id).length > 0 && (
+          <Button size="sm" variant="secondary" data-testid="apply-selected" className="col-span-2" onClick={applySelected}>
+            只套用到選取的 {selectedIds.filter((id) => id !== clip.id).length} 個片段
+          </Button>
+        )}
       </div>
       {section !== 'lut' && <MyLooks clipId={clip.id} filter={filter} apply={(next) => commit((d) => update(d, () => next))} />}
       </fieldset>

@@ -33,6 +33,7 @@ import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, ClipDe
 import { stickerImage, prepareStickers, customImage, prepareCustomStickers } from './stickers';
 import { gifBitmapAt, prepareGifs } from './gifFrames.ts';
 import { lookFilter } from './stickerExtra.ts';
+import { withTonal } from './filterExtra.ts';
 import { effectStrength, fitBox } from './stickerTools';
 import { skinLayer } from './skinProtect';
 import { waitForReady } from './exportSupport';
@@ -886,10 +887,11 @@ export class Engine {
   /** 套上匯入的調色檔（.cube）；調色檔還在載入就先用原畫面，載入完成會自動重畫 */
   private graded(el: CanvasImageSource, filter: ClipFilter | undefined, sw: number, sh: number, fullW: number, fullH: number): CanvasImageSource {
     const sharpen = Math.min(1, Math.max(0, (filter?.sharpen ?? 0) / 100));
-    if (!filter?.lut && !filter?.curves && !filter?.hsl && !filter?.wheels && !sharpen) return el;
+    const curves = withTonal(filter?.curves, filter?.highlights, filter?.shadows);
+    if (!filter?.lut && !curves && !filter?.hsl && !filter?.wheels && !sharpen) return el;
     const cube = filter?.lut ? lutNow(filter.lut) : undefined;
     if (filter?.lut && !cube) return el;
-    const grade = gradeLut(filter?.curves, cube, filter?.lutAmount ?? 1, filter?.hsl, filter?.wheels);
+    const grade = gradeLut(curves, cube, filter?.lutAmount ?? 1, filter?.hsl, filter?.wheels);
     if (!grade && !sharpen) return el;
     // 只銳化時用一張沒有效果的小查表墊著
     return applyLut(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), grade?.lut ?? IDENTITY_LUT, grade?.amount ?? 0, sharpen);

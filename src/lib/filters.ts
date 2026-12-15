@@ -1,3 +1,4 @@
+import { exposureFactor, grainScale, tintValue, vignetteInner } from './filterExtra.ts';
 /**
  * 濾鏡：全部是自訂的色彩參數組合（亮度、對比、飽和、色溫、暗角、顆粒…），
  * 不使用任何第三方圖片或 LUT，沒有版權問題。
@@ -22,6 +23,9 @@ export interface FilterParams {
   fade: number; // 0–1，提亮暗部（霧面感）
   vignette: number; // 0–1
   grain: number; // 0–1
+  /** 暗角範圍、顆粒粗細（滑桿原值，0 = 預設） */
+  vignetteSize: number;
+  grainSize: number;
 }
 
 /** 片段上儲存的濾鏡設定：預設濾鏡＋強度＋微調 */
@@ -45,6 +49,16 @@ export interface ClipFilter {
   wheels?: import('./colorWheels').ColorWheels;
   /** 膚色保護 0～100：套濾鏡時膚色保留原本顏色的程度 */
   skin?: number;
+  /** 色調 -50～50（負＝偏綠、正＝偏洋紅） */
+  tint?: number;
+  /** 曝光 -100～100（±2 級） */
+  exposure?: number;
+  /** 亮部、陰影 -100～100 */
+  highlights?: number;
+  shadows?: number;
+  /** 暗角範圍 -50～50、顆粒粗細 0～100 */
+  vignetteSize?: number;
+  grainSize?: number;
   /** 銳化 0～100；沒有 = 不銳化 */
   sharpen?: number;
   /** 濾鏡強度隨時間變化（時間是素材秒數，倍數 0～1，乘在強度上） */
@@ -62,7 +76,7 @@ export const DEFAULT_CLIP_FILTER: ClipFilter = {
   grain: 0,
 };
 
-const NEUTRAL: FilterParams = { brightness: 1, contrast: 1, saturate: 1, sepia: 0, grayscale: 0, hue: 0, temperature: 0, tint: 0, fade: 0, vignette: 0, grain: 0 };
+const NEUTRAL: FilterParams = { brightness: 1, contrast: 1, saturate: 1, sepia: 0, grayscale: 0, hue: 0, temperature: 0, tint: 0, fade: 0, vignette: 0, grain: 0, vignetteSize: 0, grainSize: 0 };
 
 export const FILTER_PRESETS: { id: FilterId; name: string; params: Partial<FilterParams> }[] = [
   { id: 'none', name: '原圖', params: {} },
@@ -106,17 +120,19 @@ export function resolveFilter(f: ClipFilter | undefined): FilterParams | null {
   const k = f.intensity;
   const lerp = (key: keyof FilterParams) => NEUTRAL[key] + (preset[key] - NEUTRAL[key]) * k;
   const p: FilterParams = {
-    brightness: lerp('brightness') * (1 + f.brightness / 100),
+    brightness: lerp('brightness') * (1 + f.brightness / 100) * exposureFactor(f.exposure),
     contrast: lerp('contrast') * (1 + f.contrast / 100),
     saturate: lerp('saturate') * (1 + f.saturation / 100),
     sepia: lerp('sepia'),
     grayscale: lerp('grayscale'),
     hue: lerp('hue'),
     temperature: lerp('temperature') + f.temperature,
-    tint: lerp('tint'),
+    tint: lerp('tint') + tintValue(f.tint),
     fade: lerp('fade'),
     vignette: Math.min(1, lerp('vignette') + f.vignette / 100),
     grain: Math.min(1, lerp('grain') + f.grain / 100),
+    vignetteSize: f.vignetteSize ?? 0,
+    grainSize: f.grainSize ?? 0,
   };
   const isNeutral = (Object.keys(NEUTRAL) as (keyof FilterParams)[]).every((key) => Math.abs(p[key] - NEUTRAL[key]) < 0.001);
   return isNeutral ? null : p;
@@ -166,8 +182,8 @@ export function drawFilterOverlays(ctx: CanvasRenderingContext2D, x: number, y: 
   }
   if (p.tint) {
     ctx.globalCompositeOperation = 'soft-light';
-    ctx.globalAlpha = Math.min(1, p.tint / 80);
-    ctx.fillStyle = '#ff6fae';
+    ctx.globalAlpha = Math.min(1, Math.abs(p.tint) / 80);
+    ctx.fillStyle = p.tint > 0 ? '#ff6fae' : '#4fd37e';
     ctx.fillRect(x, y, w, h);
   }
   if (p.fade) {
@@ -182,7 +198,7 @@ export function drawFilterOverlays(ctx: CanvasRenderingContext2D, x: number, y: 
     const pattern = ctx.createPattern(grain(), 'repeat')!;
     // 每格畫面錯開位置，顆粒才會「動」起來
     const off = Math.floor(time * 24) * 37;
-    pattern.setTransform(new DOMMatrix().translate(off % 160, (off * 3) % 160));
+    pattern.setTransform(new DOMMatrix().translate(off % 160, (off * 3) % 160).scale(grainScale(p.grainSize)));
     ctx.fillStyle = pattern;
     ctx.fillRect(x, y, w, h);
   }
@@ -192,7 +208,7 @@ export function drawFilterOverlays(ctx: CanvasRenderingContext2D, x: number, y: 
     const cx = x + w / 2;
     const cy = y + h / 2;
     const r = Math.hypot(w, h) / 2;
-    const grad = ctx.createRadialGradient(cx, cy, r * 0.45, cx, cy, r);
+    const grad = ctx.createRadialGradient(cx, cy, r * vignetteInner(p.vignetteSize), cx, cy, r);
     grad.addColorStop(0, 'rgba(0,0,0,0)');
     grad.addColorStop(1, `rgba(0,0,0,${(p.vignette * 0.75).toFixed(3)})`);
     ctx.fillStyle = grad;

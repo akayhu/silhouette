@@ -599,6 +599,8 @@ export interface ProjectData {
   backdrop?: Backdrop;
   /** 影片封面 */
   cover?: VideoCover;
+  /** 專案預設濾鏡：新加入、之前沒用過的素材會自動套用 */
+  defaultFilter?: import('./filters').ClipFilter;
   /** 專案內的人名、品牌與常見辨識錯字校正表 */
   captionDictionary?: { from: string; to: string }[];
   /** 鎖定的軌道：不能選取、編輯，也不會被其他軌的波紋刪除移動 */

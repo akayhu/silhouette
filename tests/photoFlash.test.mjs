@@ -7,7 +7,8 @@ const url = (code) => 'data:text/javascript;base64,' + Buffer.from(code).toStrin
 const formatUrl = url(await compile('format.ts'));
 const captionsUrl = url((await compile('captions.ts')).replace("from './format'", `from '${formatUrl}'`));
 const timelineUrl = url((await compile('timeline.ts')).replace("from './format'", `from '${formatUrl}'`).replace("from './captions'", `from '${captionsUrl}'`));
-const filtersUrl = url(await compile('filters.ts'));
+const filterExtraUrl = url(await compile('filterExtra.ts'));
+const filtersUrl = url((await compile('filters.ts')).replace("from './filterExtra.ts'", `from '${filterExtraUrl}'`));
 const { planPhotoFlash, photoFlashPhotos, pickFlashMusic } = await import(
   url((await compile('photoFlash.ts')).replace("from './filters'", `from '${filtersUrl}'`).replace("from './format'", `from '${formatUrl}'`).replace("from './timeline'", `from '${timelineUrl}'`))
 );

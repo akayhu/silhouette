@@ -1,3 +1,4 @@
+import { inheritFilter } from '../lib/filterExtra';
 import { create } from 'zustand';
 import type { ClipFilter } from '../lib/filters';
 import type { ProjectData, TrackKey } from '../lib/types';
@@ -127,8 +128,14 @@ export const useEditor = create<EditorState>((set, get) => ({
     }),
   commit: (fn) => {
     const { data, past } = get();
-    const next = fn(data);
+    let next = fn(data);
     if (next === data) return;
+    // 專案預設濾鏡：新加入、之前沒用過的素材自動套用
+    if (next.defaultFilter && (next.clips !== data.clips || next.overlays !== data.overlays)) {
+      const clips = inheritFilter(data.clips, next.clips, next.defaultFilter);
+      const overlays = inheritFilter(data.overlays, next.overlays, next.defaultFilter);
+      if (clips !== next.clips || overlays !== next.overlays) next = { ...next, clips, overlays };
+    }
     set({ data: withDuration(next), past: [...past.slice(-HISTORY), data], future: [], save: 'dirty' });
   },
   live: (fn) => set({ data: withDuration(fn(get().data)), save: 'dirty' }),

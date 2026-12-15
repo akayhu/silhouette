@@ -61,6 +61,45 @@ class NoiseGate extends AudioWorkletProcessor {
   }
 }
 registerProcessor('noise-gate', NoiseGate);
+
+// 去回音：音量遠低於最近的峰值，代表是講完話後拖長的殘響，往下壓（公式和 noiseExtra.ts 的 dereverbGain 相同）
+class Dereverb extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [{ name: 'amount', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' }];
+  }
+  constructor() {
+    super();
+    this.fast = 0;
+    this.peak = 0;
+    this.g = 1;
+  }
+  process(inputs, outputs, parameters) {
+    const input = inputs[0];
+    const output = outputs[0];
+    if (!input || !input.length) return true;
+    const amount = parameters.amount[0];
+    const up = Math.exp(-1 / (sampleRate * 0.004));
+    const dn = Math.exp(-1 / (sampleRate * 0.03));
+    const hold = Math.exp(-1 / (sampleRate * 0.45));
+    const smooth = Math.exp(-1 / (sampleRate * 0.01));
+    const n = input[0].length;
+    for (let i = 0; i < n; i++) {
+      let m = 0;
+      for (let ch = 0; ch < input.length; ch++) m = Math.max(m, Math.abs(input[ch][i]));
+      this.fast = m > this.fast ? up * this.fast + (1 - up) * m : dn * this.fast + (1 - dn) * m;
+      this.peak = Math.max(this.fast, this.peak * hold);
+      let target = 1;
+      if (amount > 0 && this.peak >= 1e-4) {
+        const ratio = this.fast / this.peak;
+        if (ratio < 0.5) target = 1 - amount * 0.85 * (1 - ratio / 0.5);
+      }
+      this.g = smooth * this.g + (1 - smooth) * target;
+      for (let ch = 0; ch < input.length; ch++) output[ch][i] = input[ch][i] * this.g;
+    }
+    return true;
+  }
+}
+registerProcessor('dereverb', Dereverb);
 `;
 
 let workletURL: string | null = null;
@@ -78,6 +117,10 @@ export interface DenoiseChain {
   output: AudioNode;
   /** 沒給或全部是 0 時所有節點都設成不處理（維持圖的連接，不用重新接線） */
   set: (denoise?: ClipDenoise) => void;
+  /** 處理後與原聲的比例（0～1，預設 1）：強度曲線用。匯出時直接對這兩個參數排程 */
+  blend: (k: number) => void;
+  wet: AudioParam;
+  dry: AudioParam;
 }
 
 /** 建一條降噪處理鏈：接在聲音來源和下一個節點（例如音量）中間。設定可以隨時改變，不用重建。 */
@@ -92,7 +135,16 @@ export async function createDenoiseChain(ctx: BaseAudioContext): Promise<Denoise
     return f;
   };
 
+  const inp = ctx.createGain();
+  const out = ctx.createGain();
+  const wet = ctx.createGain();
+  const dry = ctx.createGain();
+  dry.gain.value = 0;
   const highpass = filter('highpass', 20, 0.707); // 0 強度時幾乎不濾到任何聲音內容
+  // 低頻切除：再疊一個高通，兩個一起是 24 dB/oct
+  // 高通的 Q 單位是 dB：-3.01 dB 才是平坦的巴特沃斯，疊兩個才不會在截止頻率附近隆起
+  const lowcut = filter('highpass', 20, -3.01);
+  const dereverb = new AudioWorkletNode(ctx, 'dereverb');
   // 電流哼聲：基頻和前幾個倍頻各一個很窄的陷波（關掉時增益 0）
   const notches = [1, 2, 3, 4, 5].map((n) => filter('peaking', 60 * n, 25));
   const gate = new AudioWorkletNode(ctx, 'noise-gate');
@@ -102,9 +154,11 @@ export async function createDenoiseChain(ctx: BaseAudioContext): Promise<Denoise
   // 齒音（ㄙ、ㄘ、ㄒ）集中的頻段，需要時往下壓一點
   const sibilance = filter('peaking', 7000, 2);
 
-  const head = notches.reduce<AudioNode>((from, to) => from.connect(to), highpass);
+  inp.connect(highpass).connect(lowcut);
+  inp.connect(dry).connect(out);
+  const head = notches.reduce<AudioNode>((from, to) => from.connect(to), lowcut);
   head.connect(gate);
-  gate.connect(presence).connect(hiss).connect(sibilance);
+  gate.connect(dereverb).connect(presence).connect(hiss).connect(sibilance).connect(wet).connect(out);
 
   const param = (name: string) => gate.parameters.get(name)!;
   // 頻譜扣除只在有雜音樣本時插進來（換樣本要重建節點）
@@ -128,6 +182,8 @@ export async function createDenoiseChain(ctx: BaseAudioContext): Promise<Denoise
     const { k, depth, threshold, release } = gateSettings(d);
     const now = ctx.currentTime;
     highpass.frequency.setTargetAtTime(20 + k * 80, now, 0.05);
+    lowcut.frequency.setTargetAtTime(Math.max(20, d?.lowCut ?? 0), now, 0.05);
+    dereverb.parameters.get('amount')!.setValueAtTime((d?.reverb ?? 0) / 100, now);
     presence.gain.setTargetAtTime(k * 3, now, 0.05);
     sibilance.gain.setTargetAtTime(d?.deEss ? -5 : 0, now, 0.05);
     hiss.gain.setTargetAtTime(-((d?.hiss ?? 0) / 100) * 18, now, 0.05);
@@ -143,7 +199,12 @@ export async function createDenoiseChain(ctx: BaseAudioContext): Promise<Denoise
     spectral?.parameters.get('amount')!.setValueAtTime(amount, now);
   };
 
-  return { input: highpass, output: sibilance, set };
+  const blend = (k: number) => {
+    const now = ctx.currentTime;
+    wet.gain.setTargetAtTime(k, now, 0.03);
+    dry.gain.setTargetAtTime(1 - k, now, 0.03);
+  };
+  return { input: inp, output: out, set, blend, wet: wet.gain, dry: dry.gain };
 }
 
 /** 把整段錄音跑過降噪鏈，直接烘進一個新的 WAV（錄音上字幕功能用，取代原始錄音檔） */

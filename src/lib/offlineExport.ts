@@ -5,6 +5,7 @@ import { fadeGain } from './fade';
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { COVER_IN_VIDEO_SECONDS } from './cover';
 import { createDenoiseChain } from './denoise';
+import { denoiseEnv } from './noiseExtra.ts';
 import { isDenoiseOn } from './noiseTools';
 import type { Engine } from './engine';
 import { decodeAudio } from './media';
@@ -171,8 +172,10 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
     rampSamples(master.gain, 0, Math.min(duration, full), (t) => edgeLevel(data.edgeFade, t, full));
   }
   limiter.connect(master).connect(ctx.destination);
-  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoise?: ClipDenoise, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone) => {
+  const play = async (buffer: AudioBuffer, at: number, offset: number, length: number, rate: number, shape: (g: AudioParam) => void, denoise?: ClipDenoise, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone, envShift = 0) => {
     if (length <= 0 || at >= duration) return;
+    const srcOffset = offset;
+    const srcRate = rate;
     const src = ctx.createBufferSource();
     // 變速要保持音高（和預覽一致）：先把用到的那段拉長或縮短，再用原速播放
     if (rate !== 1) {
@@ -192,6 +195,12 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
     if (isDenoiseOn(denoise)) {
       const chain = await createDenoiseChain(ctx);
       chain.set(denoise);
+      // 強度曲線：處理後與原聲的比例隨素材時間變化（和預覽同一個函數）
+      const env = denoise?.env;
+      if (env?.length) {
+        rampSamples(chain.wet, at, length, (l) => denoiseEnv(env, srcOffset + envShift + l * srcRate));
+        rampSamples(chain.dry, at, length, (l) => 1 - denoiseEnv(env, srcOffset + envShift + l * srcRate));
+      }
       tail.connect(chain.input);
       tail = chain.output;
     }
@@ -271,6 +280,7 @@ export async function mixAudio(data: ProjectData, duration: number, signal: Abor
       c.eq,
       c.comp,
       c.tone,
+      stem ? c.vocals!.from : 0,
     );
   }
   for (const o of data.overlays) {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Ear, Loader2, Repeat, Square, Trash2, Volume2 } from 'lucide-react';
 import { AI_MAX_SECONDS, aiRange, removeAi, withAiAudio, withAiVoice } from '../../lib/aiDenoiseCore';
 import { DEFAULT_CLIP_DENOISE } from '../../lib/denoise';
+import { checkAudioSpread, copyDenoise, hissAmount, suggestFor } from '../../lib/noiseExtra';
 import { uid } from '../../lib/format';
 import { aiDenoisedMedia, renderDenoised, repairedMedia, segmentOf } from '../../lib/noiseAudio';
 import {
@@ -13,6 +14,7 @@ import type { ClipDenoise, MediaItem, ProjectData, TrackKey } from '../../lib/ty
 import { vocalsMedia } from '../../lib/vocals';
 import { Button, useToast } from '../../components/ui';
 import { Slider } from '../Inspector';
+import { EnvSection, NoiseLibrary } from './DenoiseExtras';
 import { ensureUnlocked, LockedBanner } from '../locks';
 import { snapshotNow } from '../snapshot';
 import { useEditor } from '../store';
@@ -26,6 +28,8 @@ const LOOK_KEY = 'silhouette.denoiseLooks';
 /** 試算與分析最多看幾秒 */
 const COMPARE_SECONDS = 20;
 const CHECK_SECONDS = 60;
+/** 推薦、健檢、掃描最多聽多長（秒）；分成小段各自檢查 */
+const SCAN_SECONDS = 600;
 
 const loadLooks = () => {
   try {
@@ -169,12 +173,24 @@ export function DenoisePanel({ seek, togglePlay }: { seek: (t: number) => void; 
   const suggest = () =>
     run('suggest', async () => {
       const s = sound();
-      const { samples, sr } = await segmentOf(s.media.url, s.from, Math.min(s.to, s.from + CHECK_SECONDS));
-      const report = checkAudio(samples, sr, target.volume || 1);
+      const { samples, sr } = await segmentOf(s.media.url, s.from, Math.min(s.to, s.from + SCAN_SECONDS));
+      // 整段分小段檢查，後半段才出現的雜音也抓得到
+      const report = checkAudioSpread(samples, sr, target.volume || 1);
       const next = strengthFor(report.floorDb);
-      if (!next && !report.hum) return toast(`這段很乾淨（底噪 ${report.floorDb} dB），不需要降噪`, 'info');
-      set({ strength: next, ...(report.hum ? { hum: report.hum } : {}) });
-      toast(`底噪 ${report.floorDb} dB，已套用強度 ${next}${report.hum ? `、消除 ${report.hum} Hz 哼聲` : ''}`, 'success');
+      const quiet = quietestWindow(samples, sr);
+      const hiss = hissAmount(samples.subarray(Math.floor(quiet * sr), Math.floor((quiet + 0.6) * sr)));
+      const pick = suggestFor(report, next, hiss);
+      if (!next && !report.hum && !pick.lowCut) return toast(`這段很乾淨（底噪 ${report.floorDb} dB），不需要降噪`, 'info');
+      const profile = pick.sample ? noiseProfile(samples.subarray(Math.floor(quiet * sr), Math.floor(quiet * sr) + Math.floor(sr * 0.6)), sr) : null;
+      set({
+        strength: next,
+        ...(report.hum ? { hum: report.hum } : {}),
+        ...(pick.hiss ? { hiss: pick.hiss } : {}),
+        ...(pick.lowCut ? { lowCut: pick.lowCut } : {}),
+        ...(profile ? { noise: profile, subtract: denoise?.subtract || 60 } : {}),
+      });
+      const extra = [report.hum && `消除 ${report.hum} Hz 哼聲`, pick.hiss && `壓嘶聲 ${pick.hiss}`, pick.lowCut && `切 ${pick.lowCut} Hz 以下`, profile && '取了雜音樣本'].filter(Boolean);
+      toast(`底噪 ${report.floorDb} dB，已套用強度 ${next}${extra.length ? `、${extra.join('、')}` : ''}`, 'success');
     });
   const takeSample = (auto: boolean) =>
     run('sample', async () => {
@@ -233,8 +249,8 @@ export function DenoisePanel({ seek, togglePlay }: { seek: (t: number) => void; 
         const s = soundOf(data, t);
         if (!s || t.volume <= 0) continue;
         try {
-          const { samples, sr } = await segmentOf(s.media.url, s.from, Math.min(s.to, s.from + CHECK_SECONDS));
-          const report = checkAudio(samples, sr, t.volume);
+          const { samples, sr } = await segmentOf(s.media.url, s.from, Math.min(s.to, s.from + SCAN_SECONDS));
+          const report = checkAudioSpread(samples, sr, t.volume);
           if (report.issues.length) out.push({ ...t, report });
         } catch {
           failed++;
@@ -248,10 +264,11 @@ export function DenoisePanel({ seek, togglePlay }: { seek: (t: number) => void; 
   const fix = () =>
     run('fix', async () => {
       const trackOf = (t: Target): TrackKey => (t.kind === 'clip' ? 'main' : t.kind === 'overlay' ? 'overlay' : 'audio-voice');
-      if (!ensureUnlocked(...new Set(chosen.map(trackOf)))) return;
+      const fixesOverlay = chosen.some((f) => f.kind === 'overlay' && (f.report.issues.includes('clip') || f.report.issues.includes('wind')));
+      if (!ensureUnlocked(...new Set([...chosen.map(trackOf), ...(fixesOverlay ? (['audio-voice'] as TrackKey[]) : [])]))) return;
       // 爆音、風聲要產生修復後的新檔；同一支素材只做一次
       const repaired = new Map<string, MediaItem>();
-      const broken = (f: (typeof chosen)[number]) => f.kind !== 'overlay' && (f.report.issues.includes('clip') || f.report.issues.includes('wind'));
+      const broken = (f: (typeof chosen)[number]) => f.report.issues.includes('clip') || f.report.issues.includes('wind');
       for (const f of chosen.filter(broken)) {
         const original = data.media.find((m) => m.id === f.mediaId)!;
         const clip = f.kind === 'clip' ? data.clips.find((c) => c.id === f.id) : undefined;
@@ -274,7 +291,17 @@ export function DenoisePanel({ seek, togglePlay }: { seek: (t: number) => void; 
           if (f.kind === 'clip') {
             const duration = d.media.find((m) => m.id === f.mediaId)!.duration;
             x = { ...x, clips: x.clips.map((c) => (c.id === f.id ? { ...c, volume, ...(fixed ? { vocals: { mediaId: fixed.id, from: 0, to: duration } } : {}) } : c)) };
-          } else if (f.kind === 'overlay') x = { ...x, overlays: x.overlays.map((c) => (c.id === f.id ? { ...c, volume } : c)) };
+          } else if (f.kind === 'overlay') {
+            const o = x.overlays.find((c) => c.id === f.id)!;
+            // 疊加片段沒辦法換掉自己的聲音：靜音它，把修復後的聲音放進對齊的音訊軌（降噪設定一起帶過去）
+            if (fixed) {
+              x = {
+                ...x,
+                overlays: x.overlays.map((c) => (c.id === f.id ? { ...c, volume: 0, denoise: undefined } : c)),
+                audio: [...x.audio, { id: uid(), mediaId: fixed.id, start: o.start, in: o.in, out: o.out, volume, speed: o.speed, ...(o.denoise ? { denoise: o.denoise } : {}) }],
+              };
+            } else x = { ...x, overlays: x.overlays.map((c) => (c.id === f.id ? { ...c, volume } : c)) };
+          }
           else x = { ...x, audio: x.audio.map((c) => (c.id === f.id ? { ...c, volume, ...(fixed ? { mediaId: fixed.id } : {}) } : c)) };
         }
         return x;
@@ -327,7 +354,9 @@ export function DenoisePanel({ seek, togglePlay }: { seek: (t: number) => void; 
 
   const sameKind = targets.filter((t) => t.kind === target.kind);
   const applyAll = () => {
-    commit((d) => sameKind.reduce((x, t) => update(x, t.kind, t.id, denoise, true), d));
+    const others = sameKind.filter((t) => t.id !== target.id && isDenoiseOn(t.denoise)).length;
+    if (others && !window.confirm(`${others} 個片段已經有自己的降噪，套用後數值會被這一組取代（各自取樣的雜音和強度曲線保留）。要繼續嗎？（可以按 ⌘Z 復原）`)) return;
+    commit((d) => sameKind.reduce((x, t) => (t.id === target.id ? x : update(x, t.kind, t.id, copyDenoise(denoise!, t.denoise), true)), d));
     toast(`已套用到 ${sameKind.length} 個片段`, 'success');
   };
   const saveLooks = (next: DenoiseLook[]) => {
@@ -440,6 +469,7 @@ export function DenoisePanel({ seek, togglePlay }: { seek: (t: number) => void; 
               <p className={hint}>力道太高聲音會發悶或出現水聲，調低一點。</p>
             </div>
           )}
+          <NoiseLibrary denoise={denoise} set={(p) => set(p)} />
         </div>
 
         <div className="mt-5 border-t border-line pt-4">
@@ -458,7 +488,16 @@ export function DenoisePanel({ seek, togglePlay }: { seek: (t: number) => void; 
           <div className="mt-2">
             <Slider label="壓高頻嘶聲" value={denoise?.hiss ?? 0} min={0} max={100} onStart={checkpoint} onChange={(v) => set({ hiss: v }, false)} />
           </div>
+          <div className="mt-3">
+            <Slider label="低頻切除（冷氣、風、碰麥克風）" value={denoise?.lowCut ?? 0} min={0} max={300} format={(v) => (v ? `${v} Hz 以下` : '關')} onStart={checkpoint} onChange={(v) => set({ lowCut: v || undefined }, false)} />
+          </div>
+          <div className="mt-3">
+            <Slider label="去回音（殘響）" value={denoise?.reverb ?? 0} min={0} max={100} onStart={checkpoint} onChange={(v) => set({ reverb: v || undefined }, false)} />
+            <p className={hint}>壓掉講完話後拖長的尾巴；太高會讓句尾變得突然。</p>
+          </div>
         </div>
+
+        <EnvSection denoise={denoise} target={target} set={(p) => set(p)} getSound={sound} seek={seek} />
 
         <details className="mt-5 border-t border-line pt-4">
           <summary className={`cursor-pointer ${head}`}>進階：雜訊閘與齒音</summary>
@@ -571,7 +610,7 @@ export function DenoisePanel({ seek, togglePlay }: { seek: (t: number) => void; 
             <Button size="sm" className="mt-2 w-full" disabled={!!busy || !chosen.length} onClick={() => void fix()}>
               {spin('fix')} 處理勾選的 {chosen.length} 個
             </Button>
-            <p className={hint}>每段最多聽前 {CHECK_SECONDS} 秒。爆音和風聲會另存修復後的聲音（原檔不動）；疊加片段的爆音、風聲不處理。</p>
+            <p className={hint}>每段最多聽前 {SCAN_SECONDS / 60} 分鐘，分成小段各自檢查。爆音和風聲會另存修復後的聲音（原檔不動）；疊加片段的爆音、風聲會改成靜音該片段，並把修復後的聲音放進對齊的音訊軌。</p>
           </>
         )}
       </div>

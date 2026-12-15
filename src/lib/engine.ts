@@ -34,6 +34,7 @@ import { stickerImage, prepareStickers, customImage, prepareCustomStickers } fro
 import { gifBitmapAt, prepareGifs } from './gifFrames.ts';
 import { lookFilter } from './stickerExtra.ts';
 import { withTonal } from './filterExtra.ts';
+import { denoiseEnv } from './noiseExtra.ts';
 import { envFactor, faceAt, faceEllipse, scaleBeauty } from './beautyExtra.ts';
 import { effectStrength, fitBox } from './stickerTools';
 import { skinLayer } from './skinProtect';
@@ -470,10 +471,12 @@ export class Engine {
     this.onError(error);
   }
 
-  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise?: ClipDenoise, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone, progress = 0) {
+  private syncNode(node: MediaNode, target: number, rate: number, volume: number, denoise?: ClipDenoise, voice?: VoiceEffect, eq?: Eq, comp?: number, tone?: Tone, progress = 0, envShift = 0) {
     const { el } = node;
     node.gain.gain.value = this.muted ? 0 : volume * edgeLevel(this.data.edgeFade, this.time, this.duration);
     node.denoise?.set(this.denoiseBypass && !this.offline ? undefined : denoise);
+    // 強度曲線：處理後與原聲的比例（沒有曲線就是全處理）
+    node.denoise?.blend(denoiseEnv(denoise?.env, target + envShift));
     node.voice?.set(voice);
     node.eq?.set(eq);
     node.comp?.set(comp);
@@ -515,7 +518,7 @@ export class Engine {
       const env = volumeAt(c.volEnv, source) * duckGainAt(this.narration, t, originalDuckOf(this.data));
       this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
       if (stem) {
-        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
+        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start), c.vocals!.from);
         playingStems.add(stem);
       }
       used.add(slotKey(c));

@@ -251,6 +251,12 @@ export interface ClipDenoise {
   /** 取樣到的雜音頻譜（sr 是取樣當時的取樣率），subtract 是扣掉的力道 0～100 */
   noise?: { sr: number; mag: number[] };
   subtract?: number;
+  /** 去回音 0～100：壓掉講完話後拖長的殘響 */
+  reverb?: number;
+  /** 低頻切除（Hz），0 或沒填 = 不切；切掉冷氣、風、碰麥克風的隆隆聲 */
+  lowCut?: number;
+  /** 降噪強度曲線：素材秒數 → 0～1，乘在整個降噪的效果上（0 = 原聲） */
+  env?: import('./noiseExtra').EnvPoint[];
 }
 
 /** 片段播放時的動態效果（運鏡） */

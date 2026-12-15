@@ -5,7 +5,7 @@ import type { ClipDenoise } from './types';
 /** 頻譜扣除用的框長（取樣數），worklet 用同一個值 */
 export const FRAME = 512;
 
-export const isDenoiseOn = (d?: ClipDenoise) => !!d && (d.strength > 0 || !!d.deEss || !!d.hum || (d.hiss ?? 0) > 0 || (!!d.noise && (d.subtract ?? 0) > 0) || (d.reduce ?? 0) > 0);
+export const isDenoiseOn = (d?: ClipDenoise) => !!d && (d.strength > 0 || !!d.deEss || !!d.hum || (d.hiss ?? 0) > 0 || (!!d.noise && (d.subtract ?? 0) > 0) || (d.reduce ?? 0) > 0 || (d.reverb ?? 0) > 0 || (d.lowCut ?? 0) > 0);
 
 /** 雜訊閘的實際參數：門檻（振幅）、壓低深度 0～1、放開時間（秒） */
 export function gateSettings(d?: ClipDenoise) {

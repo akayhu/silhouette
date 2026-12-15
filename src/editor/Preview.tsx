@@ -8,6 +8,7 @@ import { MaskOverlay } from './MaskOverlay';
 import { BrushOverlay } from './BrushOverlay';
 import { basePose, poseAt, setKeyframe } from '../lib/pose';
 import { captionBox, drawnRect, stickerPose } from '../lib/engine';
+import { snapSticker } from '../lib/stickerExtra';
 import { useEditor } from './store';
 import { DEFAULT_CLIP_FILTER, type ClipFilter } from '../lib/filters';
 import { whiteBalance } from '../lib/lookTools';
@@ -132,8 +133,12 @@ export function Preview({
         st.checkpoint();
         moved = true;
       }
-      const x = Math.min(1, Math.max(0, hit.x + (ev.clientX - x0) / rect.width));
-      const y = Math.min(1, Math.max(0, hit.y + (ev.clientY - y0) / rect.height));
+      const rx = Math.min(1, Math.max(0, hit.x + (ev.clientX - x0) / rect.width));
+      const ry = Math.min(1, Math.max(0, hit.y + (ev.clientY - y0) / rect.height));
+      // 靠近中線、三分線或同時間其他貼紙的中心線就吸過去；按住 Alt 暫時不吸附
+      const others = useEditor.getState().data.stickers.filter((s) => s.id !== hit.id && !s.effect && st.time >= s.start && st.time < s.end);
+      const snapped = ev.altKey ? { x: rx, y: ry } : snapSticker(rx, ry, others);
+      const { x, y } = snapped;
       useEditor.getState().live((d) => ({ ...d, stickers: d.stickers.map((s) => (s.id === hit.id ? { ...s, x, y } : s)) }));
     };
     const up = () => {

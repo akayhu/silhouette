@@ -31,6 +31,8 @@ import { IDENTITY_LUT } from './lutCore';
 import type { Eq } from './eq';
 import type { VoiceEffect, Caption, ClipMotion, ClipTransform, MediaItem, ClipDenoise, OverlayClip, ProjectData, StickerItem, Transition, TransitionType } from './types';
 import { stickerImage, prepareStickers, customImage, prepareCustomStickers } from './stickers';
+import { gifBitmapAt, prepareGifs } from './gifFrames.ts';
+import { lookFilter } from './stickerExtra.ts';
 import { effectStrength, fitBox } from './stickerTools';
 import { skinLayer } from './skinProtect';
 import { waitForReady } from './exportSupport';
@@ -371,6 +373,7 @@ export class Engine {
     await Promise.all([
       prepareStickers(this.data.stickers.filter((s) => !s.shape && !s.effect && !s.viz && !s.meter && !s.mediaId).map((s) => s.stickerId), signal),
       prepareCustomStickers(this.data.stickers.flatMap((s) => (s.mediaId ? this.mediaById.get(s.mediaId)?.url ?? [] : [])), signal),
+      prepareGifs(this.data.stickers.flatMap((s) => (s.mediaId ? this.mediaById.get(s.mediaId)?.url ?? [] : []))),
       preloadLuts(lutIdsIn(this.data)),
       this.preloadPcm(),
       ...nodes.map(mediaWait),
@@ -687,14 +690,20 @@ export class Engine {
       ctx.translate(pose.cx + an.dx * W, pose.cy + an.dy * H);
       ctx.rotate(((pose.rotation + an.rotation) * Math.PI) / 180);
       ctx.scale(an.scale, an.scale);
+      if (st.flipX) ctx.scale(-1, 1);
+      const look = lookFilter(st, W / 1080);
+      if (look) ctx.filter = look;
       if (meter) {
         const length = st.end - st.start;
         drawMeter(ctx, meter, progressOf(this.time - st.start, length), countdownNumber(this.time - st.start, length), pose.size);
       } else if (viz) drawVisualizer(ctx, viz, levelsAt(this.vizSources(this.time), viz.count), pose.size);
       else if (st.shape) drawShape(ctx, st.shape, pose.size);
       else {
-        const [w, h] = fitBox(img!.naturalWidth, img!.naturalHeight, pose.size);
-        ctx.drawImage(img!, -w / 2, -h / 2, w, h);
+        // 上傳的 GIF 動圖：依貼紙開始後的時間畫對應那一格
+        const gif = own ? gifBitmapAt(own, this.time - st.start, redraw) : null;
+        const source: CanvasImageSource = gif ?? img!;
+        const [w, h] = gif ? fitBox(gif.width, gif.height, pose.size) : fitBox(img!.naturalWidth, img!.naturalHeight, pose.size);
+        ctx.drawImage(source, -w / 2, -h / 2, w, h);
       }
       ctx.restore();
     }

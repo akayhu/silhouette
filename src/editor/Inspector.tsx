@@ -38,6 +38,7 @@ import { applyTimelapse, clearTimelapse, lapseBlocked, LAPSES } from '../lib/tim
 import { useClipTabs } from './ClipTabs';
 import { useEditor } from './store';
 import { TranslationField } from './TranslationField';
+import { StickerLook, StickerMulti } from './StickerExtras';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 const MOTIONS: { id: ClipMotion; label: string }[] = [
@@ -839,6 +840,7 @@ function MultiInspector() {
         </>
       )}
 
+      {stks.length > 1 && <StickerMulti ids={ids} />}
       {stks.length > 0 && (
         <Section title={`貼紙（${stks.length} 個）`}>
           <div className="space-y-3">
@@ -1027,6 +1029,7 @@ function StickerInspector({ id }: { id: string }) {
               <ShapeFields shape={st.shape} onStart={checkpoint} onChange={(shape, record) => set({ shape }, record)} />
             </Section>
           )}
+          <StickerLook st={st} set={set} />
           <TrackSection id={st.id} />
           <Section title="動畫">
             <Chips options={STICKER_ANIMS} value={st.animation} onChange={(animation) => set({ animation }, true)} />

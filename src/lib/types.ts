@@ -505,6 +505,14 @@ export interface StickerItem {
   scale: number;
   rotation: number;
   opacity: number;
+  /** 水平翻轉 */
+  flipX?: boolean;
+  /** 色相旋轉 -180～180 度（內建貼紙換色） */
+  hue?: number;
+  /** 投影 */
+  shadow?: boolean;
+  /** 白色外框粗細 0～8 */
+  outline?: number;
   animation: StickerAnimation;
   /** 進場、出場、循環動畫 */
   anim?: ElementAnim;

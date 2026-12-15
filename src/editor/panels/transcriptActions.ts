@@ -6,7 +6,7 @@ import { persistableData, saveLocalFile } from '../../lib/localMedia';
 import { audioPeaks } from '../../lib/media';
 import { cutTranscript, layoutMain, patchRanges, splitMainAt, totalDuration } from '../../lib/timeline';
 import { beepSamples, dingSamples, type Range, type TimelineOps } from '../../lib/transcriptEdit';
-import { complement } from '../../lib/transcriptTools';
+import { complement, speedMap } from '../../lib/transcriptTools';
 import type { MediaItem, ProjectData } from '../../lib/types';
 import { encodeWav } from '../../lib/wav';
 import { useEditor } from '../store';
@@ -85,4 +85,30 @@ export function addChapter(time: number, label: string) {
     const near = d.markers.find((m) => m.chapter && Math.abs(m.time - time) < 0.5);
     return { ...d, markers: near ? d.markers.map((m) => (m.id === near.id ? { ...m, label } : m)) : [...d.markers, { id: uid(), time, label, chapter: true }] };
   });
+}
+
+/**
+ * 選取的範圍改成 factor 倍速（<1 慢、>1 快）。主軌、字幕（含逐字時間）、章節標記會跟著移動；
+ * 音訊、貼紙、疊加只移動起點，不會跟著拉長或縮短（例如整條背景音樂的長度不變）。
+ */
+export function speedSelection(ranges: Range[], factor: number): number {
+  let done = 0;
+  useEditor.getState().commit((d) => {
+    let x = patchRanges(d, ranges, (c) => {
+      done++;
+      return { ...c, speed: Math.round(c.speed * factor * 1000) / 1000 };
+    });
+    if (!done) return d;
+    const m = (t: number) => Math.round(speedMap(t, ranges, factor) * 1000) / 1000;
+    x = {
+      ...x,
+      captions: x.captions.map((c) => ({ ...c, start: m(c.start), end: m(c.end), ...(c.words ? { words: c.words.map((w) => ({ ...w, start: m(w.start), end: m(w.end) })) } : {}) })),
+      markers: x.markers.map((k) => ({ ...k, time: m(k.time) })),
+      audio: x.audio.map((a) => ({ ...a, start: m(a.start) })),
+      stickers: x.stickers.map((s) => ({ ...s, start: m(s.start) })),
+      overlays: x.overlays.map((o) => ({ ...o, start: m(o.start) })),
+    };
+    return x;
+  });
+  return done;
 }

@@ -7,14 +7,14 @@ import { chaptersOf, chapterText } from '../../lib/chapters';
 import { uid } from '../../lib/format';
 import { ApiError } from '../../lib/api';
 import { addToCutLog, cutEntries, jumpZoom, lineBounds, moveSpan, paragraphs, restoreCut, retimeText } from '../../lib/transcriptEdit';
-import { addChapter, emphasize, muteSelection, saveAsClip, timelineOps } from './transcriptActions';
+import { addChapter, emphasize, muteSelection, saveAsClip, speedSelection, timelineOps } from './transcriptActions';
 import type { Caption, CutEntry } from '../../lib/types';
 import { cutSummary } from '../../lib/rangePreview';
 import { suggestCuts, type CutSuggestion } from '../../lib/cutSuggestions';
 import { Button, useToast, useUpgrade } from '../../components/ui';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
-import { complement, DEFAULT_PHRASES, findPauses, findPhrases, findStutters, lineSpeed, matchText, mergeRanges, shortenPauses, speechStats } from '../../lib/transcriptTools';
+import { complement, cutListText, cutPreview, DEFAULT_PHRASES, FILLER_WORD, findPauses, findPhrases, findRepeatedLines, findStutters, lineSpeed, matchText, mergeRanges, shortenPauses, speechStats, survivingKeys } from '../../lib/transcriptTools';
 
 const PHRASE_KEY = 'silhouette.transcriptPhrases';
 const FOLLOW_KEY = 'silhouette.transcriptFollow';
@@ -37,7 +37,7 @@ interface Token {
 type Range = [number, number];
 
 /** 單字的語助詞，一鍵全選用 */
-const FILLER = /^[嗯啊呃哦喔噢額欸誒唉恩][\s，,。.…~～]*$/;
+const FILLER = FILLER_WORD;
 
 function buildTokens(captions: Caption[]) {
   const lines = orderedCaptions(captions.filter((c) => !c.role)).map((caption) => {
@@ -104,12 +104,14 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
   const [made, setMade] = useState<{ id: string; name: string }[]>([]);
   const root = useRef<HTMLDivElement>(null);
 
-  // 字幕變了（剪掉、編輯、復原）就清掉選取，避免選到位置已經不同的字
+  // 字幕變了（剪掉、編輯、復原）：時間沒變的字維持選取，其他的清掉，避免選到位置已經不同的字
+  const prevTimes = useRef(new Map<string, [number, number]>());
   useEffect(() => {
-    setPicked(new Set());
+    setPicked((p) => (p.size ? survivingKeys(prevTimes.current, tokens, p) : p));
     setAnchor(null);
     setExtra([]);
-  }, [captions]);
+    prevTimes.current = new Map(tokens.map((t) => [t.key, [t.start, t.end] as [number, number]]));
+  }, [tokens]);
 
   const ranges = useMemo(() => mergeRanges([...rangesOf(tokens, picked), ...extra]), [tokens, picked, extra]);
   const seconds = ranges.reduce((n, [a, b]) => n + b - a, 0);
@@ -119,6 +121,34 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
   const search = useMemo(() => matchText(tokens, query), [tokens, query]);
   const total = currentDuration;
   const hasSel = picked.size > 0 || extra.length > 0;
+  const preview = useMemo(() => (picked.size ? cutPreview(lines.map((l) => ({ id: l.caption.id, text: l.caption.text, tokens: l.tokens })), picked) : []), [lines, picked]);
+  const copyCutList = () => {
+    const text = cutListText(ranges, tokens, (t) => formatTime(t, true));
+    void navigator.clipboard.writeText(text).then(() => toast(`已複製 ${ranges.length} 段剪掉清單`, 'success'), () => toast('複製失敗', 'error'));
+  };
+  const speedOn = (factor: number) => {
+    if (!ranges.length || !ensureUnlocked('main', 'caption')) return;
+    const n = speedSelection(ranges, factor);
+    if (!n) return toast('選取的範圍沒有影片可以變速', 'info');
+    setPicked(new Set());
+    setExtra([]);
+    toast(`已把 ${ranges.length} 段改成 ${factor} 倍速；字幕跟著移動，音訊、貼紙只移動起點`, 'success');
+  };
+  const restoreAll = () => {
+    if (!ensureUnlocked('main', 'caption')) return;
+    let d = useEditor.getState().data;
+    let n = 0;
+    // 新的在前，由新到舊救回，位置才會對
+    for (const e of d.cutLog ?? []) {
+      const next = restoreCut(d, e, timelineOps, uid);
+      if (!next) break;
+      d = next;
+      n++;
+    }
+    if (!n) return toast('原本的素材已經刪除，救不回來', 'error');
+    useEditor.getState().commit(() => d);
+    toast(`已救回 ${n} 段；按 ⌘Z 可以復原`, 'success');
+  };
   const addKeys = (keys: Set<string>) => setPicked(new Set([...picked, ...keys]));
 
   const blocks = useMemo(() => {
@@ -330,6 +360,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
               選取語助詞{fillers.length ? `（${fillers.length}）` : ''}
             </Button>
             <Button variant="secondary" size="sm" data-testid="pick-phrases" onClick={() => { const k = findPhrases(tokens, phrases); k.size ? addKeys(k) : toast('沒有找到口頭禪', 'info'); }}>選取口頭禪</Button>
+            <Button variant="secondary" size="sm" data-testid="pick-repeats" title="同一句話講了好幾遍：選起來前面幾次，留最後一次" onClick={() => { const k = findRepeatedLines(lines.map((l) => ({ id: l.caption.id, text: l.caption.text, tokens: l.tokens.filter((t) => !t.key.endsWith('#*')) }))); k.size ? addKeys(k) : toast('沒有找到重複講的整句', 'info'); }}>重複整句</Button>
             <Button variant="secondary" size="sm" data-testid="pick-stutters" onClick={() => { const k = findStutters(tokens); k.size ? addKeys(k) : toast('沒有找到結巴或連續重複', 'info'); }}>選取結巴重複</Button>
           </div>
         )}
@@ -383,6 +414,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
         {!!cutLog?.length && (
           <details className="mt-3 rounded-xl border border-line p-2.5 text-[11px]" data-testid="cut-log">
             <summary className="cursor-pointer font-bold">剪掉紀錄（{cutLog.length}）</summary>
+            <button className="mt-2 font-bold text-brand" data-testid="restore-all" onClick={restoreAll}>全部救回（由新到舊）</button>
             <ul className="mt-2 max-h-48 space-y-1.5 overflow-y-auto">
               {cutLog.map((c, i) => (
                 <li key={c.id} className="flex items-center justify-between gap-2">
@@ -448,6 +480,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
                   >
                     {formatCaptionTime(first.caption.start).slice(3, 8)}
                   </button>
+                  {!grouped && !first.timed && <span data-testid={`untimed-${bi}`} title="這句沒有逐字時間，只能整句剪" className="ml-1 rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-800">整句</span>}
                   {!grouped && (() => { const sp = lineSpeed(first.tokens); return sp && sp.level !== 'ok' ? <span data-testid={`speed-${sp.level}`} className={`ml-1 rounded px-1 text-[10px] font-bold ${sp.level === 'fast' ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-700'}`}>{sp.level === 'fast' ? '語速快' : '語速慢'} {sp.cps} 字／秒</span> : null; })()}
                   <span className="ml-auto flex text-[11px] text-ink-mute">
                     {!grouped && <button className="rounded px-1 hover:bg-sunken" data-testid={`tr-edit-${bi}`} aria-label={`改第 ${bi + 1} 句的字`} title="改字（也可以雙擊字）" onClick={() => setEditing({ id: first.caption.id, text: first.caption.text })}>改字</button>}
@@ -504,6 +537,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
             <span className="min-w-0 flex-1 tabular-nums">
               <b>已選 {picked.size} 個{tokens.some((t) => picked.has(t.key) && t.key.endsWith('#*')) ? '字或句' : '字'}{extra.length ? `、${extra.length} 段停頓` : ''}</b>
               <span className="text-ink-mute">・共 {seconds.toFixed(1)} 秒</span>
+              <span data-testid="tr-remain" className="block text-[11px] text-ink-mute">剪掉後 {Math.max(0, total - seconds).toFixed(1)} 秒（原本 {total.toFixed(1)} 秒）</span>
             </span>
             <button className="grid size-7 place-items-center rounded-lg text-ink-soft hover:bg-sunken" onClick={() => { setPicked(new Set()); setExtra([]); }} aria-label="取消選取" title="取消選取（Esc）">
               <X className="size-4" />
@@ -519,14 +553,26 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
             <Button variant="secondary" size="sm" data-testid="tr-preview-result" onClick={previewResult} title="跳過選取的部分，播放剪完會是什麼樣子">預覽結果</Button>
             <Button variant="secondary" size="sm" data-testid="tr-keep-only" onClick={keepOnly} title="反過來：只留下選取的，其他全部剪掉">只留這些</Button>
           </div>
+          {preview.length > 0 && (
+            <details className="mt-1.5 text-[11px]" data-testid="tr-preview-text">
+              <summary className="cursor-pointer font-bold text-ink-soft">剪完的字幕（{preview.length} 句會變動）</summary>
+              <ul className="mt-1 max-h-32 space-y-1 overflow-y-auto">
+                {preview.map((p) => (
+                  <li key={p.id} className="leading-snug"><span className="text-ink-mute line-through">{p.before}</span>{' → '}{p.after ? <b>{p.after}</b> : <span className="text-rose-600">整句剪掉</span>}</li>
+                ))}
+              </ul>
+            </details>
+          )}
           <details className="mt-1.5 text-[11px]" data-testid="tr-more">
-            <summary className="cursor-pointer font-bold text-ink-soft">不剪掉，改做別的（消音、推近、章節、另存）</summary>
+            <summary className="cursor-pointer font-bold text-ink-soft">不剪掉，改做別的（消音、推近、變速、章節、另存、複製清單）</summary>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               <Button variant="secondary" size="sm" data-testid="tr-mute" disabled={busy} onClick={() => void runOnSelection('mute')} title="只關掉聲音，畫面保留">消音</Button>
               <Button variant="secondary" size="sm" data-testid="tr-beep" disabled={busy} onClick={() => void runOnSelection('beep')}>嗶聲</Button>
               <Button variant="secondary" size="sm" data-testid="tr-punch" disabled={busy} onClick={() => void runOnSelection('punch')} title="這幾個字的畫面特寫推近">推近</Button>
               <Button variant="secondary" size="sm" data-testid="tr-ding" disabled={busy} onClick={() => void runOnSelection('ding')} title="特寫推近再加一聲提示音">推近＋音效</Button>
               <Button variant="secondary" size="sm" data-testid="tr-chapter" onClick={markChapter}>加章節</Button>
+              <Button variant="secondary" size="sm" data-testid="tr-copy-list" onClick={copyCutList} title="把選取的每一段時間和內容複製成文字清單">複製清單</Button>
+              {[0.5, 0.75, 1.5, 2].map((f) => <Button key={f} variant="secondary" size="sm" data-testid={`tr-speed-${f}`} disabled={busy} onClick={() => speedOn(f)} title="只改選取的這幾段速度，後面的內容跟著前移或後移">{f} 倍速</Button>)}
               <Button variant="secondary" size="sm" data-testid="tr-make-clip" disabled={busy} onClick={() => void makeClip()} title="只留下選取的部分，另開新專案">另存短片</Button>
             </div>
           </details>

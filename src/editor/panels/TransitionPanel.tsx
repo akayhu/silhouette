@@ -5,6 +5,7 @@ import { detectBeats } from '../../lib/beats';
 import { uid } from '../../lib/format';
 import { segmentOf } from '../../lib/noiseAudio';
 import { frameSignatureReader } from '../../lib/shotSimilarity';
+import { soundAll, beatAll, conflicts, presetTransition, emptyOnly, sceneThreshold, trimmedCount } from '../../lib/transitionExtra';
 import { audioCategoryOf, audioTrackOf, captionLocked, isLocked, layoutMain } from '../../lib/timeline';
 import {
   beatDuration, colorDistance, EASE_LABELS, follow, junctionSound, MAX_EDGE_FADE, MAX_TRANSITION, MIN_TRANSITION, mixTypes,
@@ -13,6 +14,7 @@ import {
 import { TRANSITION_TYPES, type LibraryTrack, type ProjectData, type Transition, type TransitionType } from '../../lib/types';
 import { Button, useToast } from '../../components/ui';
 import { Slider } from '../Inspector';
+import { JunctionOverview, MyTransitions, SoundForAll } from './TransitionExtras';
 import { ensureUnlocked, LockedBanner } from '../locks';
 import { useEditor } from '../store';
 
@@ -47,6 +49,7 @@ const TYPES: { id: TransitionType; label: string; anim: string; flash?: 'white' 
   { id: 'mosaic', label: '馬賽克', anim: 'tr-mosaic' },
 ];
 
+const LABELS: Record<string, string> = Object.fromEntries(TYPES.map((t) => [t.id, t.label]));
 const DEFAULT_DURATION = 0.5;
 const FAV_KEY = 'silhouette.transitionFavs';
 
@@ -81,6 +84,8 @@ export function TransitionPanel({ seek, togglePlay }: { seek: (t: number) => voi
   const [favs, setFavs] = useState<TransitionType[]>(loadFavs);
   const [sounds, setSounds] = useState<LibraryTrack[]>([]);
   const [busy, setBusy] = useState('');
+  const [fillOnly, setFillOnly] = useState(false);
+  const [sens, setSens] = useState(50);
   const looping = useRef<string | null>(null);
   /** 拖長度滑桿時，每次都從拖曳前的資料算，避免誤差累積 */
   const dragBase = useRef<ProjectData | null>(null);
@@ -100,13 +105,21 @@ export function TransitionPanel({ seek, togglePlay }: { seek: (t: number) => voi
 
   const setFor = (ids: string[], t: Transition | undefined) => commit((d) => retransition(d, new Map(ids.map((id) => [id, t]))));
   const allIds = () => placed.slice(1).map((c) => c.id);
+  /** 套到很多接點：會蓋掉已有的不同轉場就先問；套完若有片段太短被縮短，提醒一聲 */
+  const bulkSet = (ids: string[], t: Transition | undefined, label: string) => {
+    const n = conflicts(placed, ids, t);
+    if (n && !window.confirm(`${n} 個接點已經有自己的轉場，${t ? '套用後會被取代' : '移除後就沒有了'}。要繼續嗎？（可以按 ⌘Z 復原）`)) return false;
+    setFor(ids, t);
+    const trimmed = t ? trimmedCount(layoutMain(useEditor.getState().data.clips)) : 0;
+    toast(`${label}${trimmed ? `；有 ${trimmed} 個接點的片段太短，轉場被縮短（看下面的總覽）` : ''}`, trimmed ? 'info' : 'success');
+    return true;
+  };
 
   const pick = (type: TransitionType | null) => {
     const t = type ? { ...current, type, duration: current?.duration ?? DEFAULT_DURATION } : undefined;
     if (target) return setFor([target.id], t);
     if (!junctions) return toast('主軌至少要有兩個片段才能加轉場', 'error');
-    setFor(allIds(), t);
-    toast(type ? `已套用到全部 ${junctions} 個接點` : '已移除全部轉場', 'success');
+    bulkSet(allIds(), t, type ? `已套用到全部 ${junctions} 個接點` : '已移除全部轉場');
   };
 
   const toggleFav = (type: TransitionType) => {
@@ -146,9 +159,13 @@ export function TransitionPanel({ seek, togglePlay }: { seek: (t: number) => voi
   const mix = (mode: 'cycle' | 'random') => {
     const pool = shownTypes.map((t) => t.id);
     if (!pool.length) return toast('還沒有收藏任何轉場，先點效果右上角的星號', 'info');
-    const types = mixTypes(pool, junctions, mode);
-    commit((d) => retransition(d, new Map(allIds().map((id, i) => [id, { type: types[i], duration: current?.duration ?? DEFAULT_DURATION, ease: current?.ease }]))));
-    toast(`已把 ${junctions} 個接點換成${mode === 'random' ? '隨機' : '輪流'}的轉場`, 'success');
+    const ids = fillOnly ? emptyOnly(placed, allIds()) : allIds();
+    if (!ids.length) return toast('每個接點都已經有轉場了', 'info');
+    const types = mixTypes(pool, ids.length, mode);
+    const had = placed.filter((c) => c.index > 0 && ids.includes(c.id) && c.transition).length;
+    if (had && !window.confirm(`${had} 個接點已經有自己的轉場，會被換掉。要繼續嗎？（可以按 ⌘Z 復原；勾「只填還沒有轉場的接點」就不會動它們）`)) return;
+    commit((d) => retransition(d, new Map(ids.map((id, i) => [id, { type: types[i], duration: current?.duration ?? DEFAULT_DURATION, ease: current?.ease }]))));
+    toast(`已把 ${ids.length} 個接點換成${mode === 'random' ? '隨機' : '輪流'}的轉場`, 'success');
   };
 
   const sceneOnly = async () => {
@@ -175,7 +192,7 @@ export function TransitionPanel({ seek, togglePlay }: { seek: (t: number) => voi
         const first = await read(a.mediaId, a.out - 0.1);
         const second = await read(b.mediaId, b.in + 0.1);
         if (!first || !second) unknown++;
-        else (colorDistance(first, second) > SCENE_CHANGE ? changed : same).push(b.id);
+        else (colorDistance(first, second) > sceneThreshold(sens, SCENE_CHANGE) ? changed : same).push(b.id);
       }
       const t = current ?? { type: 'fade' as const, duration: DEFAULT_DURATION };
       const name = TYPES.find((x) => x.id === t.type)!.label;
@@ -189,23 +206,52 @@ export function TransitionPanel({ seek, togglePlay }: { seek: (t: number) => voi
     }
   };
 
-  const toBeats = async (beats: number) => {
-    if (!target || !current) return;
+  /** 配樂的每分鐘拍數；沒有配樂或找不出節拍回傳 null（並提示） */
+  const musicBeat = async () => {
     const music = data.audio.find((a) => audioCategoryOf(data.media.find((m) => m.id === a.mediaId)) === 'music');
     const m = data.media.find((x) => x.id === music?.mediaId);
-    if (!music || !m?.url) return toast('先在音樂加一首配樂，才知道一拍有多長', 'info');
+    if (!music || !m?.url) {
+      toast('先在音樂加一首配樂，才知道一拍有多長', 'info');
+      return null;
+    }
+    let bpm = m.beat?.bpm;
+    if (!bpm) {
+      const { samples, sr } = await segmentOf(m.url, music.in, Math.min(music.out, music.in + 60));
+      bpm = detectBeats(samples, sr, m.bpm)?.bpm;
+    }
+    if (!bpm) {
+      toast('這首配樂找不出穩定的節拍', 'info');
+      return null;
+    }
+    return { bpm, rate: music.speed ?? 1 };
+  };
+  const toBeats = async (beats: number) => {
+    if (!target || !current) return;
     setBusy('beat');
     try {
-      let bpm = m.beat?.bpm;
-      if (!bpm) {
-        const { samples, sr } = await segmentOf(m.url, music.in, Math.min(music.out, music.in + 60));
-        bpm = detectBeats(samples, sr, m.bpm)?.bpm;
-      }
-      if (!bpm) toast('這首配樂找不出穩定的節拍', 'info');
-      else {
-        const duration = beatDuration(bpm, beats, music.speed ?? 1);
+      const b = await musicBeat();
+      if (b) {
+        const duration = beatDuration(b.bpm, beats, b.rate);
         setFor([target.id], { ...current, duration });
-        toast(`配樂 ${Math.round(bpm)} BPM，轉場長度設為 ${duration} 秒`, 'success');
+        toast(`配樂 ${Math.round(b.bpm)} BPM，轉場長度設為 ${duration} 秒`, 'success');
+      }
+    } catch (error) {
+      toast((error as Error).message, 'error');
+    }
+    setBusy('');
+  };
+  const beatsForAll = async (beats: number) => {
+    setBusy('beat');
+    try {
+      const b = await musicBeat();
+      if (b) {
+        const next = beatAll(placed, b.bpm, beats, b.rate);
+        if (!next.size) toast('還沒有任何接點有轉場', 'info');
+        else {
+          commit((d) => retransition(d, next));
+          const trimmed = trimmedCount(layoutMain(useEditor.getState().data.clips));
+          toast(`配樂 ${Math.round(b.bpm)} BPM，${next.size} 個接點的長度改成 ${beats} 拍${trimmed ? `；有 ${trimmed} 個被縮短` : ''}`, trimmed ? 'info' : 'success');
+        }
       }
     } catch (error) {
       toast((error as Error).message, 'error');
@@ -355,7 +401,7 @@ export function TransitionPanel({ seek, togglePlay }: { seek: (t: number) => voi
                 ))}
               </select>
             </label>
-            <Button variant="secondary" size="sm" className="w-full" onClick={() => (setFor(allIds(), current), toast(`已套用到全部 ${junctions} 個接點`, 'success'))}>
+            <Button variant="secondary" size="sm" className="w-full" onClick={() => bulkSet(allIds(), current, `已套用到全部 ${junctions} 個接點`)}>
               把這個轉場套用到全部接點
             </Button>
           </div>
@@ -372,11 +418,36 @@ export function TransitionPanel({ seek, togglePlay }: { seek: (t: number) => voi
                 輪流套用
               </Button>
             </div>
+            <label className="mt-2 flex items-center gap-2 text-xs font-bold">
+              <input type="checkbox" data-testid="fill-only" checked={fillOnly} onChange={(e) => setFillOnly(e.target.checked)} />
+              只填還沒有轉場的接點
+            </label>
             <p className={hint}>從上面目前顯示的這一類挑（選「收藏」就只用收藏的）。再按一次隨機會重抽。</p>
             <Button variant="secondary" size="sm" className="mt-2 w-full" disabled={!!busy} onClick={() => void sceneOnly()}>
               {busy === 'scene' && <Loader2 className="size-3.5 animate-spin" />} 只在換場景的地方加
             </Button>
-            <p className={hint}>比較接點前後的畫面顏色：差很多才加轉場，其他改成直接切。只看顏色，可能判斷錯，可按復原。</p>
+            <div className="mt-2">
+              <Slider label="換場景的靈敏度" value={sens} min={0} max={100} format={(v) => `${v}（顏色差門檻 ${sceneThreshold(v, SCENE_CHANGE)}）`} onChange={setSens} />
+            </div>
+            <p className={hint}>比較接點前後的畫面顏色：差很多才加轉場，其他改成直接切。越靈敏，越小的變化也算換場景。只看顏色，可能判斷錯，可按復原。</p>
+            <div className="mt-3 flex items-center gap-1.5">
+              <span className="shrink-0 text-xs font-bold">全部對拍</span>
+              {([[0.5, '半拍'], [1, '一拍'], [2, '兩拍']] as const).map(([n, label]) => (
+                <button key={n} className={`flex-1 ${chip(false)}`} data-testid={`beats-all-${n}`} disabled={!!busy} onClick={() => void beatsForAll(n)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className={hint}>把全部「已有轉場」的接點長度改成配樂的幾拍，效果與速度不動。</p>
+            <SoundForAll
+              sounds={sounds}
+              onApply={(id, only) => {
+                if (!ensureUnlocked('audio-sfx')) return;
+                const track = sounds.find((t) => t.id === id) ?? null;
+                commit((d) => soundAll(d, layoutMain(d.clips), track, uid, only));
+                toast(track ? `已幫${only ? '有轉場的' : '全部'}接點加上「${track.title}」` : '已拿掉全部接點音效', 'success');
+              }}
+            />
             {placed.some((c) => c.index > 0 && c.transition) && (
               <button className="mt-2 w-full rounded-xl py-2 text-xs font-bold text-red-600 hover:bg-red-50" onClick={() => setFor(allIds(), undefined)}>
                 移除全部轉場
@@ -384,6 +455,28 @@ export function TransitionPanel({ seek, togglePlay }: { seek: (t: number) => voi
             )}
           </div>
         )}
+        <MyTransitions
+          current={current}
+          soundId={soundId}
+          labels={LABELS}
+          onApply={(p, scope) => {
+            const t = presetTransition(p);
+            if (scope === 'one') {
+              if (!target) return toast('先在時間軸選一個接點', 'info');
+              setFor([target.id], t);
+            } else if (!bulkSet(allIds(), t, `已套用「${p.name}」到全部 ${junctions} 個接點`)) return;
+            const track = p.soundId ? sounds.find((s) => s.id === p.soundId) ?? null : null;
+            // 預設沒存音效就不動接點原有的音效
+            if (!p.soundId) return;
+            if (!track) toast('這個預設的音效已經不在音效庫了，只套用了轉場', 'info');
+            else if (ensureUnlocked('audio-sfx')) {
+              if (scope === 'all') commit((d) => soundAll(d, layoutMain(d.clips), track, uid, true));
+              else commit((d) => setJunctionSound(d, target!.id, target!.start, track, uid));
+            }
+          }}
+        />
+
+        <JunctionOverview placed={placed} labels={LABELS} select={(id) => (setJunction(id), seek(Math.max(0, (placed.find((c) => c.id === id)?.start ?? 0) - 0.5)))} />
       </fieldset>
 
       <div className="mt-5 border-t border-line pt-4">

@@ -55,6 +55,7 @@ npm run dev
 | 美肌 | `beauty.ts` 的 WebGL 著色器（保邊磨皮、膚質回加、補光、去油光、膚色、痘痘用圓外一圈補色）；「只修人像」沿用人物分割遮罩；`beautyTools.ts` 取膚色色度、痘痘位置內插、我的美肌；`spotTrack.ts` 以樣板比對讓痘痘位置跟著臉走 |
 | 降噪 | `denoise.ts` 的 Web Audio 鏈（高通、哼聲陷波、`spectralWorklet.ts` 頻譜扣除、雜訊閘、嘶聲與齒音），預覽和匯出同一條；`noiseTools.ts` 做哼聲偵測、雜音取樣、健檢與前後比較 |
 | 轉場 | `transitionTools.ts`：改轉場時依重疊中點把字幕、貼紙、疊加、音訊跟著主軌平移；速度曲線與片頭片尾淡化在預覽和匯出共用 |
+| 轉場進階 | `transitionExtra.ts`：總覽與警告、套用前的衝突數、換場景靈敏度、全部對拍、批次接點音效、「我的轉場」（`localStorage`） |
 | 字幕配音 | `dubbing.ts`：每段配音記住對應的字幕與念法，重按只重念改過的；生成工作在元件外（`voiceJob.ts`），可取消 |
 | AI 降噪 | RNNoise（`@shiguredo/rnnoise-wasm`，Apache-2.0；模型 RNNoise 為 BSD-3-Clause）在 Web Worker 裡執行，產生新的聲音檔取代原聲，原檔不動 |
 | 換順序連動 | 主軌重排時，開始時間落在片段範圍內的字幕、貼紙、疊加跟著平移（`relinkAfterReorder`） |

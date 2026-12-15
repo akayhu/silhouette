@@ -68,6 +68,8 @@ export interface MediaItem {
   peaks?: number[];
   /** 配樂庫曲目標示的速度 */
   bpm?: number;
+  /** 整首的響度（LUFS），加入配樂時用來決定音量 */
+  lufs?: number;
   /** 偵測到的節拍：速度和第一拍的位置（秒） */
   beat?: { bpm: number; offset: number };
   /** 本機素材：檔案只存在使用者的裝置，帳戶裡只記檔名與大小（換裝置時用來配對重新提供的檔案） */

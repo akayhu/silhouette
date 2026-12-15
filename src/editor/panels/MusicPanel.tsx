@@ -2,17 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { saveLocalFile } from '../../lib/localMedia';
 import { Check, Loader2, Music2, Pause, Play, Plus, Search, Star, Trash2, UploadCloud } from 'lucide-react';
 import { applyAutoSfx, removeAutoSfx } from '../../lib/autoSfx';
-import { layoutMain } from '../../lib/timeline';
+import { audioCategoryOf, layoutMain } from '../../lib/timeline';
 import { loadPrefs, pushRecent, savePrefs, toggleFav } from '../../lib/soundPrefs';
 import { api } from '../../lib/api';
 import { formatTime, uid } from '../../lib/format';
-import { audioPeaks, probe } from '../../lib/media';
+import { audioPeaks, decodeAudio, probe } from '../../lib/media';
+import { integratedLoudness } from '../../lib/lufs';
+import { detectBeats } from '../../lib/beats';
+import { filterBpm, isAudioFile, musicClips, musicVolume, overlappingIds, placementRange, sortTracks, swapMusic, type BpmBand, type MusicWhere, type SortKey } from '../../lib/musicPlace';
 import { unreadableHint } from '../../lib/mediaFiles';
 import { importOrReuse } from '../mediaImport';
 import { alignedTrackOffset } from '../../lib/musicAlign';
 import { recommendMusic } from '../../lib/musicRecommend';
 import { mainDuration } from '../../lib/timeline';
-import type { LibraryTrack, MediaItem } from '../../lib/types';
+import type { AudioClip, LibraryTrack, MediaItem } from '../../lib/types';
 import { useToast } from '../../components/ui';
 import { Chips } from '../Inspector';
 import { useEditor } from '../store';
@@ -39,6 +42,7 @@ function coverFor(id: string) {
 
 const FAV = '★ 收藏';
 const RECENT = '最近使用';
+const USED = '這個專案用過';
 
 type Tab = 'music' | 'sfx' | 'mine' | 'mixer' | 'tools';
 const TABS: { id: Tab; label: string }[] = [
@@ -49,36 +53,86 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'tools', label: '音訊工具' },
 ];
 
-/** 把音樂庫的曲目加到音訊軌：同一首只建立一次素材 */
-function addTrack(track: LibraryTrack) {
-  const existing = useEditor.getState().data.media.find((m) => m.url === track.url);
-  const media: MediaItem = existing ?? { id: uid(), name: track.title, kind: 'audio', url: track.url, duration: track.duration, origin: 'library', peaks: track.peaks, bpm: track.bpm ?? undefined };
-  return placeAudio(media, track.category === 'music');
+interface PlaceOpts {
+  where: MusicWhere;
+  overlap: 'replace' | 'stack';
+  /** 要換掉的音訊片段（換一首） */
+  swapId: string | null;
+}
+export interface PlaceResult {
+  volume: number;
+  loops: number;
+  replaced: number;
+  swapped: boolean;
 }
 
-/** 從播放頭放到音訊軌；配樂會自動配合影片長度並淡出，音效保持原長 */
-function placeAudio(media: MediaItem, isMusic: boolean) {
+const loudCache = new Map<string, number | null>();
+/** 量一首歌的響度（最多看前 2 分鐘，量過的記起來） */
+async function loudnessOf(m: MediaItem): Promise<number | null> {
+  if (m.lufs != null) return m.lufs;
+  if (loudCache.has(m.url)) return loudCache.get(m.url)!;
+  let v: number | null = null;
+  try {
+    const buf = await decodeAudio(m.url);
+    const n = Math.min(buf.length, buf.sampleRate * 120);
+    v = integratedLoudness(Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, i) => buf.getChannelData(i).subarray(0, n)), buf.sampleRate);
+  } catch {
+    v = null;
+  }
+  loudCache.set(m.url, v);
+  return v;
+}
+
+/** 把音樂庫的曲目加到音訊軌：同一首只建立一次素材 */
+function addTrack(track: LibraryTrack, o: PlaceOpts) {
+  const existing = useEditor.getState().data.media.find((m) => m.url === track.url);
+  const media: MediaItem = existing ?? { id: uid(), name: track.title, kind: 'audio', url: track.url, duration: track.duration, origin: 'library', peaks: track.peaks, bpm: track.bpm ?? undefined };
+  return placeAudio(media, track.category === 'music', o);
+}
+
+/**
+ * 配樂：依「加入位置」鋪滿那一段，比影片短就重複，跟已有的配樂重疊時取代或疊加，
+ * 音量依這首歌本身的響度決定，也可以換掉選取的那首；音效維持從播放頭放原長。
+ */
+async function placeAudio(media: MediaItem, isMusic: boolean, o: PlaceOpts): Promise<PlaceResult | false> {
   if (!ensureUnlocked(isMusic ? 'audio-music' : 'audio-sfx')) return false;
-  const { data, time, commit, select } = useEditor.getState();
-  const existing = data.media.some((m) => m.id === media.id);
-  const remaining = mainDuration(data.clips) - time;
-  // 配樂且有波形資料時，讓配樂的高潮對齊影片下一個智能剪輯標記的重點特寫；
-  // 還沒跑過智能剪輯、沒有重點特寫可以對齊時回傳 0，維持原本從頭播放
-  const inOffset = isMusic && media.peaks ? alignedTrackOffset({ peaks: media.peaks, duration: media.duration }, data.clips, time) : 0;
-  const available = media.duration - inOffset;
-  const placedDuration = isMusic && remaining > 1 ? Math.min(available, remaining) : available;
-  const clip = {
-    id: uid(),
-    mediaId: media.id,
-    start: time,
-    in: inOffset,
-    out: inOffset + placedDuration,
-    volume: isMusic ? 0.5 : 1,
-    fadeIn: isMusic ? 0.5 : 0,
-    fadeOut: isMusic ? Math.min(2, placedDuration / 4) : 0,
-  };
-  commit((d) => ({ ...d, media: existing ? d.media : [...d.media, media], audio: [...d.audio, clip] }));
-  select({ type: 'audio', id: clip.id });
+  if (!isMusic) {
+    const { data, time, commit, select } = useEditor.getState();
+    const clip = { id: uid(), mediaId: media.id, start: time, in: 0, out: media.duration, volume: 1, fadeIn: 0, fadeOut: 0 };
+    commit((d) => ({ ...d, media: data.media.some((m) => m.id === media.id) ? d.media : [...d.media, media], audio: [...d.audio, clip] }));
+    select({ type: 'audio', id: clip.id });
+    return { volume: 1, loops: 1, replaced: 0, swapped: false };
+  }
+  const lufs = await loudnessOf(media);
+  const m: MediaItem = lufs != null && media.lufs == null ? { ...media, lufs } : media;
+  const st = useEditor.getState();
+  const { data, time } = st;
+  const withMedia = (d: typeof data) => (d.media.some((x) => x.id === m.id) ? d.media : [...d.media, m]);
+  if (o.swapId) {
+    const next = swapMusic(data.audio, o.swapId, { id: uid, mediaId: m.id, mediaDuration: m.duration, inOffset: 0 });
+    if (!next) return false;
+    st.commit((d) => ({ ...d, media: withMedia(d), audio: next }));
+    const first = next.filter((a) => a.mediaId === m.id).sort((a, b) => a.start - b.start)[0];
+    if (first) st.select({ type: 'audio', id: first.id });
+    return { volume: data.audio.find((a) => a.id === o.swapId)?.volume ?? 0.5, loops: next.filter((a) => a.mediaId === m.id).length, replaced: 0, swapped: true };
+  }
+  const total = mainDuration(data.clips);
+  const sel = st.selection?.type === 'clip' ? layoutMain(data.clips).find((c) => c.id === st.selection!.id) : undefined;
+  const [from, to] = placementRange(o.where, { time, total, selected: sel ? [sel.start, sel.end] : null, trackLen: m.duration });
+  // 配樂有波形資料時，讓配樂的高潮對齊影片下一個智能剪輯標記的重點特寫；沒有重點特寫可以對齊時是 0
+  const inOffset = m.peaks ? alignedTrackOffset({ peaks: m.peaks, duration: m.duration }, data.clips, from) : 0;
+  const volume = musicVolume(lufs);
+  const clips = musicClips({ id: uid, mediaId: m.id, mediaDuration: m.duration, from, to, inOffset, volume });
+  if (!clips.length) return false;
+  const isMus = (a: AudioClip) => !a.dub && audioCategoryOf(data.media.find((x) => x.id === a.mediaId)) === 'music';
+  const gone = o.overlap === 'replace' ? new Set(overlappingIds(data.audio, isMus, from, to)) : new Set<string>();
+  st.commit((d) => ({ ...d, media: withMedia(d), audio: [...d.audio.filter((a) => !gone.has(a.id)), ...clips] }));
+  st.select({ type: 'audio', id: clips[0].id });
+  return { volume, loops: clips.length, replaced: gone.size, swapped: false };
+}
+
+function describe(r: PlaceResult) {
+  return r.swapped ? '已換成這首，位置、音量和淡入淡出都保留' : `已加入，音量 ${Math.round(r.volume * 100)}%（依這首歌的響度）${r.loops > 1 ? `，比影片短所以重複 ${r.loops} 次` : ''}${r.replaced ? `，取代了 ${r.replaced} 段重疊的配樂` : ''}`;
 }
 
 export function MusicPanel({ seek }: { seek: (t: number) => void }) {
@@ -91,6 +145,13 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
   const [playing, setPlaying] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [added, setAdded] = useState<string | null>(null);
+  const [where, setWhere] = useState<MusicWhere>('playhead');
+  const [overlap, setOverlap] = useState<'replace' | 'stack'>('replace');
+  const [swap, setSwap] = useState(false);
+  const [sort, setSort] = useState<SortKey>('default');
+  const [band, setBand] = useState<BpmBand>('all');
+  const [withVideo, setWithVideo] = useState(false);
+  const startedVideo = useRef(false);
   const [prefs, setPrefs] = useState(() => loadPrefs());
   const updatePrefs = (next: typeof prefs) => {
     setPrefs(next);
@@ -102,6 +163,11 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
   const audioClips = useEditor((s) => s.data.audio);
   const captions = useEditor((s) => s.data.captions);
   const videoClips = useEditor((s) => s.data.clips);
+  const selAudio = useEditor((s) => (s.selection?.type === 'audio' ? s.data.audio.find((a) => a.id === s.selection!.id) : undefined));
+  const selMedia = selAudio ? allMedia.find((m) => m.id === selAudio.mediaId) : undefined;
+  const swapTarget = selAudio && selMedia && audioCategoryOf(selMedia) === 'music' && !selAudio.dub ? selAudio : undefined;
+  const placeOpts = (): PlaceOpts => ({ where, overlap, swapId: swap && swapTarget ? swapTarget.id : null });
+  const videoSec = useMemo(() => mainDuration(videoClips), [videoClips]);
   const mine = useMemo(() => allMedia.filter((m) => m.kind === 'audio' && m.origin === 'upload'), [allMedia]);
   const usedAudio = useMemo(() => new Set(audioClips.map((a) => a.mediaId)), [audioClips]);
   const [uploading, setUploading] = useState<string[]>([]);
@@ -116,7 +182,10 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
         setLicense(r.license);
       })
       .catch((e) => toast(e.message, 'error'));
-    return () => audio.current?.pause();
+    return () => {
+      audio.current?.pause();
+      if (startedVideo.current) useEditor.getState().setPlaying(false);
+    };
   }, []);
 
   // 為你推薦：規則式比對字幕內容猜氣氛、用語速猜節奏，不呼叫任何 AI API，只在「配樂」分類顯示
@@ -125,29 +194,48 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
     [tab, captions, videoClips, items],
   );
   const inTab = useMemo(() => (items ?? []).filter((t) => t.category === tab), [items, tab]);
-  const moods = useMemo(() => ['全部', FAV, RECENT, ...new Set(inTab.map((t) => t.mood))], [inTab]);
-  const matchesMood = (t: LibraryTrack) => (mood === '全部' ? true : mood === FAV ? prefs.favs.includes(t.id) : mood === RECENT ? prefs.recent.includes(t.id) : t.mood === mood);
-  const list = inTab
-    .filter((t) => matchesMood(t) && (!query || `${t.title}${t.desc}${t.mood}`.includes(query)))
-    .sort((a, b) => (mood === RECENT ? prefs.recent.indexOf(a.id) - prefs.recent.indexOf(b.id) : 0));
+  const usedUrls = useMemo(() => new Set(allMedia.filter((m) => usedAudio.has(m.id)).map((m) => m.url)), [allMedia, usedAudio]);
+  const moods = useMemo(() => ['全部', FAV, RECENT, ...(tab === 'music' ? [USED] : []), ...new Set(inTab.map((t) => t.mood))], [inTab, tab]);
+  const matchesMood = (t: LibraryTrack) => (mood === '全部' ? true : mood === FAV ? prefs.favs.includes(t.id) : mood === RECENT ? prefs.recent.includes(t.id) : mood === USED ? usedUrls.has(t.url) : t.mood === mood);
+  const list = sortTracks(
+    filterBpm(inTab.filter((t) => matchesMood(t) && (!query || `${t.title}${t.desc}${t.mood}`.includes(query))), tab === 'music' ? band : 'all')
+      .sort((a, b) => (mood === RECENT ? prefs.recent.indexOf(a.id) - prefs.recent.indexOf(b.id) : 0)),
+    sort,
+    videoSec,
+  );
 
   const toggle = (t: { id: string; url: string; duration: number }) => {
+    const stopVideo = () => {
+      if (startedVideo.current) useEditor.getState().setPlaying(false);
+      startedVideo.current = false;
+    };
     if (playing === t.id) {
       audio.current?.pause();
+      stopVideo();
       setPlaying(null);
       return;
     }
     audio.current?.pause();
+    stopVideo();
     const a = new Audio(t.url);
     a.volume = 0.8;
     a.ontimeupdate = () => setProgress(a.currentTime / (a.duration || t.duration));
-    a.onended = () => setPlaying(null);
+    a.onended = () => (stopVideo(), setPlaying(null));
     a.play().catch(() => setPlaying(null));
+    // 配影片試聽：影片從播放頭一起播，聽聽看搭不搭
+    if (withVideo && videoSec > 0 && !useEditor.getState().playing) {
+      useEditor.getState().setPlaying(true);
+      startedVideo.current = true;
+    }
     audio.current = a;
     setProgress(0);
     setPlaying(t.id);
   };
 
+  const seekPreview = (frac: number) => {
+    const a = audio.current;
+    if (a && Number.isFinite(a.duration)) a.currentTime = Math.max(0, Math.min(1, frac)) * a.duration;
+  };
   const flash = (id: string) => {
     setAdded(id);
     setTimeout(() => setAdded((x) => (x === id ? null : x)), 1500);
@@ -164,18 +252,27 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
     st.commit(() => r.data);
     toast(`已加入 ${r.added} 個音效，不滿意可以按復原，或按「移除自動音效」`, 'success');
   };
-  const add = (t: LibraryTrack) => {
-    if (addTrack(t) === false) return;
+  const add = async (t: LibraryTrack) => {
+    const r = await addTrack(t, placeOpts());
+    if (r === false) return;
     flash(t.id);
     updatePrefs(pushRecent(prefs, t.id));
+    if (r.swapped) setSwap(false);
+    if (t.category === 'music') toast(describe(r), 'success');
   };
-  const addMine = (m: MediaItem) => placeAudio(m, true) !== false && flash(m.id);
+  const addMine = async (m: MediaItem) => {
+    const r = await placeAudio(m, true, placeOpts());
+    if (r === false) return;
+    flash(m.id);
+    if (r.swapped) setSwap(false);
+    toast(describe(r), 'success');
+  };
 
   // 上傳自己的音樂：存成這個專案的音訊素材，並先算好波形
   const upload = async (files: FileList | File[]) => {
     if (!projectId) return;
     for (const file of Array.from(files)) {
-      if (!file.type.startsWith('audio/')) {
+      if (!isAudioFile(file)) {
         toast(`不是音訊檔：${file.name}`, 'error');
         continue;
       }
@@ -187,9 +284,20 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
             throw new Error(unreadableHint(file.name, file.type));
           });
           // 本機優先：音樂檔只存在這台裝置，不上傳到伺服器
+          // 順便偵測節奏和響度：我的音樂可以看到 BPM，加入時音量也依歌的響度決定
+          let extra: Pick<MediaItem, 'bpm' | 'beat' | 'lufs'> = {};
+          try {
+            const buf = await decodeAudio(local);
+            const beat = detectBeats(buf.getChannelData(0), buf.sampleRate);
+            const n = Math.min(buf.length, buf.sampleRate * 120);
+            const lufs = integratedLoudness(Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, i) => buf.getChannelData(i).subarray(0, n)), buf.sampleRate);
+            extra = { ...(beat ? { bpm: Math.round(beat.bpm), beat } : {}), ...(lufs != null ? { lufs } : {}) };
+          } catch {
+            /* 偵測不到就只是少了 BPM 和響度 */
+          }
           const id = uid();
           const { url, local: stored } = await saveLocalFile(id, file, file.name);
-          const item: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind: 'audio', url, origin: 'upload', peaks, local: stored, ...meta };
+          const item: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind: 'audio', url, origin: 'upload', peaks, local: stored, ...meta, ...extra };
           useEditor.getState().commit((d) => ({ ...d, media: [...d.media, item] }));
           return item;
         });
@@ -216,6 +324,35 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
         <h2 className="text-sm font-extrabold">聲音大小</h2>
         <SoundMixer />
       </>}
+      {(tab === 'music' || tab === 'mine') && (
+        <div className="mb-3 space-y-2 rounded-xl bg-sunken p-3" data-testid="music-place">
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-[11px] font-extrabold text-ink-soft">加入位置
+              <select data-testid="music-where" className="mt-1 h-8 w-full rounded-lg border border-line bg-surface px-2 text-xs font-normal outline-none focus:border-brand" value={where} onChange={(e) => setWhere(e.target.value as MusicWhere)}>
+                <option value="playhead">從播放頭到結尾</option>
+                <option value="start">整支影片</option>
+                <option value="selection">選取的片段</option>
+              </select>
+            </label>
+            <label className="text-[11px] font-extrabold text-ink-soft">已有配樂時
+              <select data-testid="music-overlap" className="mt-1 h-8 w-full rounded-lg border border-line bg-surface px-2 text-xs font-normal outline-none focus:border-brand" value={overlap} onChange={(e) => setOverlap(e.target.value as 'replace' | 'stack')}>
+                <option value="replace">取代重疊的</option>
+                <option value="stack">疊在一起</option>
+              </select>
+            </label>
+          </div>
+          {swapTarget && (
+            <label className="flex items-center gap-2 text-xs font-semibold" data-testid="music-swap-row">
+              <input type="checkbox" className="accent-brand" data-testid="music-swap" checked={swap} onChange={(e) => setSwap(e.target.checked)} />
+              換掉選取的「{selMedia?.name}」（保留位置、音量和淡入淡出）
+            </label>
+          )}
+          <label className="flex items-center gap-2 text-xs font-semibold">
+            <input type="checkbox" className="accent-brand" data-testid="music-with-video" checked={withVideo} onChange={(e) => setWithVideo(e.target.checked)} />
+            試聽時一起播放影片（從播放頭）
+          </label>
+        </div>
+      )}
       {tab === 'mine' && (
         <div>
           <h2 className="text-sm font-extrabold">我的音樂</h2>
@@ -232,9 +369,9 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
           >
             <UploadCloud className="size-6 text-brand" />
             <span className="text-sm font-bold">上傳音樂</span>
-            <span className="text-[11px] text-ink-mute">點一下選擇，或把 MP3、WAV、M4A 拖進來</span>
+            <span className="text-[11px] text-ink-mute">點一下選擇，或把 MP3、WAV、M4A，或帶聲音的影片檔拖進來</span>
           </button>
-          <input ref={fileInput} type="file" multiple accept="audio/*" className="hidden" onChange={(e) => (e.target.files && upload(e.target.files), (e.target.value = ''))} />
+          <input ref={fileInput} type="file" multiple accept="audio/*,video/mp4,video/quicktime,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.aiff,.mov,.mp4" className="hidden" onChange={(e) => (e.target.files && upload(e.target.files), (e.target.value = ''))} />
 
           <ul className="mt-4 space-y-2">
             {uploading.map((name) => (
@@ -264,6 +401,7 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
                       <div className="truncate text-sm font-bold">{m.name}</div>
                       <div className="text-[11px] text-ink-mute">
                         {formatTime(m.duration)}
+                        {m.bpm ? ` · ${m.bpm} BPM` : ''}
                         {usedAudio.has(m.id) && ' · 已在音訊軌'}
                       </div>
                     </div>
@@ -283,7 +421,7 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
                       {added === m.id ? <Check className="size-4" /> : <Plus className="size-4" />}
                     </button>
                   </div>
-                  {m.peaks && <Waveform peaks={m.peaks} progress={active ? progress : 0} />}
+                  {m.peaks && <Waveform peaks={m.peaks} progress={active ? progress : 0} onSeek={active ? seekPreview : undefined} />}
                 </li>
               );
             })}
@@ -351,6 +489,27 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
           <div className="mt-3">
             <Chips options={moods.map((m) => ({ id: m, label: m }))} value={mood} onChange={setMood} />
           </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <label className="text-[11px] font-extrabold text-ink-soft">排序
+              <select data-testid="music-sort" className="mt-1 h-8 w-full rounded-lg border border-line bg-surface px-2 text-xs font-normal outline-none focus:border-brand" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+                <option value="default">預設</option>
+                <option value="bpmAsc">BPM 由慢到快</option>
+                <option value="bpmDesc">BPM 由快到慢</option>
+                <option value="length">長度接近影片</option>
+                <option value="name">名稱</option>
+              </select>
+            </label>
+            {tab === 'music' && (
+              <div className="text-[11px] font-extrabold text-ink-soft">節奏
+                <div className="mt-1 flex gap-1" role="group" aria-label="節奏">
+                  {([['all', '全部'], ['slow', '慢'], ['mid', '中'], ['fast', '快']] as [BpmBand, string][]).map(([k, label]) => (
+                    <button key={k} type="button" data-testid={`band-${k}`} aria-pressed={band === k} onClick={() => setBand(k)} className={`h-8 flex-1 rounded-lg text-[11px] font-bold ${band === k ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-ink'}`}>{label}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+          {tab === 'music' && <p className="mt-1 text-[10px] text-ink-mute">節奏：慢 &lt; 90、中 90–120、快 &gt; 120 BPM</p>}
 
           {items === null && (
             <div className="flex items-center justify-center gap-2 py-8 text-xs text-ink-mute">
@@ -411,7 +570,13 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
                         <div className="h-full bg-white" style={{ width: `${Math.round(progress * 100)}%` }} />
                       </div>
                     )}
+                    {usedUrls.has(t.url) && <span data-testid={`used-${t.id}`} className="absolute left-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-white">已使用</span>}
                   </button>
+                  {active && (
+                    <div role="slider" tabIndex={0} aria-label="試聽位置" aria-valuenow={Math.round(progress * 100)} data-testid="preview-seek" className="mt-1 h-2 cursor-pointer rounded-full bg-sunken" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); seekPreview((e.clientX - r.left) / r.width); }}>
+                      <div className="h-full rounded-full bg-brand" style={{ width: `${Math.round(progress * 100)}%` }} />
+                    </div>
+                  )}
 
                   <div className="mt-1.5 flex items-start justify-between gap-1.5">
                     <div className="min-w-0">
@@ -445,9 +610,9 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
   );
 }
 
-function Waveform({ peaks, progress }: { peaks: number[]; progress: number }) {
+function Waveform({ peaks, progress, onSeek }: { peaks: number[]; progress: number; onSeek?: (frac: number) => void }) {
   return (
-    <div className="mt-2 flex h-6 items-center gap-[2px]" aria-hidden>
+    <div className={`mt-2 flex h-6 items-center gap-[2px] ${onSeek ? 'cursor-pointer' : ''}`} aria-hidden={!onSeek} role={onSeek ? 'slider' : undefined} aria-label={onSeek ? '試聽位置' : undefined} aria-valuenow={Math.round(progress * 100)} data-testid={onSeek ? 'mine-seek' : undefined} onClick={onSeek ? (e) => { const r = e.currentTarget.getBoundingClientRect(); onSeek((e.clientX - r.left) / r.width); } : undefined}>
       {peaks.map((p, i) => (
         <span
           key={i}

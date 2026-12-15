@@ -15,7 +15,7 @@ export async function reframeTo(d: ProjectData, target: Aspect) {
     const s = sizes[c.mediaId];
     if (!m || !s || s.w / s.h <= ASPECT_RATIO[target] * 1.04) continue;
     const o = { fit: 'cover' as const, scale: 1, W, H };
-    const r = (await suggestFaceX(m, c.in, c.out, o)) ?? (await suggestReframeX(m, c.in, c.out, o).catch(() => null));
+    const r = (await suggestFaceX(m, c.in, c.out, o).catch(() => null)) ?? (await suggestReframeX(m, c.in, c.out, o).catch(() => null));
     if (r) xs[c.id] = r.x;
   }
   /** 套到任何一份相同片段的資料上（分析期間專案可能又變了） */

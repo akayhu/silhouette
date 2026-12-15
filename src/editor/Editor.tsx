@@ -47,6 +47,7 @@ import { BeautyPanel } from './panels/BeautyPanel';
 import { DenoisePanel } from './panels/DenoisePanel';
 import { SmartEditPanel } from './panels/SmartEditPanel';
 import { openSmartProject } from './panels/smartJob';
+import { openMixProject } from './panels/mixJob';
 import { MixPanel } from './panels/MixPanel';
 import { ExportDialog } from './ExportDialog';
 import { setCaptionEdge, ShortcutsDialog } from './Shortcuts';
@@ -94,7 +95,11 @@ export default function Editor() {
   useEffect(() => cancelEraseJob, [id]);
   useEffect(() => {
     openSmartProject(id ?? null);
-    return () => openSmartProject(null);
+    openMixProject(id ?? null);
+    return () => {
+      openSmartProject(null);
+      openMixProject(null);
+    };
   }, [id]);
   const { user } = useAuth();
   const [tab, setTab] = useState<Tab>('media');
@@ -171,6 +176,10 @@ export default function Editor() {
   useEffect(() => {
     if (junction) setTab('transition');
   }, [junction]);
+  const mixRequest = useToolNav((s) => s.mix);
+  useEffect(() => {
+    if (mixRequest) setTab('mix');
+  }, [mixRequest]);
   const backdropRequest = useToolNav((s) => s.backdrop);
   useEffect(() => {
     if (backdropRequest) setTab('filter');

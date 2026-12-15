@@ -3,7 +3,9 @@ import type { Segment } from './asr';
 import { captionFromWords, mainDuration } from './timeline';
 import { uid } from './format';
 import type { Caption, CaptionStyle, MediaItem, ProjectData, VideoClip } from './types';
-import type { MixPlan, MixSettings, MixSource } from './mixPlan.ts';
+import { musicSegments, type MixPlan, type MixSettings, type MixSource } from './mixPlan.ts';
+import { placeMain } from './mediaPlace';
+import { layoutMain } from './timeline';
 import { addCard } from './cards';
 
 /**
@@ -283,7 +285,7 @@ const gradient = (g: Float32Array, W: number, H: number) => {
 };
 
 /** 分析一支素材給混剪規劃用：語音、畫面動態、品質、相似度簽名、重要度。分析失敗不丟錯，標在 error 上 */
-export async function analyzeMixSource(media: MediaItem, onProgress?: (stage: string, p?: number) => void): Promise<MixSource & { segments?: Segment[] }> {
+export async function analyzeMixSource(media: MediaItem, onProgress?: (stage: string, p?: number) => void, signal?: AbortSignal): Promise<MixSource & { segments?: Segment[] }> {
   const base: MixSource & { segments?: Segment[] } = {
     id: media.id,
     name: media.name,
@@ -299,7 +301,7 @@ export async function analyzeMixSource(media: MediaItem, onProgress?: (stage: st
   try {
     try {
       onProgress?.('分析聲音');
-      const r = await analyzeVideo(media, (stage, p) => onProgress?.(stage === 'speech' || stage === 'download' ? '辨識語音' : '分析聲音', p));
+      const r = await analyzeVideo(media, (stage, p) => onProgress?.(stage === 'speech' || stage === 'download' ? '辨識語音' : '分析聲音', p), undefined, signal);
       if (r.hasSpeech && r.keeps.length) {
         const sp = r.analysis?.speech ?? [];
         const kept = sp.filter((g) => r.keeps.some(([a, b]) => g.start < b && g.end > a));
@@ -308,7 +310,8 @@ export async function analyzeMixSource(media: MediaItem, onProgress?: (stage: st
         base.mode = 'speech';
       }
     } catch {
-      /* 沒有音軌：改看畫面 */
+      /* 沒有音軌：改看畫面；但使用者取消的話整個停掉 */
+      signal?.throwIfAborted();
     }
     onProgress?.('分析畫面');
     const loaded = await loadVideoForAnalysis(media);
@@ -332,6 +335,7 @@ export async function analyzeMixSource(media: MediaItem, onProgress?: (stage: st
       base.importance = 0.55 + 0.45 * base.speech.score;
     }
   } catch (e) {
+    if (signal?.aborted) throw e;
     base.error = (e as Error).message;
   }
   return base;
@@ -343,24 +347,26 @@ export function applyMixPlan(
   plan: MixPlan,
   segments: Map<string, Segment[]>,
   mediaOf: (id: string) => MediaItem | undefined,
-  opts: { withCaptions: boolean; style?: CaptionStyle; transition: MixSettings['transition']; music?: { media: MediaItem; offset: number; volume?: number } | null },
+  opts: { withCaptions: boolean; style?: CaptionStyle; transition: MixSettings['transition']; music?: { media: MediaItem; offset: number; volume?: number } | null; muteBroll?: boolean; titleText?: string; endText?: string },
 ): ProjectData {
   let clips: VideoClip[] = [...d.clips];
   let captions: Caption[] = [...d.captions];
   const cardTimes: { time: number; text: string }[] = [];
   const startOfMix = mainDuration(clips);
+  if (opts.titleText) cardTimes.push({ time: startOfMix, text: opts.titleText });
   for (const item of plan.items) {
     const media = mediaOf(item.id);
     if (!media || !item.ranges.length) continue;
     const base = mainDuration(clips);
-    if (item.label) cardTimes.push({ time: base, text: item.label });
+    if (item.label && !(opts.titleText && base === startOfMix)) cardTimes.push({ time: base, text: item.label });
     const newClips: VideoClip[] = item.ranges.map(([a, b], idx) => ({
       id: uid(),
       mediaId: media.id,
       in: a,
       out: b,
       speed: 1,
-      volume: 1,
+      volume: opts.muteBroll && item.mode !== 'speech' ? 0 : 1,
+      ...(media.kind === 'image' ? { motion: 'zoomIn' as const } : {}),
       transition: opts.transition !== 'none' && clips.length + idx > 0 ? { type: opts.transition, duration: 0.3 } : undefined,
     }));
     clips = [...clips, ...newClips];
@@ -384,11 +390,36 @@ export function applyMixPlan(
   if (opts.music) {
     const total = mainDuration(out.clips);
     const m = opts.music.media;
-    const len = Math.min(total - startOfMix, m.duration - opts.music.offset);
-    if (len > 1) {
+    // 音樂比混剪短就重複播放，只有最後一段淡出
+    const segs = musicSegments(total - startOfMix, m.duration, opts.music.offset);
+    if (segs.length) {
       const media = out.media.some((x) => x.id === m.id) ? out.media : [...out.media, m];
-      out = { ...out, media, audio: [...out.audio, { id: uid(), mediaId: m.id, start: startOfMix, in: opts.music.offset, out: opts.music.offset + len, volume: opts.music.volume ?? 0.6, fadeOut: 1.5, beats: true, role: 'auto' as const }] };
+      const audio = segs.map((s, i) => ({ id: uid(), mediaId: m.id, start: startOfMix + s.at, in: s.in, out: s.out, volume: opts.music!.volume ?? 0.6, ...(i === segs.length - 1 ? { fadeOut: 1.5 } : {}), beats: true, role: 'auto' as const }));
+      out = { ...out, media, audio: [...out.audio, ...audio] };
     }
   }
+  if (opts.endText) {
+    const r = addCard(out, 'end', mainDuration(out.clips));
+    out = { ...r.data, captions: r.data.captions.map((x) => (x.id === r.id ? { ...x, text: opts.endText! } : x)) };
+  }
   return out;
+}
+
+export type MixWhere = 'end' | 'playhead' | 'replace';
+
+/**
+ * 套用位置：接在最後、插在播放頭（後面的內容往後推）、或取代整條時間軸。
+ * 插在播放頭時先在空白專案上排好混剪，再整段插進去，字幕和配樂的時間一起平移。
+ */
+export function placeMixPlan(d: ProjectData, plan: MixPlan, segments: Map<string, Segment[]>, mediaOf: (id: string) => MediaItem | undefined, opts: Parameters<typeof applyMixPlan>[4] & { where: MixWhere; at: number }): ProjectData {
+  if (opts.where === 'end') return applyMixPlan(d, plan, segments, mediaOf, opts);
+  const empty: ProjectData = { ...d, clips: [], captions: [], audio: [], stickers: [], overlays: [] };
+  if (opts.where === 'replace') return applyMixPlan(empty, plan, segments, mediaOf, opts);
+  const mini = applyMixPlan(empty, plan, segments, mediaOf, { ...opts, endText: undefined });
+  if (!mini.clips.length) return d;
+  const next = placeMain(d, mini.clips, opts.at, 'playhead');
+  const t0 = layoutMain(next.clips).find((c) => c.id === mini.clips[0].id)?.start ?? opts.at;
+  const media = [...next.media, ...mini.media.filter((m) => !next.media.some((x) => x.id === m.id))];
+  const captions = [...next.captions, ...mini.captions.map((c) => ({ ...c, start: c.start + t0, end: c.end + t0, words: c.words?.map((w) => ({ ...w, start: w.start + t0, end: w.end + t0 })) }))].sort((a, b) => a.start - b.start);
+  return { ...next, media, captions, audio: [...next.audio, ...mini.audio.map((a) => ({ ...a, start: a.start + t0 }))] };
 }

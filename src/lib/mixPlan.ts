@@ -1,4 +1,4 @@
-import type { TransitionType } from './types';
+import type { MediaItem, TransitionType } from './types';
 
 /**
  * 混剪規劃（純計算）：多支素材分析完之後，怎麼排順序、每支留哪幾段、留多久，
@@ -23,6 +23,8 @@ export interface MixSource {
   sig: number[] | null;
   /** 0–1，越高越值得留 */
   importance: number;
+  /** 照片：不分析，固定長度顯示 */
+  photo?: boolean;
   error?: string;
 }
 
@@ -62,9 +64,11 @@ export interface MixSettings {
   seed: number;
   /** 配樂的一個單位（秒，例如兩拍），每支長度對齊它；null = 不對拍 */
   beatSec: number | null;
+  /** 每張照片顯示幾秒 */
+  photoSec: number;
 }
 
-export const DEFAULT_MIX: MixSettings = { order: 'selected', perClip: 6, targetSec: null, pieces: 1, opening: false, ending: false, dateCards: false, dedupe: true, dropBad: true, transition: 'fade', seed: 0, beatSec: null };
+export const DEFAULT_MIX: MixSettings = { order: 'selected', perClip: 6, targetSec: null, pieces: 1, opening: false, ending: false, dateCards: false, dedupe: true, dropBad: true, transition: 'fade', seed: 0, beatSec: null, photoSec: 2.5 };
 
 export const settingsOfStyle = (id: MixStyleId, base: MixSettings = DEFAULT_MIX): MixSettings => {
   const s = MIX_STYLES[id];
@@ -309,6 +313,8 @@ export interface MixState {
   excluded?: string[];
   /** 被自動丟掉的素材，使用者按「加回來」 */
   forced?: string[];
+  /** 使用者手動指定的段落（素材秒數），蓋過自動挑法 */
+  manual?: Record<string, Range>;
 }
 
 export interface PlanItem {
@@ -321,6 +327,9 @@ export interface PlanItem {
   alt: number;
   flags: string[];
   label?: string;
+  photo?: boolean;
+  manual?: boolean;
+  duration: number;
 }
 
 export interface MixPlan {
@@ -362,15 +371,25 @@ export function buildPlan(all: MixSource[], s: MixSettings, st: MixState = {}): 
   } else {
     list = arrange(orderSources(pool, s.order), { opening: s.opening, ending: s.ending, seed: s.seed });
   }
-  const secs = s.targetSec ? allocate(list.map((x) => 0.3 + x.importance), s.targetSec) : list.map(() => s.perClip);
+  // 照片固定長度；目標總長度扣掉照片之後才分給影片
+  const vids = list.filter((x) => !x.photo);
+  const photoTotal = (list.length - vids.length) * s.photoSec;
+  const alloc = s.targetSec ? allocate(vids.map((x) => 0.3 + x.importance), Math.max(vids.length * 1.5, s.targetSec - photoTotal)) : null;
+  const secs = new Map(vids.map((x, i) => [x.id, alloc ? alloc[i] : s.perClip]));
   const labels = s.dateCards ? dateLabels(list) : new Map<string, string>();
-  const items = list.map<PlanItem>((x, i) => {
-    let seconds = Math.min(secs[i], x.duration);
-    if (s.beatSec && s.beatSec > 0.2) seconds = Math.max(s.beatSec, Math.round(seconds / s.beatSec) * s.beatSec);
+  const snap = (v: number) => (s.beatSec && s.beatSec > 0.2 ? Math.max(s.beatSec, Math.round(v / s.beatSec) * s.beatSec) : v);
+  const items = list.map<PlanItem>((x) => {
+    const man = st.manual?.[x.id];
+    const base = { id: x.id, name: x.name, flags: flagsOf(x), label: labels.get(x.id) || undefined, duration: x.duration };
+    if (x.photo) {
+      const len = man ? Math.max(0.5, man[1] - man[0]) : snap(s.photoSec);
+      return { ...base, mode: 'full', ranges: [[0, len]], seconds: len, altCount: 1, alt: 0, photo: true, manual: !!man };
+    }
+    const seconds = snap(Math.min(secs.get(x.id) ?? s.perClip, x.duration));
     const alts = alternatives(x, seconds, s.pieces);
     const alt = (((st.alt?.[x.id] ?? 0) + s.seed) % alts.length + alts.length) % alts.length;
-    const ranges = fitRanges(alts[alt], Math.min(seconds, x.duration), x.duration);
-    return { id: x.id, name: x.name, mode: x.mode, ranges, seconds: ranges.reduce((n, [a, b]) => n + b - a, 0), altCount: alts.length, alt, flags: flagsOf(x), label: labels.get(x.id) || undefined };
+    const ranges = man ? [clampRange(man, x.duration)] : fitRanges(alts[alt], Math.min(seconds, x.duration), x.duration);
+    return { ...base, mode: x.mode, ranges, seconds: ranges.reduce((n, [a, b]) => n + b - a, 0), altCount: alts.length, alt, manual: !!man };
   });
   return { items, dropped, total: items.reduce((n, x) => n + x.seconds, 0) };
 }
@@ -384,4 +403,35 @@ export function mixVariants(all: MixSource[], s: MixSettings, st: MixState = {})
     const settings = { ...s, seed: v.seed };
     return { label: v.label, settings, plan: buildPlan(all, settings, st) };
   });
+}
+
+// ---------- 手動微調、照片、配樂循環 ----------
+
+/** 把使用者輸入的段落限制在素材範圍內，至少 0.5 秒 */
+export function clampRange([a, b]: Range, duration: number, min = 0.5): Range {
+  const len = Math.min(Math.max(b - a, min), duration);
+  const start = Math.max(0, Math.min(a, duration - len));
+  return [start, start + len];
+}
+
+/** 照片當作一支不用分析的素材：固定長度，不比對相似度也不判斷畫質 */
+export function photoSource(m: Pick<MediaItem, 'id' | 'name' | 'taken'>, seconds: number): MixSource {
+  return { id: m.id, name: m.name, duration: seconds, taken: m.taken ?? null, mode: 'full', speech: null, motion: null, quality: { dark: false, blur: false, shaky: false }, sig: null, importance: 0.35, photo: true };
+}
+
+/**
+ * 配樂比混剪短時重複播放：每一輪都從第一拍（offset）開始，湊滿 length 秒。
+ * 回傳每一段在混剪內的起點（at）與音樂的 in/out。
+ */
+export function musicSegments(length: number, musicDuration: number, offset: number): { at: number; in: number; out: number }[] {
+  const unit = musicDuration - offset;
+  if (unit < 1 || length <= 0) return [];
+  const out: { at: number; in: number; out: number }[] = [];
+  let at = 0;
+  while (at < length - 0.05 && out.length < 60) {
+    const len = Math.min(unit, length - at);
+    out.push({ at, in: offset, out: offset + len });
+    at += len;
+  }
+  return out;
 }

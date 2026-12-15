@@ -13,6 +13,8 @@ import type { MediaItem } from '../../lib/types';
 import { Button, Modal, useToast, useUpgrade } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { useAutoEdit } from '../AutoEditDialog';
+import { openMix } from '../toolNav';
+import { pickForMix } from './mixJob';
 import { MediaPreview } from '../MediaPreview';
 import { useEditor } from '../store';
 import { addToOverlay, addToTimeline, MEDIA_DRAG_TYPE, patchMedia, placeAt, ProxyTag } from './MediaPanel';
@@ -309,6 +311,7 @@ export function MediaLibrary() {
             <span className="mr-auto text-xs font-bold">已選 {pickedItems.length} 個</span>
             <Button size="sm" variant="secondary" onClick={() => addPicked(false)}>加入主軌</Button>
             <Button size="sm" variant="secondary" onClick={() => addPicked(true)}>疊加</Button>
+            <Button size="sm" variant="secondary" data-testid="picked-mix" onClick={() => { if (pickForMix(pickedItems) < 2) return toast('智能混剪至少要選 2 個影片或照片', 'info'); openMix(); clearPicked(); }}>混剪</Button>
             <Button size="sm" variant="secondary" data-testid="picked-insert" onClick={() => (insertAtPlayhead(pickedItems), clearPicked())}>插在播放頭</Button>
             <button type="button" className={iconBtn} aria-label="收藏選取的素材" title="收藏／取消收藏" onClick={favPicked}><Star className="size-3.5" /></button>
             <button type="button" className={iconBtn} aria-label="批次改名" title="批次改名" data-testid="picked-rename" onClick={() => setBatch((v) => !v)}><Pencil className="size-3.5" /></button>

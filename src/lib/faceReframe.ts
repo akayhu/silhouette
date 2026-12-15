@@ -16,7 +16,7 @@ export function faceToX(faceCenter: number, dw: number, W: number): number {
   return Math.max(-edge, Math.min(edge, (dw / W) * (0.5 - faceCenter)));
 }
 
-function frameAt(media: MediaItem, at: number): Promise<HTMLVideoElement> {
+export function frameAt(media: MediaItem, at: number): Promise<HTMLVideoElement> {
   return new Promise((resolve, reject) => {
     const v = document.createElement('video');
     v.muted = true;
@@ -58,6 +58,22 @@ export async function suggestFaceX(media: MediaItem, from: number, to: number, o
     centers.sort((a, b) => a - b);
     const x = faceToX(centers[centers.length >> 1], dw, W);
     return Math.abs(x) < 0.01 ? null : { x };
+  } catch {
+    return null;
+  }
+}
+
+/** 某個時間點畫面上的臉（0–1，相對整個畫面）；不支援臉部偵測或讀不到畫面就回傳 null */
+export async function faceBoxesAt(media: MediaItem, at: number): Promise<{ x: number; y: number; w: number; h: number }[] | null> {
+  if (!faceDetectionSupported() || media.kind !== 'video') return null;
+  try {
+    const Detector = (window as unknown as { FaceDetector: new (o?: { fastMode?: boolean; maxDetectedFaces?: number }) => { detect(s: CanvasImageSource): Promise<{ boundingBox: { x: number; y: number; width: number; height: number } }[]> } }).FaceDetector;
+    const v = await frameAt(media, at);
+    const faces = await new Detector({ fastMode: true, maxDetectedFaces: 5 }).detect(v);
+    const W = v.videoWidth || media.width || 1;
+    const H = v.videoHeight || media.height || 1;
+    v.removeAttribute('src');
+    return faces.map((f) => ({ x: f.boundingBox.x / W, y: f.boundingBox.y / H, w: f.boundingBox.width / W, h: f.boundingBox.height / H }));
   } catch {
     return null;
   }

@@ -4,6 +4,7 @@ import { Captions, Clapperboard, FileText, Languages, Loader2, Sparkles, Upload,
 import { TRANSLATE_TARGETS, translateTexts, type TranslateTarget } from '../../lib/translate';
 import { useAuth } from '../../lib/auth';
 import { ASR_MODELS, getConverter } from '../../lib/asr';
+import { ASR_LANGS, fuzzyFix, parseLang, type AsrLang } from '../../lib/captionExtra';
 import type { Caption } from '../../lib/types';
 import { captionWords, formatCaptionTime, parseEditTime, replaceCaptionsInRanges } from '../../lib/captions';
 import { alignScript } from '../../lib/scriptAlign';
@@ -13,7 +14,7 @@ import { importScript } from '../../lib/dubbing';
 import { mergedSeconds, seamPreview } from '../../lib/cutItems';
 import { transcribeTimeline, type TimeRange } from '../../lib/subtitles';
 import { planAutoEffects, type AutoEffectOptions, type AutoEffectRun, type Intensity } from '../../lib/autoEffects';
-import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
+import { Button, notify, ProBadge, useToast, useUpgrade } from '../../components/ui';
 import { Chips } from '../Inspector';
 import { useEditor } from '../store';
 import { snapshotNow } from '../snapshot';
@@ -65,7 +66,7 @@ export function AIPanel({ onOpenTranscript, seek, playRanges }: { onOpenTranscri
         </button>
       )}
       {section === 'effects' && <AutoEffects isPro={isPro} seek={seek} playRanges={playRanges} />}
-      {section === 'captions' && <AutoCaptions isPro={isPro} />}
+      {section === 'captions' && <AutoCaptions isPro={isPro} seek={seek} />}
       {section === 'script' && <ScriptSync isPro={isPro} seek={seek} />}
       {section === 'bilingual' && <Bilingual isPro={isPro} seek={seek} />}
       {section === 'cut' && (
@@ -302,12 +303,32 @@ function selectedRanges(): TimeRange[] {
   return merged(ranges);
 }
 
+/** 把辨識好的字幕寫進時間軸（取代範圍內原有的一般字幕，取代前存一個版本） */
+function applyCaptions(list: Caption[], ranges: TimeRange[] | undefined, note: string) {
+  const { data: current, commit } = useEditor.getState();
+  if (replacedCount(current.captions, ranges)) void snapshotNow('重新辨識字幕前');
+  commit((d) => ({ ...d, captions: replaceCaptionsInRanges(d.captions, list, ranges) }));
+  const where = ranges ? `（${ranges.map(([a, b]) => `${shortTime(a)}–${shortTime(b)}`).join('、')}）` : '';
+  notify(`已產生 ${list.length} 句字幕${where}${note}`, 'success');
+}
+
 const confirmReplace = (count: number) => !count || window.confirm(`會取代目前的 ${count} 句字幕（改過的內容也會蓋掉，套用前自動存一個版本）。要繼續嗎？`);
 
-function AutoCaptions({ isPro }: { isPro: boolean }) {
+function AutoCaptions({ isPro, seek }: { isPro: boolean; seek: (t: number) => void }) {
   const upgrade = useUpgrade();
   const toast = useToast();
   const [model, setModel] = useState<string>(ASR_MODELS[0].id);
+  const flag = (k: string, d: boolean) => { try { const v = localStorage.getItem(k); return v === null ? d : v === '1'; } catch { return d; } };
+  const [lang, setLangState] = useState<AsrLang>(() => { try { return parseLang(localStorage.getItem('silhouette.asrLang')); } catch { return 'chinese'; } });
+  const [denoise, setDenoiseState] = useState(() => flag('silhouette.asrDenoise', false));
+  const [fuzzy, setFuzzyState] = useState(() => flag('silhouette.asrFuzzy', false));
+  const [previewFirst, setPreviewFirstState] = useState(() => flag('silhouette.asrPreview', true));
+  const keep = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* 只留在這次 */ } };
+  const setLang = (v: AsrLang) => (setLangState(v), keep('silhouette.asrLang', v));
+  const setDenoise = (v: boolean) => (setDenoiseState(v), keep('silhouette.asrDenoise', v ? '1' : '0'));
+  const setFuzzy = (v: boolean) => (setFuzzyState(v), keep('silhouette.asrFuzzy', v ? '1' : '0'));
+  const setPreviewFirst = (v: boolean) => (setPreviewFirstState(v), keep('silhouette.asrPreview', v ? '1' : '0'));
+  const preview = useAiState((s) => s.captionPreview);
   const busy = useAiJob((s) => s.busy);
   const [scope, setScope] = useState<Scope>('all');
   const [from, setFrom] = useState('');
@@ -353,18 +374,30 @@ function AutoCaptions({ isPro }: { isPro: boolean }) {
     if (!confirmReplace(replacedCount(data.captions, ranges))) return;
     const key = timingKey(data);
     void runAiJob('captions', '準備辨識', async (signal, status) => {
-      const out = await transcribeTimeline(data, model, status, ranges, signal);
+      const out = await transcribeTimeline(data, model, status, ranges, signal, { language: lang, denoise });
       signal.throwIfAborted();
       // 辨識期間剪過影片，時間會整個錯位，不套用
       if (timingKey(useEditor.getState().data) !== key) return toast('辨識期間時間軸改過了，字幕時間會對不上，沒有套用。請再按一次。', 'error');
       if (!ensureUnlocked('caption')) return;
       if (!out.length) return toast('沒有辨識到語音', 'info');
-      const { data: current, commit } = useEditor.getState();
+      const { data: current } = useEditor.getState();
       const fixed = correctCaptions(out, current.captionDictionary);
-      if (replacedCount(current.captions, ranges)) void snapshotNow('重新辨識字幕前');
-      commit((d) => ({ ...d, captions: replaceCaptionsInRanges(d.captions, fixed.captions, ranges) }));
-      const where = ranges ? `（${ranges.map(([a, b]) => `${shortTime(a)}–${shortTime(b)}`).join('、')}）` : '';
-      toast(`已產生 ${out.length} 句字幕${where}${fixed.changed ? `，其中 ${fixed.changed} 句依專案字典校正` : ''}`, 'success');
+      let list = fixed.captions;
+      let near = 0;
+      if (fuzzy && current.captionDictionary?.length) {
+        const terms = current.captionDictionary.map((r) => r.to);
+        list = list.map((c) => {
+          const r = fuzzyFix(c.text, terms);
+          near += r.changed;
+          return r.changed ? { ...c, text: r.text } : c;
+        });
+      }
+      const note = `${fixed.changed ? `，其中 ${fixed.changed} 句依專案字典校正` : ''}${near ? `，${near} 處近似字也校正了` : ''}`;
+      if (previewFirst) {
+        useAiState.setState({ captionPreview: { key, out: list, ranges, picked: new Set(list.map((c) => c.id)), note } });
+        return toast(`辨識到 ${list.length} 句，下方勾選要保留的再按「套用」`, 'success');
+      }
+      applyCaptions(list, ranges, note);
     }, (message) => toast('自動字幕失敗：' + message, 'error'));
   };
 
@@ -397,11 +430,49 @@ function AutoCaptions({ isPro }: { isPro: boolean }) {
         <div className="mb-1.5 text-xs font-semibold text-ink-soft">辨識模型</div>
         <Chips options={ASR_MODELS.map((m) => ({ id: m.id, label: m.label }))} value={model} onChange={setModel} />
       </div>
+      <div className="mt-3" data-testid="asr-lang">
+        <div className="mb-1.5 text-xs font-semibold text-ink-soft">影片的語言</div>
+        <Chips options={ASR_LANGS.map((l) => ({ id: l.id, label: l.label }))} value={lang} onChange={setLang} />
+        {lang !== 'chinese' && <p className="mt-1 text-[11px] text-ink-mute">{lang === 'auto' ? '讓模型自己判斷語言，混著講的影片可能判錯，建議直接指定。' : '外語字幕不做簡轉繁；斷句長度依語言調整。'}</p>}
+      </div>
+      <div className="mt-3 grid gap-1.5 text-xs font-semibold text-ink-soft">
+        <label className="flex items-center gap-2"><input type="checkbox" className="accent-brand" data-testid="asr-denoise" checked={denoise} onChange={(e) => setDenoise(e.target.checked)} /> 辨識前先降噪（背景雜音、音樂大時比較準）</label>
+        <label className="flex items-center gap-2"><input type="checkbox" className="accent-brand" data-testid="asr-fuzzy" checked={fuzzy} onChange={(e) => setFuzzy(e.target.checked)} /> 字典的詞也校正「只差一個字」的近似寫法</label>
+        <label className="flex items-center gap-2"><input type="checkbox" className="accent-brand" data-testid="asr-preview" checked={previewFirst} onChange={(e) => setPreviewFirst(e.target.checked)} /> 先預覽，勾選要保留的再套用</label>
+      </div>
       <Button className="mt-4 w-full" onClick={run} disabled={!!busy}>
         {busy === 'captions' ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
         {busy === 'captions' ? '辨識中…' : scope === 'all' ? '開始產生字幕' : '重新辨識這個範圍'}
       </Button>
       <p className="mt-2 text-[11px] text-ink-mute">{scope === 'all' ? '會取代目前的一般字幕，花字保留。' : '只取代這個範圍內的字幕。'}取代前會自動存一個版本，專案字典會自動套用。語音辨識在你的瀏覽器裡執行，影片不會傳到外部服務。</p>
+      {preview && (
+        <div className="mt-3 rounded-2xl border border-brand/30 bg-brand-soft/30 p-3" data-testid="caption-preview">
+          <div className="flex items-center justify-between text-xs font-extrabold">
+            <span>辨識結果（已勾 {preview.picked.size}／{preview.out.length} 句）</span>
+            <button type="button" className="text-[11px] font-bold text-brand" onClick={() => useAiState.setState({ captionPreview: { ...preview, picked: new Set(preview.picked.size === preview.out.length ? [] : preview.out.map((c) => c.id)) } })}>{preview.picked.size === preview.out.length ? '全不選' : '全選'}</button>
+          </div>
+          <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto pr-1">
+            {preview.out.map((c) => (
+              <li key={c.id} className="flex items-start gap-2 text-xs">
+                <input type="checkbox" className="mt-0.5 accent-brand" aria-label={`保留 ${shortTime(c.start)} 這句`} checked={preview.picked.has(c.id)} onChange={(e) => { const picked = new Set(preview.picked); if (e.target.checked) picked.add(c.id); else picked.delete(c.id); useAiState.setState({ captionPreview: { ...preview, picked } }); }} />
+                <button type="button" className="shrink-0 tabular-nums text-ink-mute hover:text-brand" onClick={() => seek(c.start)}>{shortTime(c.start)}</button>
+                <span className="min-w-0 flex-1 break-words">{c.text}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <Button size="sm" data-testid="caption-preview-apply" disabled={!preview.picked.size} onClick={() => {
+              if (timingKey(useEditor.getState().data) !== preview.key) { useAiState.setState({ captionPreview: null }); return toast('預覽之後時間軸改過了，字幕時間會對不上，沒有套用。請再辨識一次。', 'error'); }
+              if (!ensureUnlocked('caption')) return;
+              const list = preview.out.filter((c) => preview.picked.has(c.id));
+              if (!confirmReplace(replacedCount(useEditor.getState().data.captions, preview.ranges))) return;
+              applyCaptions(list, preview.ranges, preview.note);
+              useAiState.setState({ captionPreview: null });
+            }}>套用已勾的</Button>
+            <Button size="sm" variant="secondary" data-testid="caption-preview-drop" onClick={() => useAiState.setState({ captionPreview: null })}>捨棄</Button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

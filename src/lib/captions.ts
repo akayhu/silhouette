@@ -1,5 +1,7 @@
 import type { Caption, CaptionStyle, CaptionWord, ProjectData } from './types';
 import { uid } from './format';
+/** 匯出字幕時要原文、翻譯或兩者（和 captionExtra.captionOutText 同一個規則，這裡不 import 是因為測試要單獨編譯這支檔） */
+export type SubtitleContent = 'both' | 'original' | 'translation';
 
 export interface CaptionRule { from: string; to: string }
 export interface CaptionCue { start: number; end: number; text: string }
@@ -251,13 +253,16 @@ export function importCaptionCues(data: ProjectData, cues: CaptionCue[], mode: '
   const imported: Caption[] = cues.map((cue) => ({ ...cue, id: uid(), style: structuredClone(style) }));
   return { ...data, captions: [...(mode === 'append' ? data.captions : data.captions.filter((c) => c.role)), ...imported] };
 }
-export function serializeSubtitles(captions: Caption[], format: 'srt' | 'vtt') {
-  if (!captions.length) throw new Error('目前範圍沒有可匯出的字幕。');
+export function serializeSubtitles(all: Caption[], format: 'srt' | 'vtt', content: SubtitleContent = 'both') {
+  // 只匯出翻譯時，沒有翻譯的句子略過
+  const captions = content === 'translation' ? all.filter((c) => c.translation?.trim()) : all;
+  if (!captions.length) throw new Error(content === 'translation' ? '目前範圍沒有翻譯可以匯出。' : '目前範圍沒有可匯出的字幕。');
   const lines = orderedCaptions(captions).map((c, i) => {
     if (!Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start < 0 || c.end <= c.start || c.end > 359999.999) throw new Error(`第 ${i + 1} 句的時間無效，請調整後再匯出。`);
     if (!c.text.trim()) throw new Error(`第 ${i + 1} 句沒有文字，請修改或刪除後再匯出。`);
     // 雙語字幕：翻譯放在原文下一行
-    const full = c.translation?.trim() ? `${c.text.trim()}\n${c.translation.trim()}` : c.text.trim();
+    const tr = c.translation?.trim();
+    const full = content === 'original' || !tr ? c.text.trim() : content === 'translation' ? tr : `${c.text.trim()}\n${tr}`;
     const text = full.replace(/\r\n?/g, '\n').replace(/\n[ \t]*\n+/g, '\n')
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const start = Math.round(c.start * 1000) / 1000, end = Math.max(Math.round(c.end * 1000) / 1000, start + 0.001);

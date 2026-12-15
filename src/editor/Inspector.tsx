@@ -92,6 +92,12 @@ export function Slider({ label, value, min, max, step = 1, format, onChange, onS
 /** 字幕進場動畫選項：卡片有實際播放的小動畫預覽（滑過或選中才播放），選的時候看得出效果長怎樣 */
 const ANIM_PREVIEW: Partial<Record<CaptionAnimation, string>> = { fade: 'cap-fade', pop: 'cap-pop', slide: 'cap-slide', typewriter: 'cap-sweep' };
 
+const OUT_ANIMS = [
+  { id: 'none', label: '無' },
+  { id: 'fade', label: '淡出' },
+  { id: 'pop', label: '縮小' },
+  { id: 'slide', label: '滑出' },
+] as const;
 export function AnimationPicker({ value, onChange }: { value: CaptionAnimation; onChange: (v: CaptionAnimation) => void }) {
   return (
     <div className="grid grid-cols-3 gap-1.5">
@@ -468,6 +474,10 @@ export function Inspector({ seek }: { seek: (t: number) => void }) {
       </Section>
       <Section title="進場動畫">
         <AnimationPicker value={s.animation} onChange={(animation) => setStyle({ animation })} />
+        <div className="mt-3" data-testid="anim-out">
+          <div className="mb-1.5 text-xs font-semibold text-ink-soft">出場動畫</div>
+          <Chips options={[...OUT_ANIMS]} value={s.animationOut ?? 'none'} onChange={(animationOut) => setStyle({ animationOut })} />
+        </div>
         {s.animation === 'karaoke' && (
           <div className="mt-3 space-y-2">
             <ColorRow label="唸到的字" value={s.highlight ?? DEFAULT_HIGHLIGHT} onStart={checkpoint} onChange={(highlight, rec) => setStyle({ highlight }, rec)} />
@@ -816,6 +826,10 @@ function MultiInspector() {
               <div>
                 <div className="mb-1.5 text-xs font-semibold text-ink-soft">進場動畫</div>
                 <AnimationPicker value={s0.animation} onChange={(animation) => setCaps({ animation })} />
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs font-semibold text-ink-soft">出場動畫</div>
+                <Chips options={[...OUT_ANIMS]} value={s0.animationOut ?? 'none'} onChange={(animationOut) => setCaps({ animationOut })} />
               </div>
               {s0.animation === 'karaoke' && (
                 <ColorRow label="唸到的字" value={s0.highlight ?? DEFAULT_HIGHLIGHT} onStart={checkpoint} onChange={(highlight, rec) => setCaps({ highlight }, rec)} />

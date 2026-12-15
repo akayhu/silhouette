@@ -3,7 +3,9 @@ import { AudioLines, Plus, Search } from 'lucide-react';
 import { addCard, CARD_PRESETS, type CardKind } from '../../lib/cards';
 import { aspectSize, captionTrackKeys, defaultCaptionStyle, isLocked, newCaption, userCaptionStyle } from '../../lib/timeline';
 import type { CaptionStyle, ProjectData } from '../../lib/types';
-import { applyCaptionRules, formatCaptionTime, importCaptionCues, matchesCaption, mergeCaptions, orderedCaptions, parseCaptionRules, parseSubtitles, replaceCaptionText, serializeAss, serializeSubtitles, serializeTranscript, shiftCaptions, splitCaptionText } from '../../lib/captions';
+import { CaptionReview } from './CaptionReview';
+import { parseAss, parseLrc, CONTENT_LABELS } from '../../lib/captionExtra';
+import { applyCaptionRules, formatCaptionTime, importCaptionCues, matchesCaption, mergeCaptions, orderedCaptions, parseCaptionRules, parseSubtitles, replaceCaptionText, serializeAss, serializeSubtitles, type SubtitleContent, serializeTranscript, shiftCaptions, splitCaptionText } from '../../lib/captions';
 import { FLOWER_STYLES } from '../../lib/flowerStyles';
 import { StylePreview } from '../../components/StylePreview';
 import { Button, Modal } from '../../components/ui';
@@ -53,6 +55,7 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
   const [matchCase, setMatchCase] = useState(false);
   const [includeFlowers, setIncludeFlowers] = useState(false);
   const [scope, setScope] = useState<Scope>('visible');
+  const [content, setContent] = useState<SubtitleContent>('both');
   const [page, setPage] = useState(0);
   const [offset, setOffset] = useState('0');
   const [preset, setPreset] = useState(0);
@@ -161,7 +164,7 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
     try {
       const { aspect } = useEditor.getState().data;
       const { width, height } = aspectSize(aspect, 1080);
-      const contents = format === 'ass' ? serializeAss(targets, width, height) : format === 'txt' || format === 'txt-time' ? serializeTranscript(targets, format === 'txt-time') : serializeSubtitles(targets, format);
+      const contents = format === 'ass' ? serializeAss(targets, width, height) : format === 'txt' || format === 'txt-time' ? serializeTranscript(targets, format === 'txt-time') : serializeSubtitles(targets, format, content);
       const type = format === 'vtt' ? 'text/vtt;charset=utf-8' : format === 'srt' ? 'application/x-subrip;charset=utf-8' : format === 'ass' ? 'text/x-ssa;charset=utf-8' : 'text/plain;charset=utf-8';
       const url = URL.createObjectURL(new Blob([contents], { type }));
       const anchor = document.createElement('a'); anchor.href = url;
@@ -175,12 +178,12 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
     const token = ++readToken.current; const projectId = useEditor.getState().projectId;
     setReading(true);
     try {
-      if (!/\.(srt|vtt)$/i.test(file.name)) throw new Error('請選擇 .srt 或 .vtt 字幕檔。');
+      if (!/\.(srt|vtt|ass|ssa|lrc)$/i.test(file.name)) throw new Error('請選擇 .srt、.vtt、.ass 或 .lrc 字幕檔。');
       if (file.size > 2_000_000) throw new Error('字幕檔請勿超過 2 MB。');
       let text: string;
       try { text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()); }
       catch { throw new Error('無法讀取字幕檔，請先轉存為 UTF-8 編碼。'); }
-      const result = parseSubtitles(text);
+      const result = /\.(ass|ssa)$/i.test(file.name) ? parseAss(text) : /\.lrc$/i.test(file.name) ? parseLrc(text) : parseSubtitles(text);
       if (token !== readToken.current || useEditor.getState().projectId !== projectId) return;
       setIncoming(result); setImportMode('append');
     } catch (e) { if (token === readToken.current) inform(e instanceof Error ? e.message : '匯入失敗', true); }
@@ -203,6 +206,7 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
           <span className="flex-1">沒有素材也能上字幕：貼上口播稿，自動產生配音和字幕</span>
         </button>
         <LockedBanner track={captionTrackKeys(captions)} />
+        <CaptionReview seek={seek} />
         <CaptionCheck seek={seek} />
         <div className="mt-3 space-y-2">
           <input aria-label="搜尋字幕" placeholder="搜尋文字（純文字搜尋）" className={field} value={find} onChange={(e) => { setFind(e.target.value); setPage(0); }} />
@@ -214,8 +218,11 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
           <label className="block text-[11px] text-ink-soft">批次與匯出範圍<select aria-label="字幕操作範圍" className={`${field} mt-1`} value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
             <option value="visible">目前列表（{filtered.length} 句，含其他頁）</option><option value="selected">已勾選（{checkedEligible.size} 句）</option><option value="all">全部{includeFlowers ? '字幕與花字' : '一般字幕'}（{eligible.length} 句）</option>
           </select></label>
-          <div className="flex flex-wrap gap-2"><Button variant="secondary" size="sm" disabled={locked || reading} onClick={() => input.current?.click()}>{reading ? '讀取中…' : '匯入 SRT／VTT'}</Button><Button variant="secondary" size="sm" disabled={!targets.length} onClick={() => exportFile('srt')}>匯出 SRT</Button><Button variant="secondary" size="sm" disabled={!targets.length} onClick={() => exportFile('vtt')}>匯出 VTT</Button><Button variant="secondary" size="sm" disabled={!targets.length} onClick={() => exportFile('ass')} title="保留字型、顏色、位置，不含動畫">匯出 ASS</Button><Button variant="secondary" size="sm" disabled={!targets.length} onClick={() => exportFile('txt-time')}>逐字稿（含時間）</Button><Button variant="secondary" size="sm" disabled={!targets.length} onClick={() => exportFile('txt')}>逐字稿（純文字）</Button></div>
-          <input ref={input} type="file" accept=".srt,.vtt" className="hidden" aria-label="匯入字幕檔" onChange={(e) => { const file = e.target.files?.[0]; if (file) void readFile(file); e.target.value = ''; }} />
+          <label className="block text-[11px] text-ink-soft">SRT／VTT 匯出內容<select aria-label="匯出內容" data-testid="export-content" className={`${field} mt-1`} value={content} onChange={(e) => setContent(e.target.value as SubtitleContent)}>
+            {(Object.keys(CONTENT_LABELS) as SubtitleContent[]).map((k) => <option key={k} value={k}>{CONTENT_LABELS[k]}</option>)}
+          </select></label>
+          <div className="flex flex-wrap gap-2"><Button variant="secondary" size="sm" disabled={locked || reading} onClick={() => input.current?.click()}>{reading ? '讀取中…' : '匯入字幕檔'}</Button><Button variant="secondary" size="sm" disabled={!targets.length} onClick={() => exportFile('srt')}>匯出 SRT</Button><Button variant="secondary" size="sm" disabled={!targets.length} onClick={() => exportFile('vtt')}>匯出 VTT</Button><Button variant="secondary" size="sm" disabled={!targets.length} onClick={() => exportFile('ass')} title="保留字型、顏色、位置，不含動畫">匯出 ASS</Button><Button variant="secondary" size="sm" disabled={!targets.length} onClick={() => exportFile('txt-time')}>逐字稿（含時間）</Button><Button variant="secondary" size="sm" disabled={!targets.length} onClick={() => exportFile('txt')}>逐字稿（純文字）</Button></div>
+          <input ref={input} type="file" accept=".srt,.vtt,.ass,.ssa,.lrc" className="hidden" aria-label="匯入字幕檔" onChange={(e) => { const file = e.target.files?.[0]; if (file) void readFile(file); e.target.value = ''; }} />
         </div>
         {message && <p role={message.error ? 'alert' : 'status'} className={`mt-3 rounded-lg px-2 py-2 text-xs ${message.error ? 'bg-red-50 text-red-700' : 'bg-brand-soft text-brand'}`}>{message.text}</p>}
         <details className="mt-3 rounded-xl border border-line p-2 text-xs">

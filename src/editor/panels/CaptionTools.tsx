@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertOctagon, Languages, Loader2, Mic, MoveVertical, Palette, Scissors, Smile, Timer, Users, Wand2 } from 'lucide-react';
+import { AlertOctagon, ScanFace, Languages, Loader2, Mic, MoveVertical, Palette, Scissors, Smile, Timer, Users, Wand2 } from 'lucide-react';
 import { convertCaptions, detectScript, type ConvertDir } from '../../lib/captionConvert';
 import { hasEmoji, removeEmojis } from '../../lib/captionEmoji';
 import { checkSafeZone, moveToSafe, SAFE_ZONES } from '../../lib/captionSafe';
@@ -14,6 +14,8 @@ import { decodeAudio } from '../../lib/media';
 import { uid } from '../../lib/format';
 import { aspectSize, layoutMain } from '../../lib/timeline';
 import type { Caption } from '../../lib/types';
+import { moveAwayFromFaces, type FaceBox } from '../../lib/captionExtra';
+import { faceBoxesAt, faceDetectionSupported } from '../../lib/faceReframe';
 import { Button, useToast } from '../../components/ui';
 import { ensureUnlocked } from '../locks';
 import { snapshotNow } from '../snapshot';
@@ -46,6 +48,35 @@ export function CaptionTools({ seek }: { seek: (t: number) => void }) {
     toast(r.msg, 'success');
   };
   const empty = !plain.length;
+
+  // 避開人臉：字幕蓋到臉就挪到臉的上方或下方
+  const avoidFaces = async () => {
+    if (!faceDetectionSupported()) return toast('這個瀏覽器沒有開臉部偵測（Chrome 要在 chrome://flags 開啟「Experimental Web Platform features」）', 'info');
+    if (!ensureUnlocked('caption')) return;
+    setBusy(true);
+    try {
+      const d = useEditor.getState().data;
+      const layout = layoutMain(d.clips);
+      const faces = new Map<string, FaceBox[]>();
+      for (const c of plain) {
+        if (ids && !ids.has(c.id)) continue;
+        const mid = (c.start + c.end) / 2;
+        const clip = layout.find((l) => mid >= l.start && mid < l.end);
+        const media = clip && d.media.find((m) => m.id === clip.mediaId);
+        if (!clip || !media) continue;
+        const found = await faceBoxesAt(media, clip.in + (mid - clip.start) * clip.speed);
+        if (found?.length) faces.set(c.id, found);
+      }
+      const { width, height } = aspectSize(d.aspect, 1080);
+      edit('避開人臉', (l) => {
+        const r = moveAwayFromFaces(l, (id) => faces.get(id) ?? [], width, height);
+        if (!r.moved && !r.skipped.length) return (toast(faces.size ? '字幕都沒有蓋到臉' : '沒有偵測到臉', 'info'), null);
+        return { captions: r.captions, msg: `已把 ${r.moved} 句字幕移開臉部${r.skipped.length ? `，${r.skipped.length} 句上下都放不下沒有動` : ''}` };
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // 簡繁
   const [phrases, setPhrases] = useState(true);
@@ -143,6 +174,10 @@ export function CaptionTools({ seek }: { seek: (t: number) => void }) {
           <span data-testid="safe-count" className="text-[11px] text-ink-soft">{safeIssues.length ? `${safeIssues.length} 句會被擋住` : '全部在安全區內'}</span>
           <Button size="sm" variant="secondary" disabled={!safeIssues.length} data-testid="safe-fix" onClick={() => edit('移到安全區', (l) => { const r = moveToSafe(l, checkSafeZone(l.filter((c) => !c.role), SAFE_ZONES[platform].zone, W, H)); return { captions: r.captions, msg: `已移動 ${r.moved} 句` }; })}>移進安全區</Button>
         </div>
+      </Card>
+
+      <Card icon={ScanFace} title="字幕避開人臉" desc="偵測字幕出現時畫面上的臉，字幕蓋到就挪到臉的上方或下方。位置以整個畫面比例估算（影片比例和專案不同時會有出入），需要瀏覽器開啟臉部偵測。">
+        <Button size="sm" variant="secondary" disabled={empty || busy} data-testid="face-avoid" onClick={() => void avoidFaces()}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : `避開人臉（${scopeText}）`}</Button>
       </Card>
 
       <Card icon={Users} title="說話者標記與配色" desc="依音高分出兩位說話者（沒有可分的音訊就用停頓猜），各用不同字幕顏色，或加上「A：」「B：」前綴。">

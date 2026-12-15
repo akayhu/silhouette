@@ -359,6 +359,8 @@ export interface CaptionStyle {
   /** 水平中心位置，0 = 最左、1 = 最右；沒有設定 = 置中 */
   x?: number;
   animation: CaptionAnimation;
+  /** 出場動畫（結束前 0.28 秒）；沒有設定 = 不做出場 */
+  animationOut?: 'none' | 'fade' | 'pop' | 'slide';
   /** 卡拉 OK 動畫：唸到的字換成這個顏色；沒有設定 = 黃色 */
   highlight?: string;
   /** 沒有設定 = 無陰影 */

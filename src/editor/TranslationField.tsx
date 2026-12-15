@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Languages, Loader2, Plus, X } from 'lucide-react';
 import { translateTexts } from '../lib/translate';
+import { translateTargetFor } from '../lib/captionExtra';
 import { isStaleTranslation } from '../lib/aiTools';
 import type { Caption } from '../lib/types';
 import { useToast } from '../components/ui';
@@ -26,7 +27,7 @@ export function TranslationField({ caption: c }: { caption: Caption }) {
     const text = c.text;
     try {
       setBusy('準備翻譯');
-      const [out] = await translateTexts([text.replace(/\n/g, ' ')], 'en', (p) =>
+      const [out] = await translateTexts([text.replace(/\n/g, ' ')], translateTargetFor(text), (p) =>
         setBusy(p.phase === 'download' ? `下載翻譯模型 ${Math.round(p.progress)}%` : '翻譯中'),
       );
       // 翻譯期間字幕被改過就不套用，避免翻到舊的句子
@@ -43,14 +44,14 @@ export function TranslationField({ caption: c }: { caption: Caption }) {
   if (c.translation === undefined) {
     return (
       <button className="mt-2 flex items-center gap-1 text-xs font-bold text-brand hover:underline" onClick={() => update('')}>
-        <Plus className="size-3.5" /> 加上英文翻譯
+        <Plus className="size-3.5" /> 加上翻譯
       </button>
     );
   }
   return (
     <div className="mt-3">
       <div className="mb-1.5 flex items-center gap-2">
-        <span className="text-xs font-semibold text-ink-soft">英文翻譯</span>
+        <span className="text-xs font-semibold text-ink-soft">翻譯</span>
         <button
           className="ml-auto flex items-center gap-1 text-[11px] font-bold text-brand disabled:text-ink-mute"
           disabled={!!busy || !c.text.trim()}

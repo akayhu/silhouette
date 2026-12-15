@@ -1,4 +1,5 @@
 import { easeValue, edgeLevel } from './transitionTools';
+import { animOut } from './captionExtra.ts';
 import { seamGain } from './seam';
 import { createToneChain, type Tone, type ToneChain } from './tone';
 import { lineOffsets, runsForLine } from './captionSpans';
@@ -1571,6 +1572,14 @@ export function drawCaption(ctx: CanvasRenderingContext2D, c: Caption, t: number
   if (s.animation === 'typewriter') {
     const total = Math.min((c.end - c.start) * 0.7, [...c.text].length * 0.07);
     text = [...c.text].slice(0, Math.ceil([...c.text].length * Math.min(1, local / Math.max(total, 0.01)))).join('');
+  }
+
+  // 出場動畫：字幕結束前淡出、縮小或往下滑走
+  if (animate && s.animationOut && s.animationOut !== 'none') {
+    const o = animOut(s.animationOut, c.end - t);
+    alpha *= o.alpha;
+    zoom *= o.zoom;
+    dy += o.dy * size;
   }
 
   // 卡拉 OK：每一行已唸到的字數（逐行累計）

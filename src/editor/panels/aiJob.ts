@@ -7,7 +7,7 @@ import { parseCutSettings, type CutSettings } from '../../lib/aiTools';
 import type { AutoEffectOptions, AutoEffectPlan, AutoEffectRun } from '../../lib/autoEffects';
 import type { BrollDensity } from '../../lib/autoBroll';
 import type { CutItem } from '../../lib/cutItems';
-import type { ProjectData } from '../../lib/types';
+import type { Caption, ProjectData } from '../../lib/types';
 
 export type AiJobKey = 'effects' | 'captions' | 'script' | 'bilingual' | 'cut';
 
@@ -72,6 +72,8 @@ interface AiState {
   /** 講稿對時後建議檢查的字幕 id */
   weak: string[];
   broll: { density: BrollDensity; len: number };
+  /** 辨識好但還沒套用的字幕：逐句勾選要不要 */
+  captionPreview: { key: string; out: Caption[]; ranges?: [number, number][]; picked: Set<string>; note: string } | null;
 }
 
 export const useAiState = create<AiState>(() => ({
@@ -83,12 +85,13 @@ export const useAiState = create<AiState>(() => ({
   script: '',
   weak: [],
   broll: { density: 'normal', len: 3 },
+  captionPreview: null,
 }));
 
 export function openAiProject(project: string | null) {
   if (useAiState.getState().project === project) return;
   cancelAiJob();
-  useAiState.setState({ project, effectOpts: null, effectPlan: null, found: null, weak: [], script: project ? read(scriptKey(project)) ?? '' : '' });
+  useAiState.setState({ project, effectOpts: null, effectPlan: null, found: null, captionPreview: null, weak: [], script: project ? read(scriptKey(project)) ?? '' : '' });
 }
 
 export function setScript(script: string) {

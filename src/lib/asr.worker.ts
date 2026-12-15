@@ -2,7 +2,7 @@
 import { pipeline, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers';
 import { createDownloadTracker, type DownloadEvent } from './downloadProgress';
 
-type InMsg = { type: 'transcribe'; id: number; model: string; audio: Float32Array; words?: boolean };
+type InMsg = { type: 'transcribe'; id: number; model: string; audio: Float32Array; words?: boolean; language?: string };
 type Chunk = { timestamp: [number, number | null]; text: string };
 
 const loaded = new Map<string, Promise<AutomaticSpeechRecognitionPipeline>>();
@@ -43,16 +43,18 @@ function forceChineseWords(asr: AutomaticSpeechRecognitionPipeline) {
 }
 
 self.onmessage = async (e: MessageEvent<InMsg>) => {
-  const { id, model, audio, words } = e.data;
+  const { id, model, audio, words, language = 'chinese' } = e.data;
   try {
-    const options = { language: 'chinese', task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 } as const;
+    // auto：不指定語言，讓 Whisper 自己判斷；中文、日文沒有空白分詞，才需要強制逐字切
+    const options = { ...(language === 'auto' ? {} : { language }), task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 } as const;
+    const charWise = language === 'chinese' || language === 'japanese';
     const fallback = () => [{ timestamp: [0, audio.length / 16000] as [number, number], text: '' }];
     if (words) {
       // 逐字時間需要模型輸出 cross-attention；一般版沒有就改用 _timestamped 版本
       for (const name of [model, `${model}_timestamped`]) {
         try {
           const asr = await load(name);
-          forceChineseWords(asr);
+          if (charWise) forceChineseWords(asr);
           self.postMessage({ type: 'status', id, status: 'transcribing' });
           const out = (await asr(audio.slice(), { ...options, return_timestamps: 'word' })) as { text: string; chunks?: Chunk[] };
           return self.postMessage({ type: 'result', id, words: true, model: name, chunks: out.chunks ?? fallback() });

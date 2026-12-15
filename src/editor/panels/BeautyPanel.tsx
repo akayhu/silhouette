@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { Pipette, Trash2 } from 'lucide-react';
 import { BEAUTY_PRESETS } from '../../lib/beauty';
-import { BEAUTY_AMOUNTS, BEAUTY_SHIFTS, copyBeauty, makeBeautyLook, MAX_SPOTS, parseBeautyLooks, type BeautyLook } from '../../lib/beautyTools';
+import { plasticWarning } from '../../lib/beautyExtra';
+import { EnvelopeEditor } from '../EnvelopeEditor';
+import { AutoBlemish, BeautyTransfer, FaceScope } from './BeautyExtras';
+import { isBeautyOn, BEAUTY_AMOUNTS, BEAUTY_SHIFTS, copyBeauty, makeBeautyLook, MAX_SPOTS, parseBeautyLooks, type BeautyLook } from '../../lib/beautyTools';
 import { uid } from '../../lib/format';
 import { trackSpot } from '../../lib/spotTrack';
 import { canTrack } from '../../lib/trackObject';
@@ -36,6 +39,7 @@ const SLIDERS: { key: NumberKey; label: string; hint?: string }[] = [
   { key: 'rosy', label: '紅潤' },
   { key: 'fill', label: '臉部補光', hint: '只提亮皮膚的暗部，救背光' },
   { key: 'matte', label: '去油光', hint: '壓掉額頭、鼻子的反光' },
+  { key: 'even', label: '勻膚色', hint: '把局部紅斑、色塊拉向周圍的膚色，不像磨皮會糊掉細節' },
 ];
 const TONES: { key: NumberKey; label: string; min: number; max: number; format?: (v: number) => string }[] = [
   { key: 'warm', label: '膚色冷暖', min: -50, max: 50, format: (v) => (v === 0 ? '0' : v > 0 ? `暖 ${v}` : `冷 ${-v}`) },
@@ -94,6 +98,8 @@ export function BeautyPanel() {
   const overlayOpen = !data.locks?.overlay;
   const allCount = (mainOpen ? data.clips.length : 0) + (overlayOpen ? data.overlays.length : 0);
   const applyAll = () => {
+    const others = [...(mainOpen ? data.clips : []), ...(overlayOpen ? data.overlays : [])].filter((c) => c.id !== clip.id && isBeautyOn(c.beauty)).length;
+    if (others && !window.confirm(`${others} 個片段已經有自己的美肌，套用後數值會被這一組取代（痘痘位置保留）。要繼續嗎？（可以按 ⌘Z 復原）`)) return;
     commit((d) => ({
       ...d,
       clips: mainOpen ? d.clips.map((c) => ({ ...c, beauty: copyBeauty(beauty, c.beauty) })) : d.clips,
@@ -114,6 +120,7 @@ export function BeautyPanel() {
     }
   };
   const spots = beauty.spots ?? [];
+  const srcAt = Math.max(clip.in, Math.min(clip.out, clip.in + (time - clip.start) * clip.speed));
   const spotting = pickMode?.kind === 'spot';
   const sampling = pickMode?.kind === 'skin';
   const showing = beautyShow === clip.id;
@@ -165,6 +172,14 @@ export function BeautyPanel() {
           ))}
         </div>
 
+        {plasticWarning(beauty) && (
+          <p data-testid="plastic-warning" className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-bold leading-relaxed text-amber-800">
+            {plasticWarning(beauty)}
+            <button className="ml-1 underline" data-testid="plastic-fix" onClick={() => set({ texture: Math.max(beauty.texture ?? 0, 35) })}>
+              一鍵拉到 35
+            </button>
+          </p>
+        )}
         <div className="mt-5 space-y-3">
           {SLIDERS.map((x) => (
             <div key={x.key}>
@@ -173,6 +188,12 @@ export function BeautyPanel() {
             </div>
           ))}
         </div>
+
+        {isBeautyOn(beauty) && (
+          <div className="mt-4">
+            <EnvelopeEditor env={beauty.env} from={clip.in} to={clip.out} max={1} label="美肌強度曲線" testId="beauty-env" onSave={(next) => set({ env: next })} />
+          </div>
+        )}
 
         <div className="mt-5 border-t border-line pt-4">
           <div className="mb-2 text-xs font-extrabold text-ink-soft">膚色</div>
@@ -202,6 +223,7 @@ export function BeautyPanel() {
           >
             <Pipette className="size-3.5" /> {sampling ? '取消取色' : '範圍不準？點一下臉取膚色'}
           </Button>
+          <FaceScope clipId={clip.id} media={media} beauty={beauty} from={clip.in} to={clip.out} at={srcAt} set={(p) => set(p)} />
           {beauty.skinAt && (
             <button className="mt-1 text-[11px] font-bold text-brand" onClick={() => set({ skinAt: undefined })}>
               改回自動判斷膚色
@@ -233,6 +255,7 @@ export function BeautyPanel() {
           >
             {spotting ? '點完了' : '在畫面上點痘痘'}
           </Button>
+          <AutoBlemish clipId={clip.id} media={media} beauty={beauty} from={clip.in} to={clip.out} at={srcAt} set={(p) => set(p)} />
           {spots.map((spot, i) => (
             <div key={spot.id} className="mt-1.5 flex items-center gap-2 rounded-lg border border-line py-1 pl-2.5 pr-1 text-xs">
               <span className="flex-1 font-bold">第 {i + 1} 點{spot.points ? '・跟著移動' : ''}</span>
@@ -277,6 +300,8 @@ export function BeautyPanel() {
           ))}
         </div>
 
+        <BeautyTransfer clipId={clip.id} beauty={beauty} />
+
         <div className="mt-5 grid grid-cols-2 gap-2">
           <Button variant="secondary" size="sm" onClick={() => commit((d) => update(d, undefined))} disabled={!clip.beauty}>
             重設
@@ -285,7 +310,7 @@ export function BeautyPanel() {
             套用到全部片段
           </Button>
         </div>
-        <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">依顏色判斷皮膚，沒有臉部辨識；沒勾「只修人像」時，背景平滑的地方也會被輕微柔化。</p>
+        <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">預設依顏色判斷皮膚；偵測臉部後可只處理臉附近。沒勾「只修人像」時，背景平滑的地方也會被輕微柔化。</p>
       </fieldset>
     </div>
   );

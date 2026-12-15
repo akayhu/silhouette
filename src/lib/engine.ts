@@ -34,6 +34,7 @@ import { stickerImage, prepareStickers, customImage, prepareCustomStickers } fro
 import { gifBitmapAt, prepareGifs } from './gifFrames.ts';
 import { lookFilter } from './stickerExtra.ts';
 import { withTonal } from './filterExtra.ts';
+import { envFactor, faceAt, faceEllipse, scaleBeauty } from './beautyExtra.ts';
 import { effectStrength, fitBox } from './stickerTools';
 import { skinLayer } from './skinProtect';
 import { waitForReady } from './exportSupport';
@@ -588,10 +589,14 @@ export class Engine {
 
   /** 美肌；比較原圖時略過，檢視處理範圍只在預覽 */
   private beautified(el: CanvasImageSource, item: PlacedClip | OverlayClip, w: number, h: number): CanvasImageSource {
-    const b = item.beauty;
-    if (!b || (this.lookView === 'before' && this.compare !== 'filter' && !this.offline)) return el;
+    if (!item.beauty || (this.lookView === 'before' && this.compare !== 'filter' && !this.offline)) return el;
+    const at = item.in + (this.time - item.start) * item.speed;
+    // 強度曲線：所有數值乘上這一刻的倍數
+    const b = scaleBeauty(item.beauty, envFactor(item.beauty.env, at));
+    const face = b.faceOnly ? faceAt(b.faces, at) : null;
     return applyBeauty(el, w, h, b, {
-      time: item.in + (this.time - item.start) * item.speed,
+      time: at,
+      face: face ? faceEllipse(face, !!b.faceNeck) : null,
       person: b.person ? this.cutouts.maskOf(item.id) : undefined,
       show: !this.offline && this.beautyShow === item.id,
     });

@@ -41,6 +41,9 @@ uniform float u_blush;
 uniform float u_tan;
 uniform float u_fill;
 uniform float u_matte;
+uniform float u_even;
+uniform vec4 u_face;
+uniform float u_faceOn;
 uniform float u_usePerson;
 uniform float u_show;
 uniform vec3 u_center;
@@ -107,6 +110,9 @@ void main() {
   float y = dot(r, vec3(0.299, 0.587, 0.114));
   float shine = max(mask, skin(around)) * smoothstep(0.03, 0.18, y - dot(around, vec3(0.299, 0.587, 0.114))) + mask * smoothstep(0.72, 0.95, y);
   r = mix(r, min(r, around) * 0.97, clamp(shine, 0.0, 1.0) * u_matte);
+  // 勻膚色：只拉色度（不動明暗）往周圍的平均色靠，抹掉局部的紅斑、色塊
+  vec3 lw = vec3(0.299, 0.587, 0.114);
+  r += ((around - dot(around, lw)) - (r - dot(r, lw))) * u_even * 0.85 * mask;
   // 美白：只提亮、不改色相，皮膚為主、其他地方很輕微
   vec3 lifted = 1.0 - (1.0 - r) * (1.0 - r);
   r = mix(r, lifted, u_whiten * 0.55 * (0.25 + 0.75 * mask));
@@ -119,6 +125,9 @@ void main() {
   r += vec3(0.012, -0.028, 0.03) * u_blush * mask;
   r = mix(r, r * vec3(0.87, 0.72, 0.58) + vec3(0.025, 0.005, 0.0), u_tan * mask);
   float person = mix(1.0, texture2D(u_person, v_uv).a, u_usePerson);
+  // 臉部範圍：橢圓內全強度，邊緣柔和淡出，橢圓外維持原樣
+  float fd = length((v_uv - u_face.xy) / max(u_face.zw, vec2(0.001)));
+  person *= mix(1.0, 1.0 - smoothstep(0.85, 1.25, fd), u_faceOn);
   r = mix(c, clamp(r, 0.0, 1.0), person);
   // 檢視處理範圍：會被當成皮膚處理的地方塗綠色
   r = mix(r, vec3(0.1, 0.95, 0.45), u_show * mask * person * 0.6);
@@ -172,7 +181,7 @@ function setup() {
     texture = makeTexture();
     personTexture = makeTexture();
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    for (const n of ['u_tex', 'u_person', 'u_texel', 'u_radius', 'u_smooth', 'u_whiten', 'u_rosy', 'u_texture', 'u_warm', 'u_blush', 'u_tan', 'u_fill', 'u_matte', 'u_usePerson', 'u_show', 'u_center', 'u_spots']) uniforms[n] = gl.getUniformLocation(program, n);
+    for (const n of ['u_tex', 'u_person', 'u_texel', 'u_radius', 'u_smooth', 'u_whiten', 'u_rosy', 'u_texture', 'u_warm', 'u_blush', 'u_tan', 'u_fill', 'u_matte', 'u_usePerson', 'u_show', 'u_even', 'u_face', 'u_faceOn', 'u_center', 'u_spots']) uniforms[n] = gl.getUniformLocation(program, n);
     return true;
   } catch (e) {
     console.warn(e);
@@ -189,6 +198,8 @@ export interface BeautyFrame {
   person?: TexImageSource;
   /** 把處理範圍塗色給使用者看 */
   show?: boolean;
+  /** 臉部範圍的橢圓（0–1，左上為原點）；沒有就不限制 */
+  face?: { cx: number; cy: number; rx: number; ry: number } | null;
 }
 
 /** 把 source 以 w×h 處理美肌，回傳處理後的畫布；無法處理（不支援 WebGL、跨網域圖片）時回傳原圖 */
@@ -212,6 +223,10 @@ export function applyBeauty(source: CanvasImageSource, w: number, h: number, b: 
     gl.uniform1f(uniforms.u_show, frame.show ? 1 : 0);
     gl.uniform3f(uniforms.u_center, b.skinAt?.[0] ?? 0, b.skinAt?.[1] ?? 0, b.skinAt ? 1 : 0);
     for (const k of ['texture', 'tan', 'fill', 'matte'] as const) gl.uniform1f(uniforms[`u_${k}`], (b[k] ?? 0) / 100);
+    gl.uniform1f(uniforms.u_even, (b.even ?? 0) / 100);
+    gl.uniform1f(uniforms.u_faceOn, frame.face ? 1 : 0);
+    // 貼圖上下是反的，所以 y 要翻
+    gl.uniform4f(uniforms.u_face, frame.face?.cx ?? 0.5, 1 - (frame.face?.cy ?? 0.5), frame.face?.rx ?? 1, frame.face?.ry ?? 1);
     gl.uniform1f(uniforms.u_warm, (b.warm ?? 0) / 50);
     gl.uniform1f(uniforms.u_blush, (b.blush ?? 0) / 50);
     const spots = new Float32Array(MAX_SPOTS * 3);

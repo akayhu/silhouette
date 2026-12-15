@@ -1,13 +1,13 @@
 /** 美肌的資料處理：是否開啟、膚色取樣、痘痘位置、我的美肌。純資料運算 */
 import type { BeautySpot, ClipBeauty } from './types';
 
-export const MAX_SPOTS = 16;
+export const MAX_SPOTS = 32;
 /** 0～100 的強度欄位；warm、blush 是 -50～50 */
-export const BEAUTY_AMOUNTS = ['smooth', 'whiten', 'rosy', 'texture', 'tan', 'fill', 'matte'] as const;
+export const BEAUTY_AMOUNTS = ['smooth', 'whiten', 'rosy', 'texture', 'tan', 'fill', 'matte', 'even'] as const;
 export const BEAUTY_SHIFTS = ['warm', 'blush'] as const;
 
 /** 有任何會改變畫面的設定（只勾「只修人」或只取了膚色不算） */
-export const isBeautyOn = (b?: ClipBeauty) => !!b && (['smooth', 'whiten', 'rosy', 'tan', 'fill', 'matte', 'warm', 'blush'] as const).some((k) => !!b[k]) || !!b?.spots?.length;
+export const isBeautyOn = (b?: ClipBeauty) => !!b && (['smooth', 'whiten', 'rosy', 'tan', 'fill', 'matte', 'warm', 'blush', 'even'] as const).some((k) => !!b[k]) || !!b?.spots?.length;
 
 /** 點到的顏色的色度（0～1），給膚色判斷當中心。太暗、爆掉或不像皮膚（沒有偏紅）回傳 null */
 export function skinChroma(rgb: [number, number, number]): [number, number] | null {
@@ -34,7 +34,7 @@ export function spotAt(spot: BeautySpot, t: number): { u: number; v: number } {
 
 /** 套到別的片段時只帶數值：痘痘位置和取樣的膚色是這段素材專屬的，保留目標自己的 */
 export function copyBeauty(from: ClipBeauty, to?: ClipBeauty): ClipBeauty {
-  const { spots: _spots, skinAt: _skin, ...values } = from;
+  const { spots: _spots, skinAt: _skin, faces: _faces, ...values } = from;
   return { ...values, ...(to?.spots ? { spots: to.spots } : {}), ...(to?.skinAt ? { skinAt: to.skinAt } : {}) };
 }
 

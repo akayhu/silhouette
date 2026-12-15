@@ -207,8 +207,17 @@ export interface ClipBeauty {
   fill?: number;
   /** 去油光 */
   matte?: number;
+  /** 勻膚色：把局部偏紅、偏黃的色塊拉向周圍的平均色 */
+  even?: number;
   /** 只修人像（用人物分割，背景不動） */
   person?: boolean;
+  /** 只處理臉部範圍（用瀏覽器臉部偵測的取樣），faceNeck 一併處理脖子 */
+  faceOnly?: boolean;
+  faceNeck?: boolean;
+  /** 臉部偵測的取樣（素材秒數＋臉框 0～1），只對這段素材有效 */
+  faces?: import('./beautyExtra').FaceSample[];
+  /** 強度曲線：素材秒數 → 倍數 0～1，乘在所有美肌數值上 */
+  env?: import('./beautyExtra').EnvPoint[];
   /** 點畫面取到的膚色色度（0～1 的 Cb、Cr） */
   skinAt?: [number, number];
   spots?: BeautySpot[];

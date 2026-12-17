@@ -23,6 +23,8 @@ export const TAB_KEYWORDS: Record<string, string> = {
 export const ACTIONS: Command[] = [
   { id: 'split', label: '在播放頭分割', hint: '⌘B', keywords: '分割 切開 剪開 切一刀', kind: 'action' },
   { id: 'marker', label: '加時間軸標記', hint: 'M', keywords: '標記 書籤 章節 記號', kind: 'action' },
+  { id: 'markerPrev', label: '跳到上一個標記', hint: ',', keywords: '標記 上一個 書籤 跳', kind: 'action' },
+  { id: 'markerNext', label: '跳到下一個標記', hint: '.', keywords: '標記 下一個 書籤 跳', kind: 'action' },
   { id: 'export', label: '匯出影片', hint: '', keywords: '匯出 輸出 下載 存檔 輸出影片', kind: 'action' },
   { id: 'undo', label: '復原', hint: '⌘Z', keywords: '復原 上一步 撤銷', kind: 'action' },
   { id: 'redo', label: '重做', hint: '⇧⌘Z', keywords: '重做 下一步', kind: 'action' },

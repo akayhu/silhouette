@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type ReactNode, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type ReactNode, useCallback } from 'react';
 import { AudioLines, Eye, EyeOff, Film, Flag, Maximize2, ImageIcon, Layers, Lock, LockOpen, Redo2, Smile, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut, Pause, Play, Camera, Copy, Snowflake, Magnet } from 'lucide-react';
 import type { TrimSide } from '../lib/timeline';
 import { BeatTicks } from './FadeHandles';
@@ -29,10 +29,11 @@ import { stickerDef, stickerUrl } from '../lib/stickers';
 import { useEditor, type SelItem } from './store';
 const COLLAPSED_ROW = 18;
 import { allMuted, muteItems, unmuteItems } from '../lib/trackMute';
+import { anchoredScroll, blockHeight, clampZoom, laneHeight, neighborMarker, parsePrefs, PREFS_KEY, scrollForFrac, TRACK_SIZES, viewportFrac, zoomForSpan, type TrackSize } from '../lib/timelineView';
 import { IconBtn } from './Editor';
 
 const PAD = 16;
-const GUTTER = 112;
+const GUTTER = 132;
 const SNAP_PX = 8;
 
 /** 音訊依類型分成獨立軌道：背景音樂、人聲（朗讀配音）、音效，彼此不會合併，可各自鎖定、靜音 */
@@ -109,6 +110,10 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     locked(t) ? 'bg-[repeating-linear-gradient(135deg,rgb(31_29_43/0.05)_0_6px,transparent_6px_12px)] [&>*]:opacity-55 [&>*]:cursor-not-allowed' : '';
   const { setZoom, select, live, setSelected, toggleSelect } = useEditor.getState();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [prefs0] = useState(() => { try { return parsePrefs(localStorage.getItem(PREFS_KEY)); } catch { return parsePrefs(null); } });
+  const [collapsed, setCollapsed] = useState<Set<AudioCat>>(() => new Set(prefs0.collapsed as AudioCat[]));
+  const [size, setSize] = useState<TrackSize>(prefs0.size);
+  const laneH = laneHeight(size);
   // 縮放到全部：讓整支影片剛好填滿時間軸的寬度（右邊留一點空間）
   const fitTick = useEditor((s) => s.fitTick);
   useEffect(() => {
@@ -119,6 +124,42 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     el.scrollLeft = 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitTick]);
+  // 縮放、音訊軌高度、收合的軌道：記在這台瀏覽器，重新整理後還在
+  useEffect(() => { setZoom(prefs0.zoom); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const t = window.setTimeout(() => { try { localStorage.setItem(PREFS_KEY, JSON.stringify({ zoom, size, collapsed: [...collapsed] })); } catch { /* 只記在這次 */ } }, 300);
+    return () => window.clearTimeout(t);
+  }, [zoom, size, collapsed]);
+  const [scrollX, setScrollX] = useState(0);
+  const [viewW, setViewW] = useState(0);
+  // 縮放後要把捲動位置補到哪裡（以游標或播放頭為中心）
+  const pendingScroll = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (pendingScroll.current !== null && scrollRef.current) scrollRef.current.scrollLeft = pendingScroll.current;
+    pendingScroll.current = null;
+  }, [zoom]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setViewW(el.clientWidth));
+    ro.observe(el);
+    setViewW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const zoomTo = (nz: number, anchorX: number) => {
+    const el = scrollRef.current;
+    const z = clampZoom(nz);
+    if (el) pendingScroll.current = anchoredScroll(el.scrollLeft, anchorX, zoom, z, PAD);
+    setZoom(z);
+  };
+  const zoomSpan = (seconds: number) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const z = zoomForSpan(el.clientWidth, seconds, PAD);
+    pendingScroll.current = Math.max(0, PAD + useEditor.getState().time * z - el.clientWidth / 2);
+    setZoom(z);
+  };
   const labelsRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
   const drag = useDrag();
@@ -179,7 +220,6 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
   // 同一類型裡真的重疊的片段，才會在那一軌裡再分子列
   const audioCategory = (a: AudioClip): AudioCat => audioCategoryOf(media.get(a.mediaId));
   // 收合的音訊軌只留一條細線（只是顯示，聲音照常播放）
-  const [collapsed, setCollapsed] = useState<Set<AudioCat>>(new Set());
   const audioRows = useMemo(() => {
     const byCat = new Map<AudioCat, AudioClip[]>();
     for (const a of data.audio) {
@@ -191,13 +231,13 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
       const clips = audioLanes(byCat.get(c.id)!);
       const laneCount = Math.max(1, ...clips.map((l) => l.lane + 1));
       const isCollapsed = collapsed.has(c.id);
-      const row = { ...c, clips, laneCount, top, collapsed: isCollapsed, height: isCollapsed ? COLLAPSED_ROW : laneCount * 40 };
+      const row = { ...c, clips, laneCount, top, collapsed: isCollapsed, height: isCollapsed ? COLLAPSED_ROW : laneCount * laneH };
       top += row.height;
       return row;
     });
     return { rows, totalHeight: top || 40 };
-  }, [data.audio, media, collapsed]);
-  const audioLabelRows = audioRows.rows.length ? audioRows.rows : [{ id: 'music' as AudioCat, label: '音訊', clips: [], laneCount: 1, top: 0, collapsed: false, height: 40 }];
+  }, [data.audio, media, collapsed, laneH]);
+  const audioLabelRows = audioRows.rows.length ? audioRows.rows : [{ id: 'music' as AudioCat, label: '音訊', clips: [], laneCount: 1, top: 0, collapsed: false, height: laneH }];
   // 靜音：記住靜音前各自的音量（存在專案裡），再次點擊精準還原，重新整理也不會丟
   const toggleMute = (kind: 'audio' | 'clips' | 'overlays', items: { id: string; volume: number }[]) => {
     const st = useEditor.getState();
@@ -257,8 +297,8 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
         item: { type: 'audio', id: a.id } as SelItem,
         x0: x(a.start),
         x1: x(a.start + clipLength(a)),
-        y0: MAIN_TOP + 72 + row.top + lane * 40,
-        y1: MAIN_TOP + 106 + row.top + lane * 40,
+        y0: MAIN_TOP + 72 + row.top + lane * laneH,
+        y1: MAIN_TOP + 72 + row.top + lane * laneH + blockHeight(laneH),
       })),
     ),
   ];
@@ -693,21 +733,43 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
           <span className="ml-3 hidden truncate text-xs text-ink-mute 2xl:inline">在空白處拖曳可框選多個項目，按住 Shift 點選可加選</span>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <IconBtn label="縮小" onClick={() => setZoom(zoom / 1.4)}>
+          <IconBtn label="縮小" onClick={() => zoomSpan(Math.max(1, (viewW - PAD * 2) / (zoom / 1.4)))}>
             <ZoomOut className="size-4" />
           </IconBtn>
           <input type="range" min={8} max={400} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="w-28" aria-label="時間軸縮放" />
-          <IconBtn label="放大" onClick={() => setZoom(zoom * 1.4)}>
+          <IconBtn label="放大" onClick={() => zoomSpan(Math.max(1, (viewW - PAD * 2) / (zoom * 1.4)))}>
             <ZoomIn className="size-4" />
           </IconBtn>
+          <button type="button" onClick={() => zoomSpan(10)} className="rounded-md px-1.5 py-1 text-[11px] font-bold text-ink-soft hover:bg-sunken" title="縮放到約 10 秒（以播放頭為中心）" data-testid="zoom-10s">10秒</button>
+          <button type="button" onClick={() => zoomSpan(60)} className="rounded-md px-1.5 py-1 text-[11px] font-bold text-ink-soft hover:bg-sunken" title="縮放到約 1 分鐘（以播放頭為中心）" data-testid="zoom-1m">1分</button>
+          <button
+            type="button"
+            onClick={() => setSize(TRACK_SIZES[(TRACK_SIZES.findIndex((t) => t.id === size) + 1) % TRACK_SIZES.length].id)}
+            className="rounded-md px-1.5 py-1 text-[11px] font-bold text-ink-soft hover:bg-sunken"
+            title="音訊軌高度：小／中／大（波形跟著變高）"
+            data-testid="track-size"
+          >
+            軌高{TRACK_SIZES.find((t) => t.id === size)!.label}
+          </button>
+          <MarkerNav seek={seek} />
           <IconBtn label="縮放到看得到整支影片（Shift+Z）" onClick={() => useEditor.getState().requestFit()}>
             <Maximize2 className="size-4" />
           </IconBtn>
         </div>
       </div>
+      {width > viewW * 1.3 && viewW > 0 && (
+        <Minimap
+          zoom={zoom}
+          total={width}
+          view={viewportFrac(scrollX, viewW, width)}
+          clips={placed.map((c) => ({ start: c.start, end: c.end }))}
+          markers={data.markers}
+          onFrac={(frac) => { if (scrollRef.current) scrollRef.current.scrollLeft = scrollForFrac(frac, scrollRef.current.clientWidth, width); }}
+        />
+      )}
       <div className="flex min-h-0 flex-1">
         {/* 軌道名稱：上方留時間尺的高度（時間尺固定不捲動），下面跟著軌道一起上下捲動 */}
-        <div className="flex w-[112px] shrink-0 flex-col border-r border-line bg-canvas text-[11px] font-bold text-ink-soft" style={{ width: GUTTER }}>
+        <div className="flex shrink-0 flex-col border-r border-line bg-canvas text-[11px] font-bold text-ink-soft" style={{ width: GUTTER }}>
           <div className="h-7 shrink-0 border-b border-line bg-surface" />
           <div ref={labelsRef} className="min-h-0 flex-1 overflow-hidden">
           {Array.from({ length: capLaneCount }, (_, i) => i).map((lane) => (
@@ -786,11 +848,12 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
           className="relative min-w-0 flex-1 overflow-auto"
           onScroll={(e) => {
             if (labelsRef.current) labelsRef.current.scrollTop = e.currentTarget.scrollTop;
+            setScrollX(e.currentTarget.scrollLeft);
           }}
           onWheel={(e) => {
             if (e.ctrlKey || e.metaKey) {
               e.preventDefault();
-              setZoom(zoom * (e.deltaY < 0 ? 1.1 : 0.9));
+              zoomTo(zoom * (e.deltaY < 0 ? 1.1 : 0.9), e.clientX - e.currentTarget.getBoundingClientRect().left);
             }
           }}
         >
@@ -995,8 +1058,8 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                         item={`audio:${a.id}`}
                         left={x(a.start)}
                         width={clipLength(a) * zoom}
-                        top={4 + lane * 40}
-                        height={34}
+                        top={4 + lane * laneH}
+                        height={blockHeight(laneH)}
                         selected={selIds.has(a.id)}
                         className="border-track-audio-edge bg-track-audio"
                         onDown={(e, mode) => startAudio(e, a.id, mode)}
@@ -1097,7 +1160,7 @@ function TrackLabel({
           aria-label={hidden ? `顯示：${name}` : `隱藏：${name}`}
           aria-pressed={!!hidden}
           data-testid={`hide-${track}`}
-          className={`grid size-6 shrink-0 place-items-center rounded-md transition ${hidden ? 'bg-brand-soft text-brand' : 'text-ink-mute hover:bg-sunken hover:text-ink'}`}
+          className={`grid size-5 shrink-0 place-items-center rounded-md transition ${hidden ? 'bg-brand-soft text-brand' : 'text-ink-mute hover:bg-sunken hover:text-ink'}`}
         >
           {hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
         </button>
@@ -1109,7 +1172,7 @@ function TrackLabel({
           aria-label={collapsed ? `展開：${name}` : `收合：${name}`}
           aria-pressed={!!collapsed}
           data-testid={`collapse-${track}`}
-          className="grid size-6 shrink-0 place-items-center rounded-md text-[11px] font-black text-ink-mute transition hover:bg-sunken hover:text-ink"
+          className="grid size-5 shrink-0 place-items-center rounded-md text-[11px] font-black text-ink-mute transition hover:bg-sunken hover:text-ink"
         >
           {collapsed ? '▸' : '▾'}
         </button>
@@ -1121,7 +1184,7 @@ function TrackLabel({
           aria-label={solo ? `取消獨奏：${name}` : `獨奏：${name}`}
           aria-pressed={!!solo}
           data-testid={`solo-${track}`}
-          className={`grid size-6 shrink-0 place-items-center rounded-md text-[11px] font-black transition ${solo ? 'bg-brand text-white' : 'text-ink-mute hover:bg-sunken hover:text-ink'}`}
+          className={`grid size-5 shrink-0 place-items-center rounded-md text-[11px] font-black transition ${solo ? 'bg-brand text-white' : 'text-ink-mute hover:bg-sunken hover:text-ink'}`}
         >
           獨
         </button>
@@ -1133,7 +1196,7 @@ function TrackLabel({
           title={muted ? `取消靜音：${name}` : `靜音：${name}`}
           aria-label={muted ? `取消靜音：${name}` : `靜音：${name}`}
           aria-pressed={!!muted}
-          className={`grid size-6 shrink-0 place-items-center rounded-md transition ${
+          className={`grid size-5 shrink-0 place-items-center rounded-md transition ${
             muted ? 'bg-brand-soft text-brand' : 'text-ink-mute hover:bg-sunken hover:text-ink'
           } ${locked ? 'pointer-events-none' : ''}`}
         >
@@ -1145,7 +1208,7 @@ function TrackLabel({
         title={locked ? `解鎖${name}` : `鎖定${name}`}
         aria-label={locked ? `解鎖${name}` : `鎖定${name}`}
         aria-pressed={locked}
-        className={`grid size-6 shrink-0 place-items-center rounded-md transition ${
+        className={`grid size-5 shrink-0 place-items-center rounded-md transition ${
           locked ? 'bg-brand-soft text-brand' : 'text-ink-mute hover:bg-sunken hover:text-ink'
         }`}
       >
@@ -1272,3 +1335,82 @@ function audioLanes(audio: AudioClip[]) {
     });
 }
 
+
+/** 標記：上一個／下一個、清單（點一下跳過去） */
+function MarkerNav({ seek }: { seek: (t: number) => void }) {
+  const markers = useEditor((s) => s.data.markers);
+  const [open, setOpen] = useState(false);
+  const go = (dir: 'prev' | 'next') => {
+    const m = neighborMarker(markers, useEditor.getState().time, dir);
+    if (!m) return;
+    seek(m.time);
+    useEditor.getState().select({ type: 'marker', id: m.id });
+  };
+  const sorted = [...markers].sort((a, b) => a.time - b.time);
+  return (
+    <span className="relative flex items-center">
+      <button type="button" onClick={() => go('prev')} disabled={!markers.length} title="上一個標記（,）" aria-label="上一個標記" data-testid="marker-prev" className="rounded-md px-1 py-1 text-[11px] font-bold text-ink-soft hover:bg-sunken disabled:opacity-40">◂</button>
+      <button type="button" onClick={() => setOpen((o) => !o)} title="標記清單" aria-expanded={open} data-testid="marker-list-toggle" className="flex items-center gap-0.5 rounded-md px-1 py-1 text-[11px] font-bold text-ink-soft hover:bg-sunken">
+        <Flag className="size-3.5" />
+        {markers.length}
+      </button>
+      <button type="button" onClick={() => go('next')} disabled={!markers.length} title="下一個標記（.）" aria-label="下一個標記" data-testid="marker-next" className="rounded-md px-1 py-1 text-[11px] font-bold text-ink-soft hover:bg-sunken disabled:opacity-40">▸</button>
+      {open && (
+        <div className="absolute right-0 bottom-full z-[60] mb-1 max-h-60 w-60 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-card" data-testid="marker-list">
+          {sorted.length === 0 && <p className="px-2 py-3 text-center text-xs text-ink-mute">還沒有標記，按 M 在播放頭加一個</p>}
+          {sorted.map((m) => (
+            <div key={m.id} className="flex items-center gap-1 rounded-lg hover:bg-sunken">
+              <button
+                type="button"
+                onClick={() => { seek(m.time); useEditor.getState().select({ type: 'marker', id: m.id }); setOpen(false); }}
+                className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-xs"
+              >
+                <span className="size-2 shrink-0 rounded-full" style={{ background: m.color ?? 'var(--color-brand)' }} />
+                <span className="font-mono text-ink-mute tabular-nums">{formatTime(m.time, true)}</span>
+                <span className="min-w-0 flex-1 truncate font-semibold text-ink">{m.label || '標記'}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={`刪除標記 ${m.label || ''}`}
+                title="刪除這個標記"
+                onClick={() => useEditor.getState().commit((d) => ({ ...d, markers: d.markers.filter((x) => x.id !== m.id) }))}
+                className="grid size-6 shrink-0 place-items-center rounded-md text-ink-mute hover:text-brand"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** 時間軸縮圖導覽列：整支影片的縮影，框起來的是目前看到的範圍；點或拖可以平移 */
+function Minimap({ zoom: zoomNow, total, view, clips, markers, onFrac }: { zoom: number; total: number; view: { left: number; width: number }; clips: { start: number; end: number }[]; markers: { id: string; time: number }[]; onFrac: (frac: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const frac = (e: { clientX: number }) => {
+    const r = ref.current!.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  };
+  const down = (e: RPointerEvent<HTMLDivElement>) => {
+    onFrac(frac(e));
+    const move = (ev: PointerEvent) => onFrac(frac(ev));
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  // 縮圖的橫軸是整條時間軸；時間 t 在 PAD + t*zoom 處
+  const at = (t: number) => `${((PAD + t * zoomNow) / total) * 100}%`;
+  return (
+    <div ref={ref} onPointerDown={down} data-testid="minimap" className="relative h-4 shrink-0 cursor-pointer border-b border-line bg-sunken" title="整支影片縮圖：點一下或拖曳可以快速移動">
+      {clips.map((c, i) => (
+        <div key={i} className="absolute top-1 h-2 rounded-sm bg-brand/40" style={{ left: at(c.start), width: `${((c.end - c.start) * zoomNow / total) * 100}%` }} />
+      ))}
+      {markers.map((m) => (
+        <div key={m.id} className="absolute top-0 h-full w-px bg-amber-500" style={{ left: at(m.time) }} />
+      ))}
+      <div data-testid="minimap-view" className="pointer-events-none absolute inset-y-0 rounded-sm border border-brand bg-brand/10" style={{ left: `${view.left * 100}%`, width: `${view.width * 100}%` }} />
+    </div>
+  );
+}

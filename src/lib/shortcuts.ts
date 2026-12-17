@@ -10,7 +10,7 @@ export interface Combo {
   shift?: boolean;
 }
 
-export type ActionId = 'play' | 'play2' | 'back' | 'forward' | 'split' | 'trimLeft' | 'trimRight' | 'marker' | 'setIn' | 'setOut' | 'group' | 'ungroup' | 'duplicate' | 'fit';
+export type ActionId = 'play' | 'play2' | 'back' | 'forward' | 'split' | 'trimLeft' | 'trimRight' | 'marker' | 'markerPrev' | 'markerNext' | 'setIn' | 'setOut' | 'group' | 'ungroup' | 'duplicate' | 'fit';
 
 export interface ActionDef {
   id: ActionId;
@@ -29,6 +29,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'trimLeft', label: '向左裁剪', combo: { code: 'KeyQ' }, note: '剪掉播放頭左邊' },
   { id: 'trimRight', label: '向右裁剪', combo: { code: 'KeyW' }, note: '剪掉播放頭右邊' },
   { id: 'marker', label: '加時間軸標記', combo: { code: 'KeyM' } },
+  { id: 'markerPrev', label: '跳到上一個標記', combo: { code: 'Comma' } },
+  { id: 'markerNext', label: '跳到下一個標記', combo: { code: 'Period' } },
   { id: 'setIn', label: '設入點', combo: { code: 'KeyI' }, note: '標出範圍的開頭' },
   { id: 'setOut', label: '設出點', combo: { code: 'KeyO' }, note: '標出範圍的結尾' },
   { id: 'group', label: '組成複合片段', combo: { code: 'KeyG', mod: true, shift: false } },

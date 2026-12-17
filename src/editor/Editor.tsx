@@ -51,6 +51,7 @@ import { openMixProject } from './panels/mixJob';
 import { MixPanel } from './panels/MixPanel';
 import { ExportDialog } from './ExportDialog';
 import { CommandPalette } from './CommandPalette';
+import { neighborMarker } from '../lib/timelineView';
 import type { ProjectHit } from '../lib/commands';
 import { setCaptionEdge, ShortcutsDialog } from './Shortcuts';
 import { LAYOUT_DEFAULT, Splitter, useEditorLayout } from './Splitter';
@@ -381,6 +382,15 @@ export default function Editor() {
     setSelected(all.filter((i) => !isLocked(data, trackOf(i, data))));
   }, []);
 
+  /** 跳到上一個／下一個標記 */
+  const gotoMarker = useCallback((dir: 'prev' | 'next') => {
+    const st = useEditor.getState();
+    const m = neighborMarker(st.data.markers, st.time, dir);
+    if (!m) return;
+    engineRef.current?.seek(m.time);
+    st.select({ type: 'marker', id: m.id });
+  }, []);
+
   /** 在播放頭加一個時間軸標記 */
   const addMarker = useCallback(() => {
     const { time, commit, select } = useEditor.getState();
@@ -535,6 +545,12 @@ export default function Editor() {
           case 'marker':
             addMarker();
             break;
+          case 'markerPrev':
+            gotoMarker('prev');
+            break;
+          case 'markerNext':
+            gotoMarker('next');
+            break;
           case 'setIn':
             setIn();
             break;
@@ -595,7 +611,7 @@ export default function Editor() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [loaded, togglePlay, split, trim, removeSelected, selectAll, addMarker, seek, undo, redo, copy, paste, duplicate]);
+  }, [loaded, togglePlay, split, trim, removeSelected, selectAll, addMarker, gotoMarker, seek, undo, redo, copy, paste, duplicate]);
 
   const openExport = () => {
     engineRef.current?.pause();
@@ -612,6 +628,8 @@ export default function Editor() {
     switch (cid) {
       case 'split': return split();
       case 'marker': return addMarker();
+      case 'markerPrev': return gotoMarker('prev');
+      case 'markerNext': return gotoMarker('next');
       case 'export': return st.data.duration ? openExport() : toast('時間軸還沒有內容可以匯出', 'info');
       case 'undo': return st.undo();
       case 'redo': return st.redo();

@@ -1,3 +1,4 @@
+import { detectParams, type Sensitivity } from './eraseTools';
 import type { EraseRegion } from './types';
 
 /**
@@ -32,8 +33,9 @@ export function applyErase(source: CanvasImageSource, w: number, h: number, regi
     const rh = Math.min(h - y, Math.ceil(r.h * h));
     if (rw < 2 || rh < 2) continue;
     const feather = Math.round(Math.min(rw, rh) * 0.3 * Math.min(1, Math.max(0, r.feather ?? 0)));
-    if (!feather) paint(ctx, r, x, y, rw, rh);
-    else soften(ctx, r, x, y, rw, rh, feather);
+    const alpha = r.alpha ?? 1;
+    if (!feather && r.shape !== 'ellipse' && alpha >= 1) paint(ctx, r, x, y, rw, rh);
+    else soften(ctx, r, x, y, rw, rh, feather, alpha);
   }
   return work;
 }
@@ -48,7 +50,7 @@ function paint(ctx: CanvasRenderingContext2D, r: EraseRegion, x: number, y: numb
 }
 
 /** 邊緣柔化：處理範圍往外擴 feather，用模糊過的遮罩疊回去；框內仍然完全蓋住 */
-function soften(ctx: CanvasRenderingContext2D, r: EraseRegion, x: number, y: number, w: number, h: number, feather: number) {
+function soften(ctx: CanvasRenderingContext2D, r: EraseRegion, x: number, y: number, w: number, h: number, feather: number, alpha = 1) {
   const { width, height } = ctx.canvas;
   const ox = Math.max(0, x - feather);
   const oy = Math.max(0, y - feather);
@@ -63,13 +65,20 @@ function soften(ctx: CanvasRenderingContext2D, r: EraseRegion, x: number, y: num
   mask = canvas(mask, width, height);
   const m = mask.getContext('2d')!;
   m.clearRect(0, 0, width, height);
-  m.filter = `blur(${Math.max(1, Math.round(feather / 4))}px)`;
+  m.filter = feather ? `blur(${Math.max(1, Math.round(feather / 4))}px)` : 'none';
   m.fillStyle = '#000';
-  m.fillRect(x - feather / 2, y - feather / 2, w + feather, h + feather);
+  if (r.shape === 'ellipse') {
+    m.beginPath();
+    m.ellipse(x + w / 2, y + h / 2, (w + feather) / 2, (h + feather) / 2, 0, 0, Math.PI * 2);
+    m.fill();
+  } else m.fillRect(x - feather / 2, y - feather / 2, w + feather, h + feather);
   m.filter = 'none';
   l.globalCompositeOperation = 'destination-in';
   l.drawImage(mask, 0, 0);
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, Math.max(0, alpha));
   ctx.drawImage(layer, 0, 0);
+  ctx.restore();
 }
 
 function blurRegion(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, strength: number) {
@@ -114,7 +123,7 @@ const STRONG_EDGE = 60;
  * 這些列在「有字的那幾格」裡，強邊緣密度會遠高於畫面其他地方；而每個像素不會每格都有邊緣（字一直在換），
  * 以此和固定不動的 Logo 區分。
  */
-function findSubtitleBands(freq: Float32Array, rowDens: Float32Array, W: number, H: number, S: number) {
+function findSubtitleBands(freq: Float32Array, rowDens: Float32Array, W: number, H: number, S: number, band = 3) {
   // 每一列取邊緣最多的一半畫格做平均（字幕不是每一格都有，句子之間會空白）
   const score = new Float32Array(H);
   const vals = new Float32Array(S);
@@ -126,7 +135,7 @@ function findSubtitleBands(freq: Float32Array, rowDens: Float32Array, W: number,
     score[y] = sum / (S - Math.floor(S / 2));
   }
   const ref = [...score].sort((a, b) => a - b)[Math.floor(H / 2)];
-  const thr = Math.max(0.05, ref * 3);
+  const thr = Math.max(0.05, ref * band);
   const allowed = (y: number) => y < H * 0.22 || y > H * 0.5;
 
   const bands: { y0: number; y1: number; score: number }[] = [];
@@ -198,7 +207,8 @@ function findSubtitleBands(freq: Float32Array, rowDens: Float32Array, W: number,
  * 浮水印的特徵：在整支影片中位置固定、邊緣一直存在，而背景在變動。
  * 取樣多格畫面，找「每一格都有明顯邊緣、且亮度幾乎不變」的像素，合併成框。
  */
-export async function detectWatermarks(url: string, from: number, to: number, onProgress?: (p: number) => void, signal?: AbortSignal) {
+export async function detectWatermarks(url: string, from: number, to: number, onProgress?: (p: number) => void, signal?: AbortSignal, sensitivity: Sensitivity = 'normal') {
+  const P = detectParams(sensitivity);
   /** 等影片事件；沒有回應就放棄，取消時立刻停 */
   const waitFor = (start: (done: () => void, fail: () => void) => void, message: string) =>
     new Promise<void>((res, rej) => {
@@ -273,7 +283,7 @@ export async function detectWatermarks(url: string, from: number, to: number, on
     const mean = sum[p] / SAMPLES;
     const std = Math.sqrt(Math.max(0, sumSq[p] / SAMPLES - mean * mean));
     if (std < 4) staticCount++;
-    if (minEdge[p] > 28 && minEdge[p] !== Infinity && std < 12) cand[p] = 1;
+    if (minEdge[p] > P.minEdge && minEdge[p] !== Infinity && std < P.std) cand[p] = 1;
   }
   const mostlyStatic = staticCount / n > 0.6;
 
@@ -319,14 +329,14 @@ export async function detectWatermarks(url: string, from: number, to: number, on
     boxes.push(box);
   }
 
-  const subtitles = findSubtitleBands(edgeFreq, rowDens, W, H, SAMPLES);
+  const subtitles = findSubtitleBands(edgeFreq, rowDens, W, H, SAMPLES, P.band);
   const insideBand = (b: { x0: number; y0: number; x1: number; y1: number }) =>
     subtitles.some((r) => (b.y0 + b.y1) / 2 / H > r.y && (b.y0 + b.y1) / 2 / H < r.y + r.h);
 
   const logos = boxes
     .map((b) => ({ ...b, area: (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1) }))
     .filter((b) => !insideBand(b))
-    .filter((b) => b.area > n * 0.0008 && b.area < n * 0.12 && b.hits > 12)
+    .filter((b) => b.area > n * 0.0008 && b.area < n * 0.12 && b.hits > P.hits)
     .sort((a, b) => b.hits - a.hits)
     .slice(0, 5)
     .map((b) => ({

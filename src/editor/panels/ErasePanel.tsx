@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Crop, Eye, Loader2, ScanSearch, SquareDashedMousePointer, Trash2 } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
 import { detectWatermarks } from '../../lib/erase';
-import { addRegions, cropOut, isCovered, placeName, placeOnly, PRESET_MAX, regionAt } from '../../lib/eraseTools';
+import { addRegions, checkErase, cropOut, detectedDefaults, detectWindow, isCovered, placeName, placeOnly, PRESET_MAX, regionAt, regionName, SENSITIVITY_LABELS, type Sensitivity } from '../../lib/eraseTools';
 import { formatTime, uid } from '../../lib/format';
 import { overlayTransform, transformOf } from '../../lib/timeline';
 import { canTrack } from '../../lib/trackObject';
-import { trackRegion } from '../../lib/trackErase';
+import { trackRegionRelay } from '../../lib/trackErase';
 import type { EraseMode, EraseRegion, MediaItem } from '../../lib/types';
 import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
 import { Chips, Slider } from '../Inspector';
@@ -21,7 +21,7 @@ const MODES: { id: EraseMode; label: string }[] = [
   { id: 'color', label: '色塊' },
 ];
 
-const kindName = (r: EraseRegion) => (r.kind === 'subtitle' ? '字幕帶' : r.kind === 'logo' ? 'Logo／浮水印' : '區域');
+const kindName = regionName;
 const small = 'rounded-lg border border-line px-2 py-1 text-[11px] font-bold text-ink-soft hover:bg-sunken disabled:opacity-40';
 
 export function ErasePanel({ onCompare }: { onCompare: (on: boolean) => void }) {
@@ -35,12 +35,15 @@ export function ErasePanel({ onCompare }: { onCompare: (on: boolean) => void }) 
   const job = useErase((s) => s.job);
   const found = useErase((s) => s.found);
   const isPro = user?.plan === 'pro';
+  const [sens, setSens] = useState<Sensitivity>('normal');
+  const [scope, setScope] = useState<'all' | 'near'>('all');
 
   const target = eraseTarget(data, selection, time);
   const media = target ? data.media.find((m) => m.id === target.mediaId) : undefined;
   const regions = media?.erase ?? [];
   const uses = media ? [...data.clips, ...data.overlays].filter((c) => c.mediaId === media.id).length : 0;
   const isVideo = media?.kind === 'video';
+  const issues = media ? checkErase([media], [...data.clips, ...data.overlays].map((c) => ({ mediaId: c.mediaId, in: c.in, out: c.out }))) : [];
 
   const guard = () => {
     if (!isPro) upgrade('智能全消是專業版功能。');
@@ -56,10 +59,11 @@ export function ErasePanel({ onCompare }: { onCompare: (on: boolean) => void }) 
     const { id, url } = media;
     const { item } = target;
     void runEraseJob({ kind: 'detect', mediaId: id }, async (signal, progress) => {
-      const { regions: hits, mostlyStatic } = await detectWatermarks(url, item.in, item.out, progress, signal);
+      const [from, to] = detectWindow(item.in, item.out, target.source, scope);
+      const { regions: hits, mostlyStatic } = await detectWatermarks(url, from, to, progress, signal, sens);
       signal.throwIfAborted();
       const existing = useEditor.getState().data.media.find((m) => m.id === id)?.erase ?? [];
-      const fresh = hits.filter((r) => !isCovered(r, existing)).map((r) => ({ ...r, id: uid(), mode: 'blur' as const }));
+      const fresh = hits.filter((r) => !isCovered(r, existing)).map((r) => ({ ...r, id: uid(), ...detectedDefaults(r.kind) }));
       if (!fresh.length) {
         toast(
           hits.length ? '找到的位置都已經框起來了' : mostlyStatic ? '畫面幾乎沒有變動，無法自動判斷，請改用手動框選' : '沒有偵測到固定的浮水印或字幕帶，可以改用手動框選',
@@ -113,9 +117,27 @@ export function ErasePanel({ onCompare }: { onCompare: (on: boolean) => void }) 
               <button type="button" className="font-bold text-brand hover:underline" onClick={cancelEraseJob}>取消</button>
             </div>
           ) : (
-            <Button variant="secondary" className="mt-3 w-full" onClick={detect} disabled={!!job || !isVideo}>
-              <ScanSearch className="size-4" /> 自動偵測浮水印與字幕
-            </Button>
+            <>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-xs" data-testid="detect-opts">
+                <label className="block">
+                  <span className="mb-1 block font-semibold text-ink-soft">靈敏度</span>
+                  <select data-testid="detect-sens" className="h-8 w-full rounded-lg border border-line bg-surface px-1.5" value={sens} onChange={(e) => setSens(e.target.value as Sensitivity)}>
+                    {(Object.keys(SENSITIVITY_LABELS) as Sensitivity[]).map((k) => <option key={k} value={k}>{SENSITIVITY_LABELS[k]}</option>)}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-semibold text-ink-soft">掃描範圍</span>
+                  <select data-testid="detect-scope" className="h-8 w-full rounded-lg border border-line bg-surface px-1.5" value={scope} onChange={(e) => setScope(e.target.value as 'all' | 'near')}>
+                    <option value="all">整個片段</option>
+                    <option value="near">播放頭前後 10 秒</option>
+                  </select>
+                </label>
+              </div>
+              <Button variant="secondary" className="mt-2 w-full" onClick={detect} disabled={!!job || !isVideo}>
+                <ScanSearch className="size-4" /> 自動偵測浮水印與字幕
+              </Button>
+              {sens === 'loose' && <p className="mt-1 text-[11px] text-ink-mute">寬鬆會多找到一些，也比較容易把背景誤當成浮水印，請勾選確認。</p>}
+            </>
           )}
           {found?.mediaId === media.id && (
             <div className="mt-3 rounded-2xl bg-sun/20 p-3" data-testid="erase-found">
@@ -168,6 +190,12 @@ export function ErasePanel({ onCompare }: { onCompare: (on: boolean) => void }) 
             </>
           )}
 
+          {issues.length > 0 && (
+            <ul className="mt-3 space-y-0.5 rounded-xl bg-sun/20 px-3 py-2 text-[11px] font-bold text-[#8a6100]" data-testid="erase-issues">
+              {issues.map((it, i) => <li key={i}>{it.name}：{it.reason}</li>)}
+            </ul>
+          )}
+
           <Reuse key={media.id} media={media} regions={regions} guard={guard} />
 
           <ul className="mt-4 space-y-1.5 text-[11px] leading-relaxed text-ink-soft">
@@ -211,12 +239,12 @@ function RegionCard({ region: r, index, media, target, guard, edit }: { region: 
     if (!guard()) return;
     const at = source;
     void runEraseJob({ kind: 'track', mediaId: media.id, regionId: r.id }, async (signal, progress) => {
-      const result = await trackRegion(media, r, at, item.in, item.out, progress, signal);
+      const result = await trackRegionRelay(media, r, at, item.in, item.out, progress, signal);
       signal.throwIfAborted();
       // 追蹤期間框被改過就不套用
       const now = useEditor.getState().data.media.find((m) => m.id === media.id)?.erase?.find((x) => x.id === r.id);
       if (!now || JSON.stringify(now) !== JSON.stringify(r)) return toast('追蹤期間這個框改過了，請再按一次', 'info');
-      updateErase(media.id, (rs) => rs.map((x) => (x.id === r.id ? { ...x, track: result.track } : x)));
+      updateErase(media.id, (rs) => rs.map((x) => (x.id === r.id ? { ...x, track: result.track, lost: result.lost.length ? result.lost : undefined } : x)));
       if (result.lost.length) toast(`在 ${result.lost.map(shown).join('、')} 附近跟丟了，之後框停在原地，請檢查`, 'info');
       else toast(`已跟著移動（${shown(result.from)}–${shown(result.to)}）`, 'success');
     }, (message) => toast(message, 'error'));
@@ -254,11 +282,21 @@ function RegionCard({ region: r, index, media, target, guard, edit }: { region: 
         </button>
       </div>
       <Chips options={MODES} value={mode} onChange={(next) => edit(r, { mode: next })} />
+      <div className="mt-2 flex items-center gap-2 text-xs">
+        <input aria-label={`框 ${index + 1} 的名字`} data-testid="erase-label" className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-xs" placeholder="取個名字（選填）" maxLength={20} defaultValue={r.label ?? ''} onBlur={(e) => { const v = e.target.value.trim(); if (v !== (r.label ?? '')) edit(r, { label: v || undefined }); }} />
+        <label className="flex shrink-0 items-center gap-1 font-semibold text-ink-soft">
+          <input type="checkbox" className="accent-brand" data-testid="erase-off" checked={!!r.off} onChange={(e) => edit(r, { off: e.target.checked || undefined })} /> 暫時不蓋
+        </label>
+      </div>
       <details className="mt-2">
         <summary className="cursor-pointer text-[11px] font-bold text-brand">
           更多設定{timed ? '・限時' : ''}{r.track ? '・跟隨中' : ''}
         </summary>
         <div className="mt-2 space-y-3">
+          <div>
+            <div className="mb-1 text-xs font-semibold text-ink-soft">形狀</div>
+            <Chips options={[{ id: 'rect', label: '矩形' }, { id: 'ellipse', label: '橢圓' }]} value={r.shape ?? 'rect'} onChange={(shape) => edit(r, { shape: shape === 'rect' ? undefined : shape })} />
+          </div>
           {mode === 'color' ? (
             <label className="flex items-center gap-2 text-xs font-semibold text-ink-soft">
               顏色
@@ -280,6 +318,9 @@ function RegionCard({ region: r, index, media, target, guard, edit }: { region: 
               </div>
             </div>
           )}
+          {timed && (
+            <Slider label="出現與消失的漸變" value={r.fade ?? 0} min={0} max={2} step={0.1} format={(v) => (v ? `${v.toFixed(1)} 秒` : '直接出現')} onStart={history} onChange={(fade) => slide({ fade: fade || undefined })} />
+          )}
           {media.kind === 'video' && (
             <div>
               <div className="mb-1 text-xs font-semibold text-ink-soft">跟著移動</div>
@@ -293,10 +334,18 @@ function RegionCard({ region: r, index, media, target, guard, edit }: { region: 
                   <button type="button" className={small} disabled={!!job || !canTrack(media)} onClick={follow}>
                     {r.track ? '從播放頭重新追蹤' : '開始追蹤'}
                   </button>
-                  {r.track && <button type="button" className={small} onClick={() => edit(r, { ...(regionAt(r, source) ?? r), track: undefined })}>停止跟隨</button>}
+                  {r.track && <button type="button" className={small} onClick={() => edit(r, { ...(regionAt(r, source) ?? r), track: undefined, lost: undefined })}>停止跟隨</button>}
                 </div>
               )}
-              <p className="mt-1 text-[11px] text-ink-mute">先暫停在看得清楚的那一格、把框對準，再按追蹤；前後各最多 15 秒。</p>
+              {!!r.lost?.length && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-testid="erase-lost">
+                  <span className="text-[11px] font-bold text-coral">跟丟的地方：</span>
+                  {r.lost.slice(0, 6).map((t) => (
+                    <button key={t} type="button" className={small} onClick={() => useEditor.getState().setTime(item.start + (Math.min(item.out, Math.max(item.in, t)) - item.in) / item.speed)}>{shown(t)}</button>
+                  ))}
+                </div>
+              )}
+              <p className="mt-1 text-[11px] text-ink-mute">先暫停在看得清楚的那一格、把框對準，再按追蹤；會一路接力追到片段頭尾（前後各最多約 90 秒），跟丟就停。</p>
             </div>
           )}
           {crop && (

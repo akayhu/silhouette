@@ -3,7 +3,7 @@ import { Check, X } from 'lucide-react';
 import { drawnRect } from '../lib/engine';
 import { uid } from '../lib/format';
 import { clipAt, layoutMain, overlayTransform, transformOf } from '../lib/timeline';
-import { moveRegion, regionAt } from '../lib/eraseTools';
+import { moveRegion, nudgeRegion, regionAt, regionName } from '../lib/eraseTools';
 import { poseAt } from '../lib/pose';
 import { toggleFound, useErase } from './panels/eraseJob';
 import type { EraseRegion, ProjectData } from '../lib/types';
@@ -144,11 +144,21 @@ export function EraseOverlay({ canvasW, canvasH, cssW }: { canvasW: number; canv
             key={r.id}
             data-testid="erase-box"
             // 這一刻沒出現的框畫成淡虛線
-            className={`group absolute cursor-move rounded-sm border-2 border-coral ${regionAt(r, target.source) ? 'bg-coral/15' : 'border-dashed opacity-50'}`}
+            tabIndex={0}
+            aria-label={`框 ${i + 1}：${regionName(r)}，方向鍵微調，Shift 加大幅度，Alt 改大小`}
+            className={`group absolute cursor-move border-2 border-coral outline-none focus-visible:ring-2 focus-visible:ring-white ${r.shape === 'ellipse' ? 'rounded-[50%]' : 'rounded-sm'} ${regionAt(r, target.source) && !r.off ? 'bg-coral/15' : 'border-dashed opacity-50'}`}
             style={box(mirror(regionAt(r, target.source) ?? r))}
             onPointerDown={(e) => startEdit(e, r, 'move')}
+            onKeyDown={(e) => {
+              const d = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
+              if (!d) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const flip = !e.altKey;
+              updateErase(mediaId, (rs) => rs.map((x) => (x.id === r.id ? nudgeRegion(x, flip && tf.flipX ? -d[0] : d[0], flip && tf.flipY ? -d[1] : d[1], e.shiftKey ? 0.01 : 0.002, e.altKey) : x)));
+            }}
           >
-            <span className="absolute -top-5 left-0 rounded bg-coral px-1 text-[10px] font-bold text-white">{i + 1}</span>
+            <span className="absolute -top-5 left-0 whitespace-nowrap rounded bg-coral px-1 text-[10px] font-bold text-white">{i + 1}{r.label ? `・${r.label}` : ''}{r.off ? '（關閉）' : ''}</span>
             <button
               className="absolute -top-2.5 -right-2.5 grid size-5 place-items-center rounded-full bg-white text-ink shadow-card hover:bg-red-50 hover:text-red-600"
               onPointerDown={(e) => e.stopPropagation()}

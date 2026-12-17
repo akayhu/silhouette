@@ -19,6 +19,7 @@ import { useEditor } from './store';
 import { snapshotNow } from './snapshot';
 import { trimToRange } from '../lib/range';
 import { checkCaptions, summarizeIssues } from '../lib/captionCheck';
+import { checkErase } from '../lib/eraseTools';
 import { fixCaptionIssues } from './panels/CaptionCheck';
 import { ensureUnlocked } from './locks';
 
@@ -282,6 +283,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const codecUsed: ExportCodec = !realtimeOnly && codecs.includes(codec) ? codec : 'avc';
   // 匯出前的字幕檢查：匯出後才發現字幕讀不完或疊在一起就要重來
   const captionIssues = useMemo(() => checkCaptions(data.captions, data.aspect), [data.captions, data.aspect]);
+  // 智能全消的框：追蹤跟丟、跑出畫面、關閉中這些匯出後才發現就要重來
+  const eraseIssues = useMemo(() => checkErase(data.media, [...data.clips, ...data.overlays].map((c) => ({ mediaId: c.mediaId, in: c.in, out: c.out }))), [data.media, data.clips, data.overlays]);
   // 匯出前的整體混音音量檢查：口白、配樂、音效個別調好音量，疊在一起之後可能還是太小聲或太吵
   const [mixLoudness, setMixLoudness] = useState<MixLoudnessResult | null>(null);
   useEffect(() => {
@@ -596,6 +599,18 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <p role="alert" className="mt-2 text-sm text-red-600">此瀏覽器不支援匯出，請更換最新版 Chrome、Edge 或 Safari。</p>
           ) : (
             <p className="mt-3 text-xs text-ink-mute">檢查匯出方式…</p>
+          )}
+          {eraseIssues.length > 0 && (
+            <div className="mt-3 flex items-start gap-2 rounded-xl border border-line px-3 py-2" data-testid="erase-export-check">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-brand" />
+              <div className="min-w-0 flex-1 text-xs">
+                <div className="font-bold">智能全消有 {eraseIssues.length} 處要注意</div>
+                <ul className="mt-0.5 space-y-0.5 text-ink-mute">
+                  {eraseIssues.slice(0, 4).map((it, i) => <li key={i}>{it.name}：{it.reason}</li>)}
+                  {eraseIssues.length > 4 && <li>還有 {eraseIssues.length - 4} 處，到「智能全消」面板看</li>}
+                </ul>
+              </div>
+            </div>
           )}
           {captionIssues.length > 0 && (
             <div className="mt-3 flex items-start gap-2 rounded-xl border border-line px-3 py-2">

@@ -122,6 +122,18 @@ export interface EraseRegion {
   to?: number;
   /** 跟著物體移動：各素材時間的框左上角位置 */
   track?: { t: number; x: number; y: number }[];
+  /** 形狀：預設矩形；橢圓比較貼臉和圓形 Logo */
+  shape?: 'rect' | 'ellipse';
+  /** 暫時關閉：預覽和匯出都不蓋，框還留著 */
+  off?: boolean;
+  /** 自己取的名字，框多的時候好找 */
+  label?: string;
+  /** 出現和消失時漸變的秒數（0～2），沒有就是直接出現 */
+  fade?: number;
+  /** 追蹤時跟丟的素材時間（秒），給匯出前檢查和重新對準用 */
+  lost?: number[];
+  /** 這一刻的處理強度 0～1（只在計算時帶上，不存檔） */
+  alpha?: number;
 }
 
 /** 主軌（影片／圖片）採磁吸排列，start 由前面片段的長度推算 */

@@ -20,7 +20,118 @@ export function regionAt(r: EraseRegion, t: number): EraseRegion | null {
   return { ...r, x: clamp(a.x + (b.x - a.x) * k, 0, 1 - r.w), y: clamp(a.y + (b.y - a.y) * k, 0, 1 - r.h) };
 }
 
-export const activeErase = (regions: EraseRegion[] | undefined, t: number): EraseRegion[] => (regions ?? []).flatMap((r) => regionAt(r, t) ?? []);
+/** 漸入漸出：離出現／消失的時間點越近越淡（fade 秒內由 0 升到 1）；沒設漸變或沒有時間範圍就是 1 */
+export function eraseAlpha(r: Pick<EraseRegion, 'from' | 'to' | 'fade'>, t: number): number {
+  const f = r.fade ?? 0;
+  if (f <= 0) return 1;
+  let a = 1;
+  if (r.from !== undefined) a = Math.min(a, (t - r.from) / f);
+  if (r.to !== undefined) a = Math.min(a, (r.to - t) / f);
+  return clamp(a, 0, 1);
+}
+
+/** 這一刻要蓋的框：關閉的不算，漸變中的帶上 alpha */
+export const activeErase = (regions: EraseRegion[] | undefined, t: number): EraseRegion[] =>
+  (regions ?? []).flatMap((r) => {
+    if (r.off) return [];
+    const at = regionAt(r, t);
+    if (!at) return [];
+    const alpha = eraseAlpha(r, t);
+    return alpha < 1 ? { ...at, alpha } : at;
+  });
+
+/** 自動偵測到的框預設怎麼蓋：字幕帶面積大，色塊比模糊乾淨；Logo 用模糊 */
+export const detectedDefaults = (kind: EraseRegion['kind']): Pick<EraseRegion, 'mode' | 'color'> => (kind === 'subtitle' ? { mode: 'color', color: '#000000' } : { mode: 'blur' });
+
+/** 方向鍵微調：dx、dy 是 -1／0／1，step 是畫面比例；resize 時改大小而不是位置。有追蹤路徑的整條一起移 */
+export function nudgeRegion(r: EraseRegion, dx: number, dy: number, step: number, resize = false): EraseRegion {
+  if (!resize) return moveRegion(r, dx * step, dy * step);
+  const w = clamp(r.w + dx * step, 0.01, 1 - r.x);
+  const h = clamp(r.h + dy * step, 0.01, 1 - r.y);
+  return { ...r, w, h };
+}
+
+/** 框的名字：自己取的優先，沒有就是類型 */
+export const regionName = (r: EraseRegion) => r.label?.trim() || (r.kind === 'subtitle' ? '字幕帶' : r.kind === 'logo' ? 'Logo／浮水印' : '區域');
+
+// ---------- 自動偵測的靈敏度 ----------
+export type Sensitivity = 'loose' | 'normal' | 'strict';
+export const SENSITIVITY_LABELS: Record<Sensitivity, string> = { loose: '寬鬆', normal: '標準', strict: '嚴格' };
+/** 寬鬆會多找到一些（也多一些誤判），嚴格只留很確定的 */
+export const detectParams = (s: Sensitivity) => ({ normal: { minEdge: 28, std: 12, hits: 12, band: 3 }, loose: { minEdge: 20, std: 16, hits: 8, band: 2.2 }, strict: { minEdge: 36, std: 9, hits: 18, band: 4 } })[s];
+
+/** 偵測範圍：整個片段，或只掃播放頭前後各 seconds 秒（長片段比較快） */
+export function detectWindow(inT: number, outT: number, at: number, scope: 'all' | 'near', seconds = 10): [number, number] {
+  if (scope === 'all') return [inT, outT];
+  const a = clamp(at - seconds, inT, outT);
+  const b = clamp(at + seconds, inT, outT);
+  return b - a < 1 ? [inT, outT] : [a, b];
+}
+
+// ---------- 追蹤接力 ----------
+export interface TrackPt { t: number; x: number; y: number }
+export interface TrackLeg { track: TrackPt[]; lost: number[]; from: number; to: number }
+type Leg = (pos: { x: number; y: number }, at: number, dir: 'both' | 'forward' | 'backward') => Promise<TrackLeg>;
+
+/**
+ * 長片段接力追蹤：一次最多追前後各 15 秒，沒跟丟又還沒到頭，就從最後一點接著再追，往前往後各最多 rounds 輪。
+ * 跟丟（或到頭）就停；回傳合併後的路徑和所有跟丟的時間
+ */
+export async function relayTrack(leg: Leg, start: { x: number; y: number }, at: number, lo: number, hi: number, rounds = 6, onRound?: (n: number) => void) {
+  const first = await leg(start, at, 'both');
+  let pts = [...first.track];
+  const lost = [...first.lost];
+  let from = first.from;
+  let to = first.to;
+  let fwdLost = first.lost.some((t) => t > at + 1e-6);
+  let backLost = first.lost.some((t) => t < at - 1e-6);
+  for (let n = 1; n <= rounds && !fwdLost && to < hi - 0.2; n++) {
+    onRound?.(n);
+    const last = pts.reduce((best, p) => (p.t <= to + 1e-6 && p.t > best.t ? p : best), pts[0]);
+    const res = await leg({ x: last.x, y: last.y }, to, 'forward');
+    const fresh = res.track.filter((p) => p.t > to + 1e-6);
+    if (!fresh.length) break;
+    pts = [...pts, ...fresh];
+    const l = res.lost.filter((t) => t > to);
+    lost.push(...l);
+    fwdLost = l.length > 0;
+    to = res.to;
+  }
+  for (let n = 1; n <= rounds && !backLost && from > lo + 0.2; n++) {
+    onRound?.(n);
+    const first0 = pts.reduce((best, p) => (p.t >= from - 1e-6 && p.t < best.t ? p : best), pts[pts.length - 1]);
+    const res = await leg({ x: first0.x, y: first0.y }, from, 'backward');
+    const fresh = res.track.filter((p) => p.t < from - 1e-6);
+    if (!fresh.length) break;
+    pts = [...fresh, ...pts];
+    const l = res.lost.filter((t) => t < from);
+    lost.push(...l);
+    backLost = l.length > 0;
+    from = res.from;
+  }
+  pts.sort((a, b) => a.t - b.t);
+  return { track: pts, lost: [...new Set(lost.map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b), from, to };
+}
+
+// ---------- 匯出前檢查 ----------
+export interface EraseIssue { mediaId: string; regionId: string; name: string; reason: string }
+/** 檢查每個框：追蹤跟丟過、跑出畫面、出現時間不在用到的素材範圍裡、暫時關閉中。uses 是各片段用到的素材範圍（素材秒數） */
+export function checkErase(media: { id: string; name: string; erase?: EraseRegion[] }[], uses: { mediaId: string; in: number; out: number }[]): EraseIssue[] {
+  const out: EraseIssue[] = [];
+  for (const m of media) {
+    const mine = uses.filter((u) => u.mediaId === m.id);
+    if (!mine.length) continue;
+    for (const r of m.erase ?? []) {
+      const add = (reason: string) => out.push({ mediaId: m.id, regionId: r.id, name: `${m.name}・${regionName(r)}`, reason });
+      if (r.off) add('暫時關閉中，匯出時不會蓋');
+      if (r.lost?.length && r.track?.length) add('追蹤時跟丟過，匯出後請看一遍');
+      if (r.w < 0.01 || r.h < 0.01 || r.x < -0.002 || r.y < -0.002 || r.x + r.w > 1.002 || r.y + r.h > 1.002) add('框超出畫面或太小');
+      const never = mine.every((u) => (r.from !== undefined && r.from >= u.out) || (r.to !== undefined && r.to <= u.in));
+      if (never) add('出現時間不在這支素材用到的範圍內，不會蓋到任何東西');
+    }
+  }
+  return out;
+}
 
 /** 拖動框：有追蹤路徑的話整條路徑一起平移 */
 export function moveRegion(r: EraseRegion, du: number, dv: number): EraseRegion {
@@ -76,7 +187,7 @@ export function cropOut(r: Box, crop: ClipCrop = { l: 0, t: 0, r: 0, b: 0 }): Cl
 }
 
 /** 拿掉時間與追蹤路徑，只留位置和樣式（套到別的素材、存成常用位置用） */
-export const placeOnly = ({ from: _f, to: _t, track: _k, ...r }: EraseRegion): EraseRegion => r;
+export const placeOnly = ({ from: _f, to: _t, track: _k, lost: _l, alpha: _a, fade: _d, ...r }: EraseRegion): EraseRegion => r;
 
 /** 把一組框加到別的素材上；已經蓋住的位置不重複加 */
 export function addRegions(existing: EraseRegion[], incoming: EraseRegion[], id: () => string): EraseRegion[] {

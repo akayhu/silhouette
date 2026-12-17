@@ -181,6 +181,46 @@ export class Engine {
     return this.solo === null || this.solo === key ? 1 : 0;
   }
 
+  /** 預覽音量表：把所有聲音接到一個雙聲道分析器（只在預覽用，不影響聲音和匯出） */
+  private meter?: { input: GainNode; l: AnalyserNode; r: AnalyserNode; buf: Float32Array<ArrayBuffer> };
+  private meterBus(): GainNode {
+    if (!this.meter) {
+      const input = this.audioCtx.createGain();
+      input.channelCount = 2;
+      input.channelCountMode = 'explicit';
+      input.channelInterpretation = 'speakers';
+      const split = this.audioCtx.createChannelSplitter(2);
+      const l = this.audioCtx.createAnalyser();
+      const r = this.audioCtx.createAnalyser();
+      l.fftSize = r.fftSize = 1024;
+      input.connect(split);
+      split.connect(l, 0);
+      split.connect(r, 1);
+      this.meter = { input, l, r, buf: new Float32Array(l.fftSize) };
+    }
+    return this.meter.input;
+  }
+  /** 左右聲道目前的峰值（0–1，線性）；沒在播就是 0 */
+  getLevels(): [number, number] {
+    const m = this.meter;
+    if (!m || !this.playing) return [0, 0];
+    const peak = (a: AnalyserNode) => {
+      a.getFloatTimeDomainData(m.buf);
+      let p = 0;
+      for (let i = 0; i < m.buf.length; i++) p = Math.max(p, Math.abs(m.buf[i]));
+      return p;
+    };
+    return [peak(m.l), peak(m.r)];
+  }
+
+  /** 預覽時暫時不畫字幕（看底下的畫面）；只影響預覽 */
+  private hideCaptions = false;
+  setHideCaptions(on: boolean) {
+    if (this.offline) return;
+    this.hideCaptions = on;
+    if (!this.playing) this.render();
+  }
+
   setBypassErase(on: boolean) {
     this.bypassErase = on;
     if (!this.playing) this.render();
@@ -307,7 +347,10 @@ export class Engine {
     const source = this.audioCtx.createMediaElementSource(el);
     source.connect(gain);
     gain.connect(this.recordDest);
-    if (this.opts.speakers) gain.connect(this.audioCtx.destination);
+    if (this.opts.speakers) {
+      gain.connect(this.audioCtx.destination);
+      gain.connect(this.meterBus());
+    }
     const node: MediaNode = { el, gain };
     if (withDenoise) {
       // 聲音依序經過：降噪 → 變聲 → 音量
@@ -744,7 +787,7 @@ export class Engine {
       ctx.restore();
     }
 
-    const activeCaptions = hidden.caption ? [] : this.data.captions.filter((c) => this.time >= c.start && this.time < c.end);
+    const activeCaptions = hidden.caption || (this.hideCaptions && !this.offline) ? [] : this.data.captions.filter((c) => this.time >= c.start && this.time < c.end);
     const yOffsets = activeCaptions.length > 1 ? resolveCaptionOverlap(activeCaptions, W, H) : null;
     for (const c of activeCaptions) {
       drawCaption(ctx, c, this.time, W, H, this.playing || this.offline, yOffsets?.get(c.id) ?? 0);

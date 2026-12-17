@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { BarChart3, Grid3x3, Loader2, Maximize2, Pause, Play, SeparatorHorizontal, SeparatorVertical, SkipBack, ZoomIn, ZoomOut } from 'lucide-react';
+import { BarChart3, Grid3x3, Loader2, Maximize2, Pause, Play, SeparatorHorizontal, SeparatorVertical, SkipBack, StepBack, StepForward, ZoomIn, ZoomOut } from 'lucide-react';
 import { formatTime } from '../lib/format';
 import { captionLocked, clipAt, layoutMain, overlayEnd, overlayTransform, transformOf } from '../lib/timeline';
 import { CenterLine, GuidesOverlay, usePreviewGuides } from './PreviewGuides';
@@ -21,6 +21,8 @@ import type { ClipBeauty } from '../lib/types';
 import { IconBtn } from './Editor';
 import { nextSide, PREVIEW_SIDES, usePreviewQuality } from './previewQuality';
 import { ScopesPanel } from './ScopesPanel';
+import { LevelMeter, ProgressBar, ViewMenu } from './PreviewExtras';
+import { bgColor, PREVIEW_PREFS_KEY, parsePreviewPrefs, screenshotName, stepFrame, zoneRects, type PreviewPrefs } from '../lib/previewView';
 
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 3;
@@ -33,7 +35,9 @@ export function Preview({
   seek,
   loading,
   sourcePointAt,
+  getLevels,
 }: {
+  getLevels: () => [number, number];
   width: number;
   canvasRef: RefObject<HTMLCanvasElement | null>;
   togglePlay: () => void;
@@ -53,6 +57,36 @@ export function Preview({
   const [box, setBox] = useState({ w: 0, h: 0 });
   // 預覽縮放：只放大／縮小畫面方便檢視，不影響實際匯出
   const [zoom, setZoom] = useState(1);
+  // 檢視偏好（安全區平台、背景、音量表）記在這台瀏覽器
+  const [prefs, setPrefs] = useState<PreviewPrefs>(() => { try { return parsePreviewPrefs(localStorage.getItem(PREVIEW_PREFS_KEY)); } catch { return parsePreviewPrefs(null); } });
+  useEffect(() => { try { localStorage.setItem(PREVIEW_PREFS_KEY, JSON.stringify(prefs)); } catch { /* 只記在這次 */ } }, [prefs]);
+  const hideCaptions = useEditor((s) => s.hideCaptions);
+  const projectName = useEditor((s) => s.name);
+  // 全螢幕：放大的是整個預覽區（含進度條和播放鍵），不只是畫布
+  const [fs, setFs] = useState(false);
+  useEffect(() => {
+    const on = () => { setFs(document.fullscreenElement === stageRef.current); setZoom(1); };
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  }, []);
+  const toggleFs = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void stageRef.current?.requestFullscreen?.(); };
+  const shot = (then: (blob: Blob) => void) => {
+    const c = canvasRef.current;
+    if (!c) return;
+    c.toBlob((b) => (b ? then(b) : toast('截圖失敗', 'error')), 'image/png');
+  };
+  const saveShot = () => shot((b) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = screenshotName(projectName, useEditor.getState().time);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('已存成圖片', 'success');
+  });
+  const copyShot = () => shot((b) => {
+    navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]).then(() => toast('已複製畫面，可以直接貼上', 'success'), () => toast('這個瀏覽器不讓複製圖片，請改用「存成圖片」', 'error'));
+  });
+  const zones = zoneRects(prefs.platform, aspect);
   const quality = usePreviewQuality((q) => q.side);
   const setQuality = usePreviewQuality((q) => q.set);
   const onStageWheel = (e: React.WheelEvent) => {
@@ -333,6 +367,7 @@ export function Preview({
           </button>
         </div>
         <div className="flex items-center gap-1" role="group" aria-label="預覽輔助線">
+          <ViewMenu platform={prefs.platform} onPlatform={(platform) => setPrefs((p) => ({ ...p, platform }))} bg={prefs.bg} onBg={(bg) => setPrefs((p) => ({ ...p, bg }))} meter={prefs.meter} onMeter={(meter) => setPrefs((p) => ({ ...p, meter }))} hideCaptions={hideCaptions} onHideCaptions={(on) => useEditor.getState().setHideCaptions(on)} onSave={saveShot} onCopy={copyShot} />
           {[
             { on: showGuides, set: setShowGuides, label: '參考線', title: '顯示短影音安全框', Icon: Grid3x3 },
             { on: showVertical, set: setShowVertical, label: '垂直線', title: '顯示畫面正中央的垂直線', Icon: SeparatorVertical },
@@ -353,8 +388,19 @@ export function Preview({
           ))}
         </div>
       </div>
-      <div ref={stageRef} className="relative m-4 mt-2 mb-2 flex-1 overflow-auto" onWheel={onStageWheel}>
+      <div ref={stageRef} className={`relative flex-1 overflow-auto ${fs ? 'm-0' : 'm-4 mt-2 mb-2'}`} style={{ background: fs ? bgColor(prefs.bg) ?? '#000' : bgColor(prefs.bg) }} onWheel={onStageWheel} data-testid="preview-stage">
         {showScopes && <ScopesPanel canvasRef={canvasRef} />}
+        {fs && (
+          <div className="fixed inset-x-0 bottom-0 z-50 flex items-center gap-3 bg-black/70 px-4 py-2 text-white" data-testid="fs-controls">
+            <button onClick={togglePlay} className="grid size-9 shrink-0 place-items-center rounded-full bg-white/20 hover:bg-white/30" aria-label={playing ? '暫停' : '播放'}>
+              {playing ? <Pause className="size-4" fill="currentColor" /> : <Play className="ml-0.5 size-4" fill="currentColor" />}
+            </button>
+            <span className="font-mono text-xs tabular-nums">{formatTime(time, true)}</span>
+            <input type="range" min={0} max={Math.max(0.01, duration)} step={0.01} value={Math.min(time, duration)} onChange={(e) => seek(Number(e.target.value))} aria-label="全螢幕進度" className="min-w-0 flex-1 cursor-pointer" />
+            <span className="font-mono text-xs tabular-nums opacity-70">{formatTime(duration, true)}</span>
+            <button onClick={toggleFs} className="shrink-0 rounded-md bg-white/20 px-2 py-1 text-xs font-bold hover:bg-white/30" data-testid="fs-exit">離開全螢幕</button>
+          </div>
+        )}
         <div
           className="flex items-center justify-center"
           // 縮放超過容器時，這層要跟著畫面一樣大，置中才不會把超出的部分卡住、滾不到
@@ -367,7 +413,7 @@ export function Preview({
             title={zoom !== 1 ? '按住 ⌘／Ctrl 滾動可縮放；雙擊還原' : '按住 ⌘／Ctrl 滾動可縮放預覽'}
           >
             <canvas ref={canvasRef} className={`block h-full w-full touch-none ${picking ? 'cursor-crosshair' : 'cursor-move'}`} onPointerDown={dragFrame} />
-            {showGuides && <GuidesOverlay />}
+            {showGuides && <GuidesOverlay zones={zones} />}
             {showVertical && <CenterLine axis="vertical" />}
             {showHorizontal && <CenterLine axis="horizontal" />}
             <EraseOverlay canvasW={canvasRef.current?.width ?? 0} canvasH={canvasRef.current?.height ?? 0} cssW={size.width} />
@@ -390,16 +436,35 @@ export function Preview({
           </div>
         </div>
       </div>
+      <ProgressBar time={time} duration={duration} seek={seek} />
+      {prefs.meter && <LevelMeter getLevels={getLevels} active={playing} />}
       <div className="flex items-center justify-center gap-3 pb-3">
         <span className="w-20 text-right font-mono text-xs font-semibold text-ink tabular-nums">{formatTime(time, true)}</span>
         <button onClick={() => seek(0)} className="grid size-8 place-items-center rounded-full text-ink-soft hover:bg-surface" aria-label="回到開頭">
           <SkipBack className="size-4" />
         </button>
+        <button onClick={() => seek(stepFrame(useEditor.getState().time, -1, 30, duration))} className="grid size-8 place-items-center rounded-full text-ink-soft hover:bg-surface" aria-label="上一格" title="往前一格（1/30 秒）" data-testid="frame-prev">
+          <StepBack className="size-4" />
+        </button>
         <button onClick={togglePlay} className="grid size-11 place-items-center rounded-full bg-brand text-white transition hover:bg-brand-hover active:scale-95" aria-label={playing ? '暫停' : '播放'}>
           {playing ? <Pause className="size-5" fill="currentColor" /> : <Play className="ml-0.5 size-5" fill="currentColor" />}
         </button>
+        <button onClick={() => seek(stepFrame(useEditor.getState().time, 1, 30, duration))} className="grid size-8 place-items-center rounded-full text-ink-soft hover:bg-surface" aria-label="下一格" title="往後一格（1/30 秒）" data-testid="frame-next">
+          <StepForward className="size-4" />
+        </button>
         <button
-          onClick={() => canvasRef.current?.requestFullscreen?.()}
+          onPointerDown={() => useEditor.getState().setLook({ lookView: 'before', compare: 'all' })}
+          onPointerUp={() => useEditor.getState().setLook({ lookView: 'after' })}
+          onPointerLeave={() => useEditor.getState().lookView === 'before' && useEditor.getState().setLook({ lookView: 'after' })}
+          className="h-8 rounded-full px-2 text-[11px] font-bold text-ink-soft select-none hover:bg-surface active:bg-brand-soft active:text-brand"
+          title="按住：看沒有濾鏡、美肌、特效的原始畫面；放開回到成品"
+          aria-label="按住看原始畫面"
+          data-testid="hold-compare"
+        >
+          按住看原始
+        </button>
+        <button
+          onClick={toggleFs}
           className="grid size-8 place-items-center rounded-full text-ink-soft hover:bg-surface"
           aria-label="全螢幕"
         >

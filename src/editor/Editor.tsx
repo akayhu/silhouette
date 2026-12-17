@@ -234,14 +234,17 @@ export default function Editor() {
   // 預覽播放速度與獨奏：只影響預覽。換專案時回到 1× 和不獨奏
   const previewRate = useEditor((s) => s.previewRate);
   const solo = useEditor((s) => s.solo);
+  const hideCaptions = useEditor((s) => s.hideCaptions);
   useEffect(() => {
     useEditor.getState().setPreviewRate(1);
     useEditor.getState().setSolo(null);
+    useEditor.getState().setHideCaptions(false);
   }, [id]);
   useEffect(() => {
     engineRef.current?.setPreviewRate(previewRate);
     engineRef.current?.setSolo(solo);
-  }, [previewRate, solo, loaded, id, persistence.generation, layout.mode]);
+    engineRef.current?.setHideCaptions(hideCaptions);
+  }, [previewRate, solo, hideCaptions, loaded, id, persistence.generation, layout.mode]);
 
   useEffect(() => {
     if (loaded) setGuide(guideEnabled() && useEditor.getState().data.clips.length === 0);
@@ -287,6 +290,7 @@ export default function Editor() {
   }, [exporting]);
 
   const seek = useCallback((t: number) => engineRef.current?.seek(t), []);
+  const getLevels = useCallback((): [number, number] => engineRef.current?.getLevels() ?? [0, 0], []);
   // 屬性面板裡的小工具（例如波形放大）請編輯器移動播放頭
   useEffect(() => {
     const onSeek = (e: Event) => {
@@ -756,7 +760,7 @@ export default function Editor() {
       onReset={() => setLayout({ preview: LAYOUT_DEFAULT().preview })}
     />
   );
-  const previewPanel = <Preview width={layout.preview} sourcePointAt={sourcePointAt} canvasRef={canvasRef} togglePlay={togglePlay} seek={seek} loading={!loaded} />;
+  const previewPanel = <Preview getLevels={getLevels} width={layout.preview} sourcePointAt={sourcePointAt} canvasRef={canvasRef} togglePlay={togglePlay} seek={seek} loading={!loaded} />;
   const timelineSplit = (
     <Splitter
       direction="row"

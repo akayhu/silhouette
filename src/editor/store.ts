@@ -66,6 +66,8 @@ interface EditorState {
   previewRate: number;
   setPreviewRate: (r: number) => void;
   solo: string | null;
+  hideCaptions: boolean;
+  setHideCaptions: (on: boolean) => void;
   setSolo: (s: string | null) => void;
   /** 要求時間軸縮放到看得到整支影片（時間軸收到變化後執行） */
   fitTick: number;
@@ -94,6 +96,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   zoom: 60,
   previewRate: 1,
   solo: null,
+  hideCaptions: false,
   fitTick: 0,
   requestFit: () => set({ fitTick: get().fitTick + 1 }),
   past: [],
@@ -183,6 +186,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   setZoom: (zoom) => set({ zoom: Math.min(400, Math.max(8, zoom)) }),
   setPreviewRate: (previewRate) => set({ previewRate }),
   setSolo: (solo) => set({ solo }),
+  setHideCaptions: (hideCaptions) => set({ hideCaptions }),
   setName: (name) => set({ name, save: 'dirty' }),
   setSave: (save) => set({ save }),
 }));

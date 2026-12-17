@@ -620,6 +620,8 @@ export interface ProjectData {
   groupNames?: Record<string, string>;
   /** 配樂閃避設定；沒設定 = 開啟，壓到原音量的 35% */
   duck?: { off?: boolean; amount?: number; /** 有旁白（朗讀／錄音）時影片原聲剩下的比例；沒有設定 = 不壓低 */ original?: number };
+  /** 軌道靜音前各片段原本的音量（片段 id → 音量）；取消靜音時還原，重新整理也還在 */
+  muteMemory?: Record<string, number>;
   /** 文字朗讀的稿子草稿與最近幾版 */
   voiceDraft?: { text: string; history: { text: string; at: number }[] };
   /** 分句重錄保留的多次錄音：字幕 id → 素材 id */

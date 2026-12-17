@@ -156,6 +156,31 @@ export class Engine {
     ).then(() => !this.destroyed && !this.playing && this.render());
   }
 
+  /** 預覽播放速度（只影響預覽，匯出一律 1×）；播放中換速度時時鐘從現在的位置重新起算 */
+  private previewRate = 1;
+  setPreviewRate(rate: number) {
+    if (this.offline) return;
+    const r = Math.min(4, Math.max(0.25, rate));
+    if (r === this.previewRate) return;
+    if (this.playing) {
+      this.clockStartTime = this.time;
+      this.clockStartWall = performance.now();
+    }
+    this.previewRate = r;
+    if (this.playing) this.sync();
+  }
+
+  /** 獨奏：只聽這一類的聲音（'main' 是影片原聲，其他是音訊軌類別），只影響預覽，不改音量、不影響匯出；null 取消 */
+  private solo: string | null = null;
+  setSolo(key: string | null) {
+    if (this.offline) return;
+    this.solo = key;
+    if (!this.playing) this.sync();
+  }
+  private soloMul(key: string) {
+    return this.solo === null || this.solo === key ? 1 : 0;
+  }
+
   setBypassErase(on: boolean) {
     this.bypassErase = on;
     if (!this.playing) this.render();
@@ -320,7 +345,7 @@ export class Engine {
     this.clockStartTime = this.time;
     const tick = () => {
       if (!this.playing) return;
-      const t = this.clockStartTime + (performance.now() - this.clockStartWall) / 1000;
+      const t = this.clockStartTime + ((performance.now() - this.clockStartWall) / 1000) * this.previewRate;
       if (t >= this.duration) {
         this.time = this.duration;
         this.pause();
@@ -481,7 +506,8 @@ export class Engine {
     node.eq?.set(eq);
     node.comp?.set(comp);
     node.tone?.set(tone, progress);
-    if (el.playbackRate !== rate) el.playbackRate = rate;
+    const shown = rate * this.previewRate;
+    if (el.playbackRate !== shown) el.playbackRate = shown;
     const drift = Math.abs(el.currentTime - target);
     if (this.playing) {
       if (this.onError && (el.readyState < 2 || el.seeking || (el.ended && target < el.duration - 0.1))) {
@@ -516,9 +542,9 @@ export class Engine {
       const source = c.in + (t - c.start) * c.speed;
       const stem = this.stems.get(slotKey(c));
       const env = volumeAt(c.volEnv, source) * duckGainAt(this.narration, t, originalDuckOf(this.data));
-      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env, c.denoise, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
+      this.syncNode(node, source, c.speed, stem ? 0 : c.volume * fade * env * this.soloMul('main'), c.denoise, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start));
       if (stem) {
-        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env, c.denoise, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start), c.vocals!.from);
+        this.syncNode(stem, source - c.vocals!.from, c.speed, c.volume * fade * env * this.soloMul('main'), c.denoise, c.voice, c.eq, c.comp, c.tone, (t - c.start) / Math.max(0.001, c.end - c.start), c.vocals!.from);
         playingStems.add(stem);
       }
       used.add(slotKey(c));
@@ -539,7 +565,7 @@ export class Engine {
     for (const o of this.data.overlays ?? []) {
       const node = this.overlayNodes.get(o.id);
       if (!node) continue;
-      if (t >= o.start && t < overlayEnd(o)) this.syncNode(node, o.in + (t - o.start) * o.speed, o.speed, o.volume * duckGainAt(this.narration, t, originalDuckOf(this.data)), o.denoise);
+      if (t >= o.start && t < overlayEnd(o)) this.syncNode(node, o.in + (t - o.start) * o.speed, o.speed, o.volume * this.soloMul('main') * duckGainAt(this.narration, t, originalDuckOf(this.data)), o.denoise);
       else {
         if (!node.el.paused) node.el.pause();
         if (o.start > t && o.start - t < 1.2 && !node.el.seeking && Math.abs(node.el.currentTime - o.in) > 0.05) node.el.currentTime = o.in;
@@ -555,9 +581,10 @@ export class Engine {
       const local = t - a.start;
       if (local >= 0 && local < len) {
         const fade = fadeGain(a, local, len);
-        const isMusic = audioCategoryOf(this.mediaById.get(a.mediaId)) === 'music';
+        const cat = audioCategoryOf(this.mediaById.get(a.mediaId));
+        const isMusic = cat === 'music';
         const duck = isMusic ? duckGainAt(this.voiceRanges, t, duckAmountOf(this.data)) : 1;
-        this.syncNode(node, a.in + local * speed, speed, a.volume * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise, a.voice, a.eq, a.comp, a.tone, local / Math.max(0.001, len));
+        this.syncNode(node, a.in + local * speed, speed, a.volume * this.soloMul(cat) * Math.max(0, fade) * duck * volumeAt(a.volEnv, a.in + local * speed), a.denoise, a.voice, a.eq, a.comp, a.tone, local / Math.max(0.001, len));
       } else if (!node.el.paused) node.el.pause();
     }
   }

@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { Monitor } from 'lucide-react';
 import { Button, useToast } from '../components/ui';
 
-/** 編輯器版面需要的最小寬度（和 Editor 的 min-w 一致） */
-const NARROW = '(max-width: 1023px)';
+/** 編輯器版面需要的最小寬度（和 Editor 的 min-w 一致）；1024 以下屬性區收成抽屜 */
+const NARROW = '(max-width: 639px)';
 
 /**
  * 手機或很窄的視窗打開編輯器時，先說明要用電腦。用蓋在上面的方式，不卸載編輯器：
@@ -39,7 +39,7 @@ export function SmallScreenNotice() {
       </span>
       <h2 id="small-screen-title" className="text-xl font-black">請用電腦開啟編輯器</h2>
       <p className="max-w-xs text-sm leading-relaxed text-ink-soft">
-        剪輯畫面需要至少 1024 像素寬，手機上放不下。用同一個帳號在電腦登入就能繼續；已加入的素材只存在原本那台裝置，要搬過去請在「我的專案」匯出專案檔。
+        剪輯畫面需要至少 640 像素寬，手機上放不下。用同一個帳號在電腦登入就能繼續；已加入的素材只存在原本那台裝置，要搬過去請在「我的專案」匯出專案檔。
       </p>
       <div className="mt-2 flex w-full max-w-xs flex-col gap-2">
         <Button size="lg" onClick={copy}>複製這個專案的網址</Button>

@@ -10,6 +10,8 @@ import { basePose, poseAt, setKeyframe } from '../lib/pose';
 import { captionBox, drawnRect, stickerPose } from '../lib/engine';
 import { snapSticker } from '../lib/stickerExtra';
 import { useEditor } from './store';
+
+const RATES = [0.5, 1, 1.5, 2];
 import { DEFAULT_CLIP_FILTER, type ClipFilter } from '../lib/filters';
 import { whiteBalance } from '../lib/lookTools';
 import { useToast } from '../components/ui';
@@ -43,6 +45,7 @@ export function Preview({
   const picking = useEditor((x) => !!x.pickMode);
   const time = useEditor((s) => s.time);
   const playing = useEditor((s) => s.playing);
+  const previewRate = useEditor((s) => s.previewRate);
   const duration = useEditor((s) => s.data.duration);
   const aspect = useEditor((s) => s.data.aspect);
   const empty = useEditor((s) => s.data.clips.length === 0 && s.data.captions.length === 0);
@@ -401,6 +404,19 @@ export function Preview({
           aria-label="全螢幕"
         >
           <Maximize2 className="size-4" />
+        </button>
+        <button
+          onClick={() => {
+            const st = useEditor.getState();
+            const i = RATES.indexOf(st.previewRate);
+            st.setPreviewRate(RATES[(i + 1) % RATES.length]);
+          }}
+          data-testid="preview-rate"
+          title="預覽播放速度（只影響預覽，匯出一律正常速度）"
+          aria-label={`預覽播放速度 ${previewRate} 倍，點一下切換`}
+          className={`h-8 min-w-11 rounded-full px-2 text-xs font-bold tabular-nums ${previewRate === 1 ? 'text-ink-soft hover:bg-surface' : 'bg-brand-soft text-brand'}`}
+        >
+          {previewRate}×
         </button>
         <span className="w-20 font-mono text-xs font-semibold text-ink-mute tabular-nums">{formatTime(duration, true)}</span>
       </div>

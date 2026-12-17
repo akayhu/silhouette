@@ -25,8 +25,10 @@ export const LAYOUT_DEFAULT = (): EditorLayout => ({
 export function clampLayout(l: EditorLayout): EditorLayout {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  const tools = Math.min(Math.max(l.tools, 280), Math.min(640, w - 300 - 240));
-  const preview = Math.min(Math.max(l.preview, 280), Math.max(280, w - tools - 240));
+  // 視窗不到 1024 時屬性區改成抽屜，不再保留中間那一欄
+  const mid = w < 1024 ? 0 : 240;
+  const tools = Math.min(Math.max(l.tools, 280), Math.min(640, w - 300 - mid));
+  const preview = Math.min(Math.max(l.preview, 280), Math.max(280, w - tools - mid));
   const timeline = Math.min(Math.max(l.timeline, 180), Math.max(180, h - 56 - 200));
   return {
     tools,

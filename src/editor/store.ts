@@ -62,6 +62,11 @@ interface EditorState {
   setLoop: (on: boolean) => void;
   setPlaying: (p: boolean) => void;
   setZoom: (z: number) => void;
+  /** 預覽播放速度（只影響預覽）與獨奏的軌道（只影響預覽，不存檔） */
+  previewRate: number;
+  setPreviewRate: (r: number) => void;
+  solo: string | null;
+  setSolo: (s: string | null) => void;
   /** 要求時間軸縮放到看得到整支影片（時間軸收到變化後執行） */
   fitTick: number;
   requestFit: () => void;
@@ -87,6 +92,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   baseDuration: 0,
   playing: false,
   zoom: 60,
+  previewRate: 1,
+  solo: null,
   fitTick: 0,
   requestFit: () => set({ fitTick: get().fitTick + 1 }),
   past: [],
@@ -174,6 +181,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   setLoop: (loop) => set({ loop }),
   setPlaying: (playing) => set({ playing }),
   setZoom: (zoom) => set({ zoom: Math.min(400, Math.max(8, zoom)) }),
+  setPreviewRate: (previewRate) => set({ previewRate }),
+  setSolo: (solo) => set({ solo }),
   setName: (name) => set({ name, save: 'dirty' }),
   setSave: (save) => set({ save }),
 }));

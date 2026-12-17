@@ -3,7 +3,7 @@ import { loadBundle, makeBundle, missingMedia, saveBundle } from '../lib/crossCl
 import { nudgeItems, NUDGE_STEP, NUDGE_BIG } from '../lib/nudge';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRightLeft, AudioLines, Clapperboard, Download, Eraser, Compass, Film, History, Keyboard, Loader2, Mic, Moon, PanelRight, PanelTop, Music, Palette, Redo2, ScanFace, Smile, Sparkles, Sun, Table, TextCursorInput, Type, Undo2, WandSparkles } from 'lucide-react';
+import { Search, SlidersHorizontal, ArrowLeft, ArrowRightLeft, AudioLines, Clapperboard, Download, Eraser, Compass, Film, History, Keyboard, Loader2, Mic, Moon, PanelRight, PanelTop, Music, Palette, Redo2, ScanFace, Smile, Sparkles, Sun, Table, TextCursorInput, Type, Undo2, WandSparkles } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { Engine } from '../lib/engine';
 import { aspectSize, isLocked, trimAt, type TrimSide, splitAudioAt, splitCaptionAt, splitMainAt, splitOverlayAt, splitStickerAt, removeItems, trackOf, clipAt, layoutMain, mainDuration } from '../lib/timeline';
@@ -50,6 +50,8 @@ import { openSmartProject } from './panels/smartJob';
 import { openMixProject } from './panels/mixJob';
 import { MixPanel } from './panels/MixPanel';
 import { ExportDialog } from './ExportDialog';
+import { CommandPalette } from './CommandPalette';
+import type { ProjectHit } from '../lib/commands';
 import { setCaptionEdge, ShortcutsDialog } from './Shortcuts';
 import { LAYOUT_DEFAULT, Splitter, useEditorLayout } from './Splitter';
 import { Guide, guideEnabled } from './Guide';
@@ -102,7 +104,21 @@ export default function Editor() {
     };
   }, [id]);
   const { user } = useAuth();
-  const [tab, setTab] = useState<Tab>('media');
+  const tabKey = `pianke:editor-tab:${id}`;
+  const [tab, setTab] = useState<Tab>(() => {
+    try { const v = localStorage.getItem(tabKey); return tabs.some((t) => t.id === v) ? (v as Tab) : 'media'; } catch { return 'media'; }
+  });
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const toolsScroll = useRef<HTMLDivElement>(null);
+  const scrolls = useRef<Record<string, number>>({});
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 1023px)').matches);
+  useEffect(() => {
+    const q = window.matchMedia('(max-width: 1023px)');
+    const on = () => setCompact(q.matches);
+    q.addEventListener('change', on);
+    return () => q.removeEventListener('change', on);
+  }, []);
   const [exporting, setExporting] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   // 首次使用引導：新專案（主軌還沒有影片）預設打開，其他工具收起來
@@ -214,6 +230,17 @@ export default function Editor() {
   useEffect(() => {
     engineRef.current?.setWatermark(user?.plan !== 'pro');
   }, [user?.plan]);
+  // 預覽播放速度與獨奏：只影響預覽。換專案時回到 1× 和不獨奏
+  const previewRate = useEditor((s) => s.previewRate);
+  const solo = useEditor((s) => s.solo);
+  useEffect(() => {
+    useEditor.getState().setPreviewRate(1);
+    useEditor.getState().setSolo(null);
+  }, [id]);
+  useEffect(() => {
+    engineRef.current?.setPreviewRate(previewRate);
+    engineRef.current?.setSolo(solo);
+  }, [previewRate, solo, loaded, id, persistence.generation, layout.mode]);
 
   useEffect(() => {
     if (loaded) setGuide(guideEnabled() && useEditor.getState().data.clips.length === 0);
@@ -460,6 +487,12 @@ export default function Editor() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
+      // ⌘K / Ctrl+K：命令面板（輸入框裡也可以叫出來）
+      if (loaded && (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+        return;
+      }
       if (!loaded || document.querySelector('[role="dialog"]') || el?.closest?.('input, textarea, select, [contenteditable]')) return;
       // Alt＋方向鍵：把選取的字幕、貼紙、疊加在畫面上微調位置（加 Shift 一次移得多）
       if (e.altKey && !e.metaKey && !e.ctrlKey && e.code.startsWith('Arrow')) {
@@ -569,12 +602,45 @@ export default function Editor() {
     useEditor.getState().setPlaying(false);
     setExporting(true);
   };
+  /** 命令面板選了某個功能 */
+  const runCommand = (cid: string) => {
+    if (cid.startsWith('tab:')) {
+      setGuide(false);
+      return changeTab(cid.slice(4) as Tab);
+    }
+    const st = useEditor.getState();
+    switch (cid) {
+      case 'split': return split();
+      case 'marker': return addMarker();
+      case 'export': return st.data.duration ? openExport() : toast('時間軸還沒有內容可以匯出', 'info');
+      case 'undo': return st.undo();
+      case 'redo': return st.redo();
+      case 'play': return togglePlay();
+      case 'fit': return st.requestFit();
+      case 'theme': return setLayout({ theme: layout.theme === 'dark' ? 'light' : 'dark' });
+      case 'layout': return setLayout({ mode: layout.mode === 'top' ? 'side' : 'top' });
+      case 'guide': return setGuide((g) => !g);
+      case 'history': return setHistoryOpen(true);
+      case 'shots': return st.data.clips.length ? setShotTableOpen(true) : toast('主軌上還沒有影片', 'info');
+      case 'shortcuts': return setShortcuts(true);
+      case 'speed1': return st.setPreviewRate(1);
+      case 'speed2': return st.setPreviewRate(2);
+      case 'speedHalf': return st.setPreviewRate(0.5);
+    }
+  };
+  const jumpToHit = (hit: ProjectHit) => {
+    seek(hit.time);
+    if (hit.kind === 'caption' || hit.kind === 'translation') useEditor.getState().select({ type: 'caption', id: hit.id });
+    else if (hit.kind === 'marker') useEditor.getState().select({ type: 'marker', id: hit.id });
+  };
 
   if (!loaded) return <PersistenceLoading persistence={persistence} />;
 
   // 編輯器各區塊；依版面模式（預覽在右側／上方）排列
   const changeTab = (id: Tab) => {
+    if (toolsScroll.current) scrolls.current[tab] = toolsScroll.current.scrollTop;
     setTab(id);
+    try { localStorage.setItem(tabKey, id); } catch { /* 只記在這次 */ }
     if (id !== 'erase') useEditor.getState().setEraseEdit(null);
   };
   // 錄口白時畫面跟著播放；時間軸是空的或已經到結尾就只錄音
@@ -607,7 +673,7 @@ export default function Editor() {
     },
   };
   const toolsContent = (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div ref={(el) => { toolsScroll.current = el; if (el && el.dataset.tab !== tab) { el.dataset.tab = tab; requestAnimationFrame(() => { el.scrollTop = scrolls.current[tab] ?? 0; }); } }} onScroll={(e) => { scrolls.current[tab] = e.currentTarget.scrollTop; }} className="min-h-0 flex-1 overflow-y-auto">
       {tab === 'media' && <MediaPanel />}
       {tab === 'smart' && <SmartEditPanel seek={seek} />}
       {tab === 'mix' && <MixPanel />}
@@ -625,7 +691,7 @@ export default function Editor() {
     </div>
   );
   const toolsPanel = (
-    <section className="flex shrink-0 flex-col border-r border-line bg-surface" style={{ width: layout.tools }}>
+    <section className={`flex flex-col border-r border-line bg-surface ${compact ? 'min-w-0 flex-1' : 'shrink-0'}`} style={compact ? undefined : { width: layout.tools }}>
       {/* 工具列：放在素材區上方，橫向排列 */}
       <ToolTabs tabs={tabs} value={tab} onChange={changeTab} />
       {toolsContent}
@@ -687,17 +753,17 @@ export default function Editor() {
   const timelinePanel = <Timeline height={guide ? Math.min(layout.timeline, 190) : layout.timeline} seek={seek} split={split} trim={trim} remove={removeSelected} togglePlay={togglePlay} onCover={() => setCoverOpen(true)} addMarker={addMarker} duplicate={duplicate} freeze={() => void freeze()} snapshot={snapshot} copy={() => void copy()} paste={clipboard.current || loadBundle() ? () => void paste() : null} />;
 
   return (
-    <div data-theme={layout.theme} className="flex h-screen min-w-[1024px] flex-col overflow-hidden bg-canvas">
+    <div data-theme={layout.theme} className="flex h-screen min-w-[640px] flex-col overflow-hidden bg-canvas">
       <SmallScreenNotice />
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
         <Link to="/dashboard" className="rounded-lg p-2 text-ink-soft hover:bg-sunken hover:text-ink" aria-label="回到我的專案">
           <ArrowLeft className="size-5" />
         </Link>
-        <Logo to="/dashboard" compact />
+        <span className="max-[1099px]:hidden"><Logo to="/dashboard" compact /></span>
         <input
           value={name}
           onChange={(e) => useEditor.getState().setName(e.target.value)}
-          className="h-9 w-56 rounded-lg border border-transparent bg-transparent px-2 font-bold outline-none hover:border-line focus:border-brand"
+          className="h-9 w-56 max-[1099px]:w-32 rounded-lg border border-transparent bg-transparent px-2 font-bold outline-none hover:border-line focus:border-brand"
           aria-label="專案名稱"
         />
         <SaveBadge status={persistence.status} retry={persistence.retry} />
@@ -716,8 +782,17 @@ export default function Editor() {
             className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-bold transition ${guide ? 'bg-brand-soft text-brand' : 'text-ink-soft hover:bg-sunken hover:text-ink'}`}
             title={guide ? '關閉引導，顯示全部工具' : '打開四步引導'}
           >
-            <Compass className="size-4" /> 引導
+            <Compass className="size-4" /> <span className="max-[1099px]:hidden">引導</span>
           </button>
+          <IconBtn label="搜尋功能 (⌘K)" onClick={() => setPaletteOpen(true)} data-testid="palette-open">
+            <Search className="size-4" />
+          </IconBtn>
+          {compact && !guide && (
+            <IconBtn label={inspectorOpen ? '收起屬性' : '展開屬性'} onClick={() => setInspectorOpen((o) => !o)} aria-pressed={inspectorOpen} data-testid="inspector-toggle">
+              <SlidersHorizontal className="size-4" />
+            </IconBtn>
+          )}
+          <span className="contents max-[1023px]:hidden">
           <IconBtn
             label={layout.mode === 'top' ? '改成預覽在右側' : '改成預覽在上方（時間軸延伸到右邊）'}
             onClick={() => setLayout({ mode: layout.mode === 'top' ? 'side' : 'top' })}
@@ -741,6 +816,7 @@ export default function Editor() {
           <IconBtn label="快捷鍵 (?)" onClick={() => setShortcuts(true)}>
             <Keyboard className="size-4" />
           </IconBtn>
+          </span>
           <AspectPicker value={data.aspect} onChange={(aspect) => useEditor.getState().commit((d) => ({ ...d, aspect }))} />
           <Button onClick={openExport} disabled={!data.duration}>
             <Download className="size-4" /> 匯出
@@ -756,8 +832,8 @@ export default function Editor() {
             {guide ? guidePanel : (
               <>
                 {toolsPanel}
-                {toolsSplit}
-                {inspectorPanel}
+                {!compact && toolsSplit}
+                {!compact && inspectorPanel}
               </>
             )}
             {previewSplit}
@@ -774,8 +850,8 @@ export default function Editor() {
               {guide ? guidePanel : (
                 <>
                   {toolsPanel}
-                  {toolsSplit}
-                  {inspectorPanel}
+                  {!compact && toolsSplit}
+                  {!compact && inspectorPanel}
                 </>
               )}
             </div>
@@ -788,6 +864,16 @@ export default function Editor() {
       )}
       <NavigationWarning persistence={persistence} />
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}
+      {compact && inspectorOpen && !guide && (
+        <div className="fixed top-14 right-0 bottom-0 z-40 flex w-[min(380px,100vw)] flex-col border-l border-line bg-surface shadow-card" data-testid="inspector-drawer">
+          <div className="flex shrink-0 items-center justify-between border-b border-line px-3 py-1.5 text-xs font-bold text-ink-soft">
+            屬性
+            <button type="button" className="rounded p-1 hover:bg-sunken" aria-label="收起屬性" onClick={() => setInspectorOpen(false)}>✕</button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto"><Inspector seek={seek} /></div>
+        </div>
+      )}
+      {paletteOpen && <CommandPalette tabs={tabs} onCommand={runCommand} onHit={jumpToHit} onClose={() => setPaletteOpen(false)} />}
       <ShortcutsDialog open={shortcuts} onClose={() => setShortcuts(false)} />
       {coverOpen && <CoverDialog onClose={() => setCoverOpen(false)} />}
       {shotTableOpen && <ShotTable onClose={() => setShotTableOpen(false)} seek={seek} />}

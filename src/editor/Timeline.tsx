@@ -27,6 +27,8 @@ import { ensureUnlocked } from './locks';
 import type { AudioClip, Caption, Marker, TrackKey } from '../lib/types';
 import { stickerDef, stickerUrl } from '../lib/stickers';
 import { useEditor, type SelItem } from './store';
+const COLLAPSED_ROW = 18;
+import { allMuted, muteItems, unmuteItems } from '../lib/trackMute';
 import { IconBtn } from './Editor';
 
 const PAD = 16;
@@ -176,6 +178,8 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
   // 音訊依類型（背景音樂／人聲／音效）分成獨立軌道，不會因為時間重疊而合併在一起；
   // 同一類型裡真的重疊的片段，才會在那一軌裡再分子列
   const audioCategory = (a: AudioClip): AudioCat => audioCategoryOf(media.get(a.mediaId));
+  // 收合的音訊軌只留一條細線（只是顯示，聲音照常播放）
+  const [collapsed, setCollapsed] = useState<Set<AudioCat>>(new Set());
   const audioRows = useMemo(() => {
     const byCat = new Map<AudioCat, AudioClip[]>();
     for (const a of data.audio) {
@@ -186,70 +190,51 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     const rows = AUDIO_CATS.filter((c) => byCat.get(c.id)?.length).map((c) => {
       const clips = audioLanes(byCat.get(c.id)!);
       const laneCount = Math.max(1, ...clips.map((l) => l.lane + 1));
-      const row = { ...c, clips, laneCount, top, height: laneCount * 40 };
+      const isCollapsed = collapsed.has(c.id);
+      const row = { ...c, clips, laneCount, top, collapsed: isCollapsed, height: isCollapsed ? COLLAPSED_ROW : laneCount * 40 };
       top += row.height;
       return row;
     });
     return { rows, totalHeight: top || 40 };
-  }, [data.audio, media]);
-  const audioLabelRows = audioRows.rows.length ? audioRows.rows : [{ id: 'music' as AudioCat, label: '音訊', clips: [], laneCount: 1, top: 0, height: 40 }];
-  // 每一軌各自靜音：記住靜音前各自的音量，再次點擊還原
-  const audioVolumeBefore = useRef<Map<string, number>>(new Map());
+  }, [data.audio, media, collapsed]);
+  const audioLabelRows = audioRows.rows.length ? audioRows.rows : [{ id: 'music' as AudioCat, label: '音訊', clips: [], laneCount: 1, top: 0, collapsed: false, height: 40 }];
+  // 靜音：記住靜音前各自的音量（存在專案裡），再次點擊精準還原，重新整理也不會丟
+  const toggleMute = (kind: 'audio' | 'clips' | 'overlays', items: { id: string; volume: number }[]) => {
+    const st = useEditor.getState();
+    st.checkpoint();
+    const ids = new Set(items.map((i) => i.id));
+    const muted = allMuted(items);
+    const alive = new Set([...st.data.clips, ...st.data.audio, ...st.data.overlays].map((c) => c.id));
+    st.live((d) => {
+      const list = d[kind] as { id: string; volume: number }[];
+      const r = muted ? unmuteItems(list, ids, d.muteMemory, alive) : muteItems(list, ids, d.muteMemory);
+      return { ...d, [kind]: r.items as never, muteMemory: Object.keys(r.memory).length ? r.memory : undefined };
+    });
+  };
   const toggleAudioMute = (cat: AudioCat) => {
     const clips = audioRows.rows.find((r) => r.id === cat)?.clips.map((l) => l.clip) ?? [];
     if (locked(audioTrackKey(cat)) || !clips.length) return;
-    useEditor.getState().checkpoint();
-    const muted = clips.every((c) => c.volume === 0);
-    const ids = new Set(clips.map((c) => c.id));
-    if (muted) {
-      const before = audioVolumeBefore.current;
-      useEditor.getState().live((d) => ({ ...d, audio: d.audio.map((a) => (ids.has(a.id) ? { ...a, volume: before.get(a.id) ?? 1 } : a)) }));
-    } else {
-      clips.forEach((c) => audioVolumeBefore.current.set(c.id, c.volume));
-      useEditor.getState().live((d) => ({ ...d, audio: d.audio.map((a) => (ids.has(a.id) ? { ...a, volume: 0 } : a)) }));
-    }
+    toggleMute('audio', clips);
   };
   // 影片原聲靜音：主軌、疊加各自獨立；只影響真正有畫面的影片片段，圖片沒有聲音不受影響
-  const mainVolumeBefore = useRef<Map<string, number>>(new Map());
   const mainVideoClips = () => data.clips.filter((c) => media.get(c.mediaId)?.kind === 'video');
-  const mainMuted = (() => {
-    const vs = mainVideoClips();
-    return vs.length > 0 && vs.every((c) => c.volume === 0);
-  })();
+  const mainMuted = allMuted(mainVideoClips());
   const toggleMainMute = () => {
     const vs = mainVideoClips();
     if (locked('main') || !vs.length) return;
-    useEditor.getState().checkpoint();
-    const muted = vs.every((c) => c.volume === 0);
-    const ids = new Set(vs.map((c) => c.id));
-    if (muted) {
-      const before = mainVolumeBefore.current;
-      useEditor.getState().live((d) => ({ ...d, clips: d.clips.map((c) => (ids.has(c.id) ? { ...c, volume: before.get(c.id) ?? 1 } : c)) }));
-    } else {
-      vs.forEach((c) => mainVolumeBefore.current.set(c.id, c.volume));
-      useEditor.getState().live((d) => ({ ...d, clips: d.clips.map((c) => (ids.has(c.id) ? { ...c, volume: 0 } : c)) }));
-    }
+    toggleMute('clips', vs);
   };
-  const overlayVolumeBefore = useRef<Map<string, number>>(new Map());
   const overlayVideoClips = () => data.overlays.filter((o) => media.get(o.mediaId)?.kind === 'video');
-  const overlayMuted = (() => {
-    const vs = overlayVideoClips();
-    return vs.length > 0 && vs.every((o) => o.volume === 0);
-  })();
+  const overlayMuted = allMuted(overlayVideoClips());
   const toggleOverlayMute = () => {
     const vs = overlayVideoClips();
     if (locked('overlay') || !vs.length) return;
-    useEditor.getState().checkpoint();
-    const muted = vs.every((o) => o.volume === 0);
-    const ids = new Set(vs.map((o) => o.id));
-    if (muted) {
-      const before = overlayVolumeBefore.current;
-      useEditor.getState().live((d) => ({ ...d, overlays: d.overlays.map((o) => (ids.has(o.id) ? { ...o, volume: before.get(o.id) ?? 1 } : o)) }));
-    } else {
-      vs.forEach((o) => overlayVolumeBefore.current.set(o.id, o.volume));
-      useEditor.getState().live((d) => ({ ...d, overlays: d.overlays.map((o) => (ids.has(o.id) ? { ...o, volume: 0 } : o)) }));
-    }
+    toggleMute('overlays', vs);
   };
+  // 獨奏（只影響預覽）與音訊軌收合（只是顯示）
+  const solo = useEditor((s) => s.solo);
+  const toggleSolo = (key: string) => useEditor.getState().setSolo(useEditor.getState().solo === key ? null : key);
+  const toggleCollapse = (cat: AudioCat) => setCollapsed((s) => { const n = new Set(s); n.has(cat) ? n.delete(cat) : n.add(cat); return n; });
   // 重疊的字幕（含花字）分到不同列，不會互相蓋住；沒有重疊時永遠是 1 列，跟原本行為一樣
   const capRows = useMemo(() => captionLanes(data.captions), [data.captions]);
   const capLaneCount = Math.max(1, ...capRows.map((r) => r.lane + 1));
@@ -267,7 +252,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
     ...data.stickers.map((st) => ({ item: { type: 'sticker', id: st.id } as SelItem, x0: x(st.start), x1: x(st.end), y0: capLaneCount * CAP_ROW + 5, y1: capLaneCount * CAP_ROW + 35 })),
     ...data.overlays.map((o) => ({ item: { type: 'overlay', id: o.id } as SelItem, x0: x(o.start), x1: x(overlayEnd(o)), y0: ovRowTop(o.lane) + 5, y1: ovRowTop(o.lane) + 43 })),
     ...placed.map((c) => ({ item: { type: 'clip', id: c.id } as SelItem, x0: x(c.start), x1: x(c.end), y0: MAIN_TOP + 6, y1: MAIN_TOP + 62 })),
-    ...audioRows.rows.flatMap((row) =>
+    ...audioRows.rows.filter((row) => !row.collapsed).flatMap((row) =>
       row.clips.map(({ clip: a, lane }) => ({
         item: { type: 'audio', id: a.id } as SelItem,
         x0: x(a.start),
@@ -762,6 +747,8 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
               style={{ alignItems: 'flex-start', paddingTop: 8 }}
               muted={mainMuted}
               onToggleMute={mainVideoClips().length ? toggleMainMute : undefined}
+              solo={solo === 'main'}
+              onToggleSolo={mainVideoClips().length ? () => toggleSolo('main') : undefined}
             />
             {/* 封面（仿剪映：放在主軌最前面） */}
             <button
@@ -784,6 +771,10 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
               style={{ height: row.height + (i === audioLabelRows.length - 1 ? 8 : 0) }}
               muted={row.clips.length > 0 && row.clips.every((l) => l.clip.volume === 0)}
               onToggleMute={row.clips.length ? () => toggleAudioMute(row.id) : undefined}
+              solo={solo === row.id}
+              onToggleSolo={row.clips.length ? () => toggleSolo(row.id) : undefined}
+              collapsed={row.collapsed}
+              onToggleCollapse={row.clips.length ? () => toggleCollapse(row.id) : undefined}
             />
           ))}
             {/* 右邊有水平捲軸佔掉高度，這裡多留一點，捲到最底時名稱仍然對齊 */}
@@ -995,7 +986,8 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                   className={`relative border-b border-line/60 ${lockedRow(audioTrackKey(row.id))}`}
                   style={{ height: row.height + (i === audioLabelRows.length - 1 ? 8 : 0) }}
                 >
-                  {row.clips.map(({ clip: a, lane }) => {
+                  {row.collapsed && <div className="pointer-events-none absolute inset-x-0 top-1 text-[10px] font-bold text-ink-mute" style={{ left: 8 }}>已收合・{row.clips.length} 段</div>}
+                  {!row.collapsed && row.clips.map(({ clip: a, lane }) => {
                     const m = media.get(a.mediaId);
                     return (
                       <Block
@@ -1072,7 +1064,15 @@ function TrackLabel({
   onToggleMute,
   hidden,
   onToggleHidden,
+  solo,
+  onToggleSolo,
+  collapsed,
+  onToggleCollapse,
 }: {
+  solo?: boolean;
+  onToggleSolo?: () => void;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   hidden?: boolean;
   onToggleHidden?: () => void;
   track: TrackKey;
@@ -1100,6 +1100,30 @@ function TrackLabel({
           className={`grid size-6 shrink-0 place-items-center rounded-md transition ${hidden ? 'bg-brand-soft text-brand' : 'text-ink-mute hover:bg-sunken hover:text-ink'}`}
         >
           {hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+        </button>
+      )}
+      {onToggleCollapse && (
+        <button
+          onClick={onToggleCollapse}
+          title={collapsed ? `展開：${name}` : `收合：${name}（只是不顯示，聲音照常播放）`}
+          aria-label={collapsed ? `展開：${name}` : `收合：${name}`}
+          aria-pressed={!!collapsed}
+          data-testid={`collapse-${track}`}
+          className="grid size-6 shrink-0 place-items-center rounded-md text-[11px] font-black text-ink-mute transition hover:bg-sunken hover:text-ink"
+        >
+          {collapsed ? '▸' : '▾'}
+        </button>
+      )}
+      {onToggleSolo && (
+        <button
+          onClick={onToggleSolo}
+          title={solo ? `取消獨奏：${name}` : `獨奏：只聽${name}（預覽用，不影響匯出）`}
+          aria-label={solo ? `取消獨奏：${name}` : `獨奏：${name}`}
+          aria-pressed={!!solo}
+          data-testid={`solo-${track}`}
+          className={`grid size-6 shrink-0 place-items-center rounded-md text-[11px] font-black transition ${solo ? 'bg-brand text-white' : 'text-ink-mute hover:bg-sunken hover:text-ink'}`}
+        >
+          獨
         </button>
       )}
       {onToggleMute && (

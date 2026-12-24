@@ -3,7 +3,7 @@ import { uid } from './format';
 /** 匯出字幕時要原文、翻譯或兩者（和 captionExtra.captionOutText 同一個規則，這裡不 import 是因為測試要單獨編譯這支檔） */
 export type SubtitleContent = 'both' | 'original' | 'translation';
 
-export interface CaptionRule { from: string; to: string }
+export interface CaptionRule { from: string; to: string; word?: boolean; ignoreCase?: boolean; edge?: 'start' | 'end'; off?: boolean }
 export interface CaptionCue { start: number; end: number; text: string }
 const ms = (value: number) => Math.round(value * 1000) / 1000;
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -127,6 +127,7 @@ npm run dev
 | 音訊工具進階 | `audioToolsPlus.ts`（結構編輯與保留段落、段落標記、串接順序與總長、環境音範圍鋪設、音訊量測與健康檢查，純計算）；`AudioProTools.tsx` 音訊工具分頁 |
 | 字幕清單進階 | `captionList.ts`（篩選與排序、校對進度、單句刪除／複製／挪動、播放頭所在句，純計算）；`TextPanel.tsx`、`CaptionRow.tsx` 字幕清單 |
 | 字幕工具進階 | `captionToolsPlus.ts`（工具作用範圍、改前改後比對與逐項套用、贅字清理、自動換行、範本匯出入，純計算）；`CaptionTools.tsx` 字幕工具分頁 |
+| 校正字典進階 | `captionDict.ts`（逐行容錯解析、整詞／大小寫／句首句尾比對、命中統計與預覽、全域＋專案合併、CSV 匯出入、從修改學習，純計算）；`CaptionDict.tsx` 校正字典分頁 |
 | 音訊工具 | `musicStructure.ts`（結構分段、小節縮短）、`beatTune.ts`（節拍校正、剪接點對拍）、`audioPro.ts`（環境音合成、底噪、爆音與風聲修復、錄音對時、前奏尾奏起伏、多首串接）、`visualRecommend.ts`（依畫面推薦）；介面在 `AudioProTools.tsx`、`VisualRecommend.tsx` |
 | 影片封面 | 仿剪映：從影片挑畫面或用圖片、加上可拖曳的封面標題；當作專案縮圖、下載 PNG，或匯出時放在影片開頭 0.1 秒 |
 | 復原／重做、快捷鍵 | 按 `?` 看全部快捷鍵（播放 J／K／L、字幕對時 `[` `]` 等） |

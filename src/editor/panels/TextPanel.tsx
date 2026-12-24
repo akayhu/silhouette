@@ -18,6 +18,7 @@ import { arrangeList, cpsOf, currentCaptionId, deleteCaption, duplicateCaption, 
 import { uid } from '../../lib/format';
 import { CaptionCheck } from './CaptionCheck';
 import { CaptionTools } from './CaptionTools';
+import { CaptionDict } from './CaptionDict';
 
 const presets: { name: string; style: Partial<CaptionStyle>; preview: React.CSSProperties }[] = [
   { name: '經典白字', style: {}, preview: { color: '#fff', WebkitTextStroke: '5px #1f1d2b', paintOrder: 'stroke' } },
@@ -147,7 +148,7 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
     const state = useEditor.getState();
     if (state.data.captions.find((c) => c.id === id)?.text === text) return;
     if (editing.current?.id !== id || !editing.current.checkpointed) { state.checkpoint(); editing.current = { id, checkpointed: true }; }
-    state.live((d) => ({ ...d, captions: d.captions.map((c) => c.id === id ? { ...c, text, edited: true } : c) }));
+    state.live((d) => ({ ...d, captions: d.captions.map((c) => c.id === id ? { ...c, text, edited: true, origText: c.origText ?? c.text } : c) }));
   };
   const changeTranslation = (id: string, translation: string) => {
     if (!ensureUnlocked('caption')) return;
@@ -362,13 +363,7 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
         </ul>}
         {filtered.length > PAGE && pagination}
       </>}
-      {section === 'dict' && <>
-        <h2 className="text-sm font-extrabold">人名與品牌校正字典（此專案）</h2>
-        <p className="mt-2 text-[11px] text-ink-soft">每行一筆，例如「麥克風牌子 =&gt; 正確品牌」。儲存後可一鍵校正指定範圍，不會自動修改辨識結果。</p>
-        <textarea aria-label="字幕校正字典" className={`${field} mt-2 h-24`} disabled={locked} value={rulesText} onChange={(e) => setRulesText(e.target.value)} placeholder={'錯字 => 正確文字\nMac Book => MacBook'} />
-        <div className="mt-2 flex gap-2"><Button size="sm" disabled={locked} onClick={() => apply((d) => ({ ...d, captionDictionary: parseCaptionRules(rulesText) }), '已儲存專案字典，可隨專案同步及復原。')}>儲存字典</Button>
-        <Button variant="secondary" size="sm" disabled={locked || !dictionary?.length || !targets.length} onClick={() => apply((d) => { const result = applyCaptionRules(d.captions, targetIds, d.captionDictionary ?? []); inform(`已校正 ${result.changed} 句。`); return result.captions === d.captions ? d : { ...d, captions: result.captions }; })}>套用已儲存字典</Button></div>
-      </>}
+      {section === 'dict' && <CaptionDict locked={locked} targetIds={targetIds} scopeCount={targets.length} />}
       {section === 'style' && <>
         <h2 className="text-sm font-extrabold">以樣式新增字幕</h2>
         <p className="mt-2 text-[11px] text-ink-soft">點一款直接新增一句使用該樣式的字幕。</p>

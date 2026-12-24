@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { formatTime } from '../../lib/format';
+import { mergeRules, readGlobalRules } from '../../lib/captionDict';
 import { Captions, Clapperboard, FileText, Languages, Loader2, Sparkles, Upload, X } from 'lucide-react';
 import { TRANSLATE_TARGETS, translateTexts, type TranslateTarget } from '../../lib/translate';
 import { useAuth } from '../../lib/auth';
@@ -452,8 +453,8 @@ function AutoCaptions({ isPro, seek, playRanges }: { isPro: boolean; seek: (t: n
       const fixed = correctCaptions(out, current.captionDictionary);
       let list = fixed.captions;
       let near = 0;
-      if (fuzzy && current.captionDictionary?.length) {
-        const terms = current.captionDictionary.map((r) => r.to);
+      if (fuzzy && (current.captionDictionary?.length || readGlobalRules().length)) {
+        const terms = mergeRules(current.captionDictionary, readGlobalRules()).filter((r) => !r.off).map((r) => r.to);
         list = list.map((c) => {
           const r = fuzzyFix(c.text, terms);
           near += r.changed;

@@ -8,7 +8,8 @@ const url = (code) => 'data:text/javascript;base64,' + Buffer.from(code).toStrin
 const formatUrl = url(await compile('format.ts'));
 const captionsUrl = url((await compile('captions.ts')).replace("from './format'", `from '${formatUrl}'`));
 const timelineUrl = url((await compile('timeline.ts')).replace("from './format'", `from '${formatUrl}'`).replace("from './captions'", `from '${captionsUrl}'`));
-const lib = await import(url((await compile('aiTools.ts')).replace("from './captions.ts'", `from '${captionsUrl}'`)));
+const dictUrl = url(await compile('captionDict.ts'));
+const lib = await import(url((await compile('aiTools.ts')).replace("from './captions.ts'", `from '${captionsUrl}'`).replace("from './captionDict.ts'", `from '${dictUrl}'`)));
 const { mergeCaptions } = await import(captionsUrl);
 const { nameKeywords, planBroll } = await import(
   url((await compile('autoBroll.ts')).replace("from './format'", `from '${formatUrl}'`).replace("from './timeline'", `from '${timelineUrl}'`))

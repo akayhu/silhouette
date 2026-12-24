@@ -438,6 +438,8 @@ export interface Caption {
   translationScale?: number;
   /** 你在清單裡手動改過文字、翻譯或時間 */
   edited?: boolean;
+  /** 第一次手動改字之前的文字（拿來學習校正字典） */
+  origText?: string;
   /** 在字幕清單裡標記為「已校對」 */
   reviewed?: boolean;
   /** 智能剪輯加上的花字（重新套用模板時會先移除） */

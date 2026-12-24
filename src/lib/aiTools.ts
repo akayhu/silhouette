@@ -1,5 +1,6 @@
 /** AI 工具面板共用的純函式：分析結果過期判斷、字典校正、過期翻譯、智能口播設定與勾選 */
-import { applyCaptionRules, replaceCaptionsInRanges } from './captions.ts';
+import { replaceCaptionsInRanges } from './captions.ts';
+import { applyRulesToCaptions, mergeRules, readGlobalRules, type DictRule } from './captionDict.ts';
 import type { Caption, ProjectData } from './types';
 import type { CutItem } from './cutItems';
 
@@ -19,9 +20,10 @@ export function replacedCount(captions: Caption[], ranges?: [number, number][]):
 }
 
 /** 新辨識出來的字幕套用專案字典 */
-export function correctCaptions(captions: Caption[], rules: { from: string; to: string }[] | undefined) {
-  if (!rules?.length) return { captions, changed: 0 };
-  return applyCaptionRules(captions, new Set(captions.map((c) => c.id)), rules);
+export function correctCaptions(captions: Caption[], rules: DictRule[] | undefined) {
+  const merged = mergeRules(rules, readGlobalRules());
+  if (!merged.length) return { captions, changed: 0 };
+  return applyRulesToCaptions(captions, undefined, merged);
 }
 
 /** 翻譯之後原文又改過的字幕。沒有記錄原文的舊翻譯無從判斷，不算 */

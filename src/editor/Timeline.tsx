@@ -1,3 +1,4 @@
+import { isCountdownKind, meterName } from '../lib/meter';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type ReactNode, useCallback } from 'react';
 import { AudioLines, Eye, EyeOff, Film, Flag, Maximize2, ImageIcon, Layers, Lock, LockOpen, Redo2, Smile, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut, Pause, Play, Camera, Copy, Snowflake, Magnet } from 'lucide-react';
 import type { TrimSide } from '../lib/timeline';
@@ -935,7 +936,7 @@ export function Timeline({ height, seek, split, trim, remove, togglePlay, onCove
                       onDown={(e, mode) => startSpan(e, 'sticker', st.id, mode)}
                     >
                       {def && <img src={stickerUrl(def)} alt="" className="mr-1 size-5 shrink-0" draggable={false} />}
-                      <span className="truncate text-[11px] font-bold text-[#8a6100]">{st.effect ? `✦ ${screenEffectName(st.effect.kind)}` : st.viz ? '♪ 音樂波形' : st.meter ? (st.meter.kind === 'progress' ? '▬ 進度條' : '⏱ 倒數計時') : st.shape ? shapeName(st.shape.kind) : (def?.name ?? '貼紙')}</span>
+                      <span className="truncate text-[11px] font-bold text-[#8a6100]">{st.effect ? `✦ ${screenEffectName(st.effect.kind)}` : st.viz ? '♪ 音樂波形' : st.meter ? `${isCountdownKind(st.meter.kind) ? '⏱' : '▬'} ${meterName(st.meter.kind)}` : st.shape ? shapeName(st.shape.kind) : (def?.name ?? '貼紙')}</span>
                     </Block>
                   );
                 })}

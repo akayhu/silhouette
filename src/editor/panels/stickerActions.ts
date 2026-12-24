@@ -81,7 +81,8 @@ export const BUILTIN_COMBOS: Combo[] = [
 ];
 
 /** 重新鋪節拍特效：先拿掉上次自動加的。找不到節拍回傳 null */
-export async function applyBeatEffects(kind: ScreenEffectKind, every: number): Promise<number | null> {
+/** 專案裡配樂的拍點；找不到音樂或抓不到節拍回傳 null */
+export async function loadBeats(): Promise<number[] | null> {
   const d = useEditor.getState().data;
   let beats = projectBeatTimes(d);
   if (!beats.length) {
@@ -95,6 +96,13 @@ export async function applyBeatEffects(kind: ScreenEffectKind, every: number): P
     if (!beat) return null;
     beats = beatTimes(music, beat);
   }
+  return beats;
+}
+
+export async function applyBeatEffects(kind: ScreenEffectKind, every: number): Promise<number | null> {
+  const d = useEditor.getState().data;
+  const beats = await loadBeats();
+  if (!beats) return null;
   if (!ensureUnlocked('sticker')) return 0;
   const items = beatEffects(beats, every, kind, totalDuration({ ...d, stickers: [] }), uid);
   useEditor.getState().commit((x) => ({ ...x, stickers: [...x.stickers.filter((s) => s.effect?.auto !== 'beat'), ...items] }));

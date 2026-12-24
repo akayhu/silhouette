@@ -1,39 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { uid } from '../lib/format';
-import { DEFAULT_VIZ, VIZ_STYLES, type VizStyle } from '../lib/visualizer';
-import { DEFAULT_METERS, type MeterKind } from '../lib/meter';
-import { drawScreenEffect, SCREEN_EFFECTS, screenEffectName } from '../lib/screenFx';
-import { canToggleFill, isFilled, newShape, SHAPES } from '../lib/shapes';
-import type { ScreenEffectKind, ShapeKind, StickerItem, StickerShape } from '../lib/types';
-import { ensureUnlocked } from './locks';
-import { useEditor } from './store';
-import { Button, useToast } from '../components/ui';
+import { useEffect, useRef } from 'react';
+import { drawScreenEffect, screenEffectName } from '../lib/screenFx';
+import { canToggleFill, isFilled } from '../lib/shapes';
+import type { ScreenEffectKind, StickerShape } from '../lib/types';
 import { FxStudio } from './panels/FxStudio';
-import { applyBeatEffects, clearBeatEffects } from './panels/stickerActions';
-
-
-/** 貼紙面板上方：加圖形到畫面 */
-export function ShapeButtons() {
-  const add = (kind: ShapeKind) => {
-    if (!ensureUnlocked('sticker')) return;
-    const { time, commit, select } = useEditor.getState();
-    const item: StickerItem = { id: uid(), stickerId: `shape:${kind}`, shape: newShape(kind), start: time, end: time + 3, x: 0.5, y: 0.45, scale: 1.4, rotation: 0, opacity: kind === 'block' ? 0.85 : 1, animation: 'none' };
-    commit((d) => ({ ...d, stickers: [...d.stickers, item] }));
-    select({ type: 'sticker', id: item.id });
-  };
-  return (
-    <div className="mt-3">
-      <div className="grid grid-cols-3 gap-1.5">
-        {SHAPES.map((s) => (
-          <button key={s.kind} className="flex flex-col items-center gap-0.5 rounded-xl border border-line py-2 text-[11px] font-bold text-ink-soft hover:border-brand/40 hover:text-brand" onClick={() => add(s.kind)}>
-            <span className="text-lg leading-none" style={{ color: s.color }} aria-hidden>{s.icon}</span>
-            {s.name}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
+import { BeatStudio, LiveList, MeterStudio, VizStudio } from './panels/LiveStudio';
 
 /** 圖形的顏色、粗細、高度 */
 export function ShapeFields({ shape, onChange, onStart }: { shape: StickerShape; onChange: (next: StickerShape, record?: boolean) => void; onStart: () => void }) {
@@ -76,59 +46,6 @@ export function ShapeFields({ shape, onChange, onStart }: { shape: StickerShape;
       </label>
       {shape.kind !== 'block' && !(isFilled(shape) && canToggleFill(shape.kind)) && range('線條粗細', shape.thickness, 2, 25, (v) => onChange({ ...shape, thickness: v }))}
       {shape.kind !== 'underline' && range('高度', Math.round(shape.ratio * 100), 10, 150, (v) => onChange({ ...shape, ratio: v / 100 }))}
-    </div>
-  );
-}
-
-/** 畫面特效：放在貼紙軌上，可以拖曳調整出現的時間和長度 */
-/** 進度條與倒數計時：依貼紙的時間長度走完 */
-function MeterButtons() {
-  const add = (kind: MeterKind) => {
-    if (!ensureUnlocked('sticker')) return;
-    const { time, data, commit, select } = useEditor.getState();
-    // 進度條預設走到影片結尾；倒數預設 5 秒
-    const end = kind === 'progress' ? Math.max(time + 2, data.duration || time + 10) : time + 5;
-    const item: StickerItem = { id: uid(), stickerId: `meter:${kind}`, meter: { ...DEFAULT_METERS[kind] }, start: time, end, x: 0.5, y: kind === 'progress' ? 0.05 : 0.14, scale: kind === 'progress' ? 0.9 : 0.5, rotation: 0, opacity: 1, animation: 'none' };
-    commit((d) => ({ ...d, stickers: [...d.stickers, item] }));
-    select({ type: 'sticker', id: item.id });
-  };
-  return (
-    <div className="mt-5">
-      <div className="text-xs font-extrabold text-ink-soft">進度條與倒數計時</div>
-      <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">進度條會隨影片慢慢走滿（短影音常放在最上方）；倒數計時是一個圈慢慢縮短、中間顯示剩幾秒，適合「限時優惠」「倒數 5 秒」這類畫面。在時間軸拖曳貼紙的長短，就是走完的時間。</p>
-      <div className="mt-2 grid grid-cols-2 gap-1.5">
-        <button className="rounded-xl border border-line py-2 text-[11px] font-bold text-ink-soft hover:border-brand/40 hover:text-brand" onClick={() => add('progress')}>
-          進度條
-        </button>
-        <button className="rounded-xl border border-line py-2 text-[11px] font-bold text-ink-soft hover:border-brand/40 hover:text-brand" onClick={() => add('countdown')}>
-          倒數計時
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** 音樂波形：跟著聲音跳動的長條（用目前專案裡的音樂、人聲和影片原聲） */
-function VisualizerButtons() {
-  const add = (style: VizStyle) => {
-    if (!ensureUnlocked('sticker')) return;
-    const { time, data, commit, select } = useEditor.getState();
-    const end = Math.max(time + 1, Math.min(time + 8, data.duration || time + 8));
-    const item: StickerItem = { id: uid(), stickerId: `viz:${style}`, viz: { ...DEFAULT_VIZ, style }, start: time, end, x: 0.5, y: 0.82, scale: 0.7, rotation: 0, opacity: 1, animation: 'none' };
-    commit((d) => ({ ...d, stickers: [...d.stickers, item] }));
-    select({ type: 'sticker', id: item.id });
-  };
-  return (
-    <div className="mt-5">
-      <div className="text-xs font-extrabold text-ink-soft">音樂波形</div>
-      <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">在畫面上放一排跟著聲音跳動的長條，適合音樂短片、Podcast 影片。會依目前的音樂、人聲和影片原聲跳動。</p>
-      <div className="mt-2 grid grid-cols-3 gap-1.5">
-        {VIZ_STYLES.map((v) => (
-          <button key={v.id} className="rounded-xl border border-line py-2 text-[11px] font-bold text-ink-soft hover:border-brand/40 hover:text-brand" onClick={() => add(v.id)}>
-            {v.label}
-          </button>
-        ))}
-      </div>
     </div>
   );
 }
@@ -195,54 +112,14 @@ export function EffectPreview({ kind, strength = 70 }: { kind: ScreenEffectKind 
   );
 }
 
-/** 跟著配樂的拍子加特效 */
-function BeatEffects() {
-  const toast = useToast();
-  const [kind, setKind] = useState<ScreenEffectKind>('flash');
-  const [every, setEvery] = useState(4);
-  const [busy, setBusy] = useState(false);
-  const count = useEditor((s) => s.data.stickers.filter((x) => x.effect?.auto === 'beat').length);
-  const run = async () => {
-    setBusy(true);
-    try {
-      const n = await applyBeatEffects(kind, every);
-      if (n === null) toast('找不到節拍：先到「音樂」加一首節奏清楚的配樂', 'info');
-      else if (n) toast(`已依節拍加上 ${n} 個特效`, 'success');
-    } catch {
-      toast('讀不到配樂檔案', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="mt-4 rounded-xl border border-line p-2.5">
-      <div className="text-xs font-extrabold">跟著節拍加特效</div>
-      <div className="mt-2 flex gap-1.5">
-        <select aria-label="節拍特效種類" className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-surface px-1.5 text-xs" value={kind} onChange={(e) => setKind(e.target.value as ScreenEffectKind)}>
-          <option value="flash">閃光</option>
-          <option value="pulse">鼓動</option>
-          <option value="shake">震動</option>
-          <option value="rgbflash">RGB 閃光</option>
-        </select>
-        <select aria-label="每幾拍一次" data-testid="beat-every" className="h-8 rounded-lg border border-line bg-surface px-1.5 text-xs" value={every} onChange={(e) => setEvery(Number(e.target.value))}>
-          {[1, 2, 4, 8].map((n) => <option key={n} value={n}>每 {n} 拍</option>)}
-        </select>
-      </div>
-      <div className="mt-2 flex gap-1.5">
-        <Button size="sm" className="flex-1" data-testid="beat-apply" disabled={busy} onClick={() => void run()}>{busy ? '找節拍中…' : '加上'}</Button>
-        {count > 0 && <Button variant="secondary" size="sm" data-testid="beat-clear" onClick={() => ensureUnlocked('sticker') && clearBeatEffects()}>清除（{count}）</Button>}
-      </div>
-    </div>
-  );
-}
-
 export function EffectButtons() {
   return (
     <div className="mt-3">
       <FxStudio />
-      <BeatEffects />
-      <VisualizerButtons />
-      <MeterButtons />
+      <BeatStudio />
+      <VizStudio />
+      <MeterStudio />
+      <LiveList />
     </div>
   );
 }

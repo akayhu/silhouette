@@ -1,3 +1,4 @@
+import { meterName } from '../lib/meter';
 import { remapSpans } from '../lib/captionSpans';
 import { SpanTools } from './SpanTools';
 import { FADE_SHAPES } from '../lib/fade';
@@ -952,13 +953,13 @@ function StickerInspector({ id }: { id: string }) {
     const meter = st.meter;
     return (
       <div>
-        <Section title={meter.kind === 'progress' ? '進度條' : '倒數計時'} aside={<span className="text-[11px] text-ink-mute">{formatTime(st.start, true)} – {formatTime(st.end, true)}</span>}>
+        <Section title={meterName(meter.kind)} aside={<span className="text-[11px] text-ink-mute">{formatTime(st.start, true)} – {formatTime(st.end, true)}</span>}>
           <div className="space-y-3">
             <Slider label="大小" value={Math.round(st.scale * 100)} min={20} max={300} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ scale: v / 100 })} />
             <Slider label="透明度" value={Math.round(st.opacity * 100)} min={10} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ opacity: v / 100 })} />
             <Slider label="水平位置" value={Math.round(st.x * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ x: v / 100 })} />
             <Slider label="垂直位置" value={Math.round(st.y * 100)} min={0} max={100} format={(v) => `${v}%`} onStart={checkpoint} onChange={(v) => set({ y: v / 100 })} />
-            <ColorRow label={meter.kind === 'progress' ? '進度條顏色' : '倒數顏色'} value={meter.color} onStart={checkpoint} onChange={(color, record) => set({ meter: { ...meter, color } }, record)} />
+            <ColorRow label={`${meterName(meter.kind)}顏色`} value={meter.color} onStart={checkpoint} onChange={(color, record) => set({ meter: { ...meter, color } }, record)} />
             <ColorRow label="底色" value={meter.track} onStart={checkpoint} onChange={(track, record) => set({ meter: { ...meter, track } }, record)} />
           </div>
           <p className="mt-3 text-[11px] leading-relaxed text-ink-mute">在時間軸的貼紙軌拖曳調整出現的時間，走完的時間就是這個貼紙的長度。按播放看效果。</p>

@@ -22,7 +22,7 @@ import { volumeAt } from './volumeEnv';
 import { gradeLut } from './colorCurves';
 import { filterAt } from './filterEnv';
 import { trackedAt } from './tracking';
-import { countdownNumber, drawMeter, normalizeMeter, progressOf } from './meter';
+import { countdownNumber, countdownPhase, drawMeter, normalizeMeter, progressOf } from './meter';
 import { decodeAudio } from './media';
 import { createEqChain, type EqChain } from './eq';
 import { createCompChain, type CompChain } from './compressor';
@@ -774,7 +774,7 @@ export class Engine {
       if (look) ctx.filter = look;
       if (meter) {
         const length = st.end - st.start;
-        drawMeter(ctx, meter, progressOf(this.time - st.start, length), countdownNumber(this.time - st.start, length), pose.size);
+        drawMeter(ctx, meter, progressOf(this.time - st.start, length), countdownNumber(this.time - st.start, length), pose.size, countdownPhase(this.time - st.start, length));
       } else if (viz) drawVisualizer(ctx, viz, levelsAt(this.vizSources(this.time), viz.count), pose.size);
       else if (st.shape) drawShape(ctx, st.shape, pose.size);
       else {

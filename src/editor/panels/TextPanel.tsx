@@ -20,6 +20,7 @@ import { CaptionCheck } from './CaptionCheck';
 import { CaptionTools } from './CaptionTools';
 import { CaptionDict } from './CaptionDict';
 import { CaptionStyles } from './CaptionStyles';
+import { CaptionFlowers } from './CaptionFlowers';
 
 const presets: { name: string; style: Partial<CaptionStyle>; preview: React.CSSProperties }[] = [
   { name: '經典白字', style: {}, preview: { color: '#fff', WebkitTextStroke: '5px #1f1d2b', paintOrder: 'stroke' } },
@@ -384,37 +385,7 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
           ))}
         </div>
       </>}
-      {section === 'flower' && <>
-        <h2 className="text-sm font-extrabold">花字庫（{FLOWER_STYLES.length} 款）</h2>
-        <p className="mt-2 text-[11px] text-ink-soft">軌道上有選取字幕時點一款直接套用；沒有選取就新增一句。重用智能剪輯模板裡的花字樣式，不是真的能聽懂內容的 AI。</p>
-        <div className="relative mt-2">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-mute" />
-          <input
-            aria-label="搜尋花字樣式"
-            placeholder="搜尋花字樣式（例如：霓虹、復古、可愛）"
-            className={`${field} pl-8`}
-            value={flowerSearch}
-            onChange={(e) => setFlowerSearch(e.target.value)}
-          />
-        </div>
-        {flowerResults.length === 0 ? (
-          <p className="mt-3 py-4 text-center text-ink-mute">找不到符合的花字樣式</p>
-        ) : (
-          <div className="mt-2 grid grid-cols-3 gap-2">
-            {flowerResults.map((f) => (
-              <button
-                key={f.id}
-                disabled={locked}
-                onClick={() => applyFlower(f.style)}
-                className="flex flex-col items-center gap-1.5 rounded-xl bg-[linear-gradient(140deg,#2a2a33,#1a1a20)] px-1 py-3 disabled:opacity-40"
-              >
-                <StylePreview style={f.style} text="花字" size={20} />
-                <span className="truncate px-1 text-[10px] font-semibold text-ink-mute">{f.name}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </>}
+      {section === 'flower' && <CaptionFlowers seek={seek} locked={locked} />}
       <Modal open={!!incoming} onClose={() => setIncoming(null)} width="max-w-lg">
         <h2 className="text-xl font-extrabold">確認匯入字幕</h2>
         <p className="mt-3 text-sm">找到 {incoming?.cues.length} 句，將套用預設字幕樣式。匯入後可以復原。</p>

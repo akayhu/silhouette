@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Star, X } from 'lucide-react';
+import { StyleFrame as Frame } from '../../components/StyleFrame';
 import { ALL_PARTS, applyStyleTo, nameOfStyle, outlierIds, placeCaption, sampleText, STYLE_PARTS, styleGroups, usageCount, type StylePart } from '../../lib/captionStyleKit';
 import { resolveScope, scopeCount, type ToolScope } from '../../lib/captionToolsPlus';
 import { BUILTIN_TEMPLATES, makeTemplate, parseTemplates, type CaptionTemplate } from '../../lib/captionTemplates';
@@ -14,24 +15,6 @@ import { useEditor } from '../store';
 const TPL_KEY = 'silhouette.captionTemplates';
 const readMine = (): CaptionTemplate[] => { try { return parseTemplates(localStorage.getItem(TPL_KEY)); } catch { return []; } };
 type Item = { id: string; name: string; style: Partial<CaptionStyle>; mine?: boolean };
-
-/** 用真實比例、真實文字畫出樣式（近似：字型、大小、描邊、陰影、位置；動畫只標名稱） */
-function Frame({ style, text, ratio }: { style: Partial<CaptionStyle>; text: string; ratio: string }) {
-  const full = { ...userCaptionStyle(), ...style };
-  const sh = full.shadow;
-  const cq = (n: number) => `${n / 10.8}cqh`;
-  return (
-    <div className="relative w-full overflow-hidden rounded-lg bg-[linear-gradient(150deg,#4a5578,#a78b7d)]" style={{ aspectRatio: ratio, containerType: 'size' }} aria-hidden>
-      <span className="absolute whitespace-nowrap leading-tight" style={{
-        left: `${(full.x ?? 0.5) * 100}%`, top: `${full.y * 100}%`, transform: 'translate(-50%,-50%)',
-        fontFamily: `"${full.font}", "Noto Sans TC", sans-serif`, fontWeight: full.bold ? 900 : 500, fontSize: cq(full.size), color: full.color,
-        background: full.background ?? undefined, padding: full.background ? `0 ${cq(full.size * 0.25)}` : undefined, borderRadius: full.background ? cq(full.size * 0.15) : undefined,
-        WebkitTextStroke: full.background ? undefined : `${cq(Math.max(3, full.size / 8))} ${full.stroke}`, paintOrder: 'stroke',
-        textShadow: sh ? `${cq(Math.cos((sh.angle * Math.PI) / 180) * sh.distance * 0.3)} ${cq(Math.sin((sh.angle * Math.PI) / 180) * sh.distance * 0.3)} ${cq(sh.blur * 0.3)} ${sh.color}` : undefined,
-      }}>{text}</span>
-    </div>
-  );
-}
 
 /** 套用樣式：新增或套到現有字幕、只套部分屬性、真實預覽、我的樣式、預設樣式、一致性檢查 */
 export function CaptionStyles({ presets, locked }: { presets: { name: string; style: Partial<CaptionStyle> }[]; locked: boolean }) {

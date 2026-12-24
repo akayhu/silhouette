@@ -21,6 +21,7 @@ import { CaptionTools } from './CaptionTools';
 import { CaptionDict } from './CaptionDict';
 import { CaptionStyles } from './CaptionStyles';
 import { CaptionFlowers } from './CaptionFlowers';
+import { CaptionCards } from './CaptionCards';
 
 const presets: { name: string; style: Partial<CaptionStyle>; preview: React.CSSProperties }[] = [
   { name: '經典白字', style: {}, preview: { color: '#fff', WebkitTextStroke: '5px #1f1d2b', paintOrder: 'stroke' } },
@@ -368,23 +369,7 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
       {section === 'dict' && <CaptionDict locked={locked} targetIds={targetIds} scopeCount={targets.length} />}
       {section === 'style' && <CaptionStyles presets={presets} locked={locked} />}
       {section === 'tools' && <CaptionTools seek={seek} />}
-      {section === 'card' && <>
-        <h2 className="text-sm font-extrabold">圖卡</h2>
-        <p className="mt-1 text-xs leading-relaxed text-ink-mute">點一下加到影片上，再到右邊屬性面板改成你的文字、調整位置和顏色。圖卡不會出現在字幕檔裡。</p>
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          {CARD_PRESETS.map((p) => (
-            <button key={p.kind} onClick={() => insertCard(p.kind)} className="overflow-hidden rounded-2xl border-2 border-line text-left transition hover:border-brand">
-              <div className="grid h-16 place-items-center bg-[#2b2d33] px-1">
-                <StylePreview style={p.style} text={p.text} size={13} />
-              </div>
-              <div className="p-2">
-                <div className="text-[13px] font-extrabold">{p.name}</div>
-                <div className="text-[11px] leading-snug text-ink-mute">{p.desc}</div>
-              </div>
-            </button>
-          ))}
-        </div>
-      </>}
+      {section === 'card' && <CaptionCards seek={seek} locked={locked} />}
       {section === 'flower' && <CaptionFlowers seek={seek} locked={locked} />}
       <Modal open={!!incoming} onClose={() => setIncoming(null)} width="max-w-lg">
         <h2 className="text-xl font-extrabold">確認匯入字幕</h2>

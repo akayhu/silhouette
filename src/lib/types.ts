@@ -445,7 +445,7 @@ export interface Caption {
   /** 智能剪輯加上的花字（重新套用模板時會先移除） */
   role?: 'flower' | 'card';
   /** 圖卡種類（role 是 card 時） */
-  cardKind?: 'banner' | 'section' | 'lower' | 'end' | 'handle';
+  cardKind?: 'banner' | 'section' | 'lower' | 'end' | 'handle' | 'quote' | 'step' | 'price';
   /** 進場、出場、循環動畫 */
   anim?: ElementAnim;
 }

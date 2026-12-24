@@ -26,7 +26,7 @@ export function StyleFrame({ style, text, ratio, bg = 'dark', image, hoverAnim =
   };
   return (
     <div onMouseEnter={play} className="relative w-full overflow-hidden rounded-lg" style={{ aspectRatio: ratio, containerType: 'size', background: bg === 'image' && image ? `center / cover url(${image})` : BG[bg === 'image' ? 'dark' : bg] }} aria-hidden>
-      <span ref={ref} className="absolute whitespace-nowrap leading-tight" style={{
+      <span ref={ref} className="absolute leading-tight" style={{ whiteSpace: 'pre', textAlign: 'center',
         left: `${(full.x ?? 0.5) * 100}%`, top: `${full.y * 100}%`, transform: 'translate(-50%,-50%)',
         fontFamily: `"${full.font}", "Noto Sans TC", sans-serif`, fontWeight: full.bold ? 900 : 500, fontSize: cq(full.size), color: full.color,
         background: full.background ?? undefined, padding: full.background ? `0 ${cq(full.size * 0.25)}` : undefined, borderRadius: full.background ? cq(full.size * 0.15) : undefined,

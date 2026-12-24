@@ -315,6 +315,28 @@ export interface MixState {
   forced?: string[];
   /** 使用者手動指定的段落（素材秒數），蓋過自動挑法 */
   manual?: Record<string, Range>;
+  /** 每支自己的轉場、速度、聲音（沒設定的跟隨整體） */
+  per?: Record<string, ItemTune>;
+}
+
+export type ItemAudio = 'keep' | 'half' | 'mute';
+export interface ItemTune {
+  /** 接到前一支的轉場；沒設定 = 跟隨整體 */
+  transition?: TransitionType | 'none';
+  speed?: number;
+  audio?: ItemAudio;
+}
+export const ITEM_SPEEDS = [0.5, 1, 1.5, 2] as const;
+export const AUDIO_LABELS: Record<ItemAudio, string> = { keep: '保留原聲', half: '原聲減半', mute: '靜音' };
+/** 改某一支的設定；改回預設的欄位就拿掉，整支都是預設就不留 */
+export function setTune(st: MixState, id: string, patch: Partial<Record<keyof ItemTune, ItemTune[keyof ItemTune] | null>>): MixState {
+  const cur: Record<string, unknown> = { ...(st.per?.[id] ?? {}), ...patch };
+  for (const k of Object.keys(cur)) if (cur[k] === null || cur[k] === undefined || (k === 'speed' && cur[k] === 1)) delete cur[k];
+  if (typeof cur.speed === 'number') cur.speed = Math.min(4, Math.max(0.25, cur.speed));
+  const per = { ...(st.per ?? {}) };
+  if (Object.keys(cur).length) per[id] = cur as ItemTune;
+  else delete per[id];
+  return { ...st, per };
 }
 
 export interface PlanItem {
@@ -330,6 +352,12 @@ export interface PlanItem {
   photo?: boolean;
   manual?: boolean;
   duration: number;
+  /** 這一支自己的轉場、速度、聲音設定 */
+  tune?: ItemTune;
+  /** 為什麼這樣挑，給使用者看 */
+  reason: string;
+  /** 放進時間軸之後的長度（算過速度） */
+  outSeconds: number;
 }
 
 export interface MixPlan {
@@ -380,18 +408,25 @@ export function buildPlan(all: MixSource[], s: MixSettings, st: MixState = {}): 
   const snap = (v: number) => (s.beatSec && s.beatSec > 0.2 ? Math.max(s.beatSec, Math.round(v / s.beatSec) * s.beatSec) : v);
   const items = list.map<PlanItem>((x) => {
     const man = st.manual?.[x.id];
-    const base = { id: x.id, name: x.name, flags: flagsOf(x), label: labels.get(x.id) || undefined, duration: x.duration };
+    const tune = st.per?.[x.id];
+    const speed = tune?.speed ?? 1;
+    const base = { id: x.id, name: x.name, flags: flagsOf(x), label: labels.get(x.id) || undefined, duration: x.duration, tune };
+    const place = (idx: number) => (!st.order?.length && s.opening && idx === 0 ? '放在開頭（最值得看的）' : !st.order?.length && s.ending && idx === list.length - 1 ? '放在結尾（最安靜的）' : '');
+    const tail = (extra: string[]) => extra.filter(Boolean).join('，');
+    const idxOf = list.indexOf(x);
     if (x.photo) {
       const len = man ? Math.max(0.5, man[1] - man[0]) : snap(s.photoSec);
-      return { ...base, mode: 'full', ranges: [[0, len]], seconds: len, altCount: 1, alt: 0, photo: true, manual: !!man };
+      return { ...base, mode: 'full', ranges: [[0, len]], seconds: len, outSeconds: len / speed, altCount: 1, alt: 0, photo: true, manual: !!man, reason: tail([man ? '你手動指定長度' : '照片固定長度', place(idxOf)]) };
     }
     const seconds = snap(Math.min(secs.get(x.id) ?? s.perClip, x.duration));
     const alts = alternatives(x, seconds, s.pieces);
     const alt = (((st.alt?.[x.id] ?? 0) + s.seed) % alts.length + alts.length) % alts.length;
     const ranges = man ? [clampRange(man, x.duration)] : fitRanges(alts[alt], Math.min(seconds, x.duration), x.duration);
-    return { ...base, mode: x.mode, ranges, seconds: ranges.reduce((n, [a, b]) => n + b - a, 0), altCount: alts.length, alt, manual: !!man };
+    const seconds2 = ranges.reduce((n, [a, b]) => n + b - a, 0);
+    const why = man ? '你手動指定的段落' : x.mode === 'speech' ? '有人說話，留下說話的段落' : x.mode === 'full' ? '很短，整支保留' : x.motion ? `畫面動態最強的${ranges.length > 1 ? ` ${ranges.length} 段` : '一段'}` : '整支取前段';
+    return { ...base, mode: x.mode, ranges, seconds: seconds2, outSeconds: seconds2 / speed, altCount: alts.length, alt, manual: !!man, reason: tail([why, s.beatSec && !man ? '長度對齊配樂拍點' : '', place(idxOf)]) };
   });
-  return { items, dropped, total: items.reduce((n, x) => n + x.seconds, 0) };
+  return { items, dropped, total: items.reduce((n, x) => n + x.outSeconds, 0) };
 }
 
 export function mixVariants(all: MixSource[], s: MixSettings, st: MixState = {}): { label: string; settings: MixSettings; plan: MixPlan }[] {
@@ -434,4 +469,25 @@ export function musicSegments(length: number, musicDuration: number, offset: num
     at += len;
   }
   return out;
+}
+
+export interface PlanSummary {
+  total: number;
+  /** 實際會有幾個轉場（第一支沒有，每支設「不加」的也不算） */
+  transitions: number;
+  dropped: number;
+  warnings: string[];
+}
+/** 計畫頂端的總覽：總長、轉場數、略過幾支，以及跟目標差很多時的提醒 */
+export function planSummary(plan: MixPlan, s: Pick<MixSettings, 'targetSec' | 'transition'>): PlanSummary {
+  const transitions = plan.items.filter((it, i) => i > 0 && (it.tune?.transition ?? s.transition) !== 'none').length;
+  const warnings: string[] = [];
+  if (s.targetSec && plan.items.length) {
+    const diff = plan.total - s.targetSec;
+    if (Math.abs(diff) > Math.max(3, s.targetSec * 0.15)) warnings.push(`比目標 ${s.targetSec} 秒${diff > 0 ? '長' : '短'}了約 ${Math.round(Math.abs(diff))} 秒（每支的速度與微調會改變總長）`);
+  }
+  const fast = plan.items.filter((it) => (it.tune?.speed ?? 1) > 1).length;
+  if (fast) warnings.push(`有 ${fast} 支加快，講話的聲音會變調，要保留講話請維持原速`);
+  if (plan.dropped.length) warnings.push(`有 ${plan.dropped.length} 支沒有用到（太像或畫質不佳），可以在下面加回來`);
+  return { total: plan.total, transitions, dropped: plan.dropped.length, warnings };
 }

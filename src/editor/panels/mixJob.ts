@@ -4,6 +4,7 @@
  */
 import { create } from 'zustand';
 import { analyzeMixSource } from '../../lib/mixEdit';
+import { cleanSaved, cleanSettings, pickStyleFields, type SavedMixStyle } from '../../lib/mixStyles';
 import { DEFAULT_MIX, photoSource, type MixSettings, type MixSource, type MixState, type MixStyleId } from '../../lib/mixPlan';
 import type { Segment } from '../../lib/asr';
 import type { MediaItem, ProjectData } from '../../lib/types';
@@ -30,7 +31,34 @@ export interface MixFields {
   reframe: boolean;
 }
 
-const initial = (): MixFields => ({ picked: [], styleId: 'custom', settings: DEFAULT_MIX, withCaptions: true, analyses: {}, planning: false, ms: {}, musicId: '', beat: null, where: 'end', titleText: '', endText: '', muteBroll: false, reframe: true });
+const LAST_KEY = 'pianke.mixLast';
+const STYLES_KEY = 'pianke.mixStyles';
+/** 上次用的風格與設定（重新整理後還在）；壞掉的資料換回預設 */
+function lastUsed(): { styleId: MixStyleId; settings: MixSettings } {
+  try {
+    const v = JSON.parse(localStorage.getItem(LAST_KEY) ?? 'null');
+    if (!v) return { styleId: 'custom', settings: DEFAULT_MIX };
+    return { styleId: (['custom', 'travel', 'food', 'event', 'unbox'].includes(v.styleId) ? v.styleId : 'custom') as MixStyleId, settings: cleanSettings(v.settings, DEFAULT_MIX) };
+  } catch {
+    return { styleId: 'custom', settings: DEFAULT_MIX };
+  }
+}
+export const loadSavedStyles = (): SavedMixStyle[] => {
+  try {
+    return cleanSaved(JSON.parse(localStorage.getItem(STYLES_KEY) ?? '[]'), DEFAULT_MIX);
+  } catch {
+    return [];
+  }
+};
+export const storeSavedStyles = (list: SavedMixStyle[]): boolean => {
+  try {
+    localStorage.setItem(STYLES_KEY, JSON.stringify(list));
+    return true;
+  } catch {
+    return false;
+  }
+};
+const initial = (): MixFields => ({ picked: [], ...lastUsed(), withCaptions: true, analyses: {}, planning: false, ms: {}, musicId: '', beat: null, where: 'end', titleText: '', endText: '', muteBroll: false, reframe: true });
 
 interface MixStore {
   project: string | null;
@@ -99,3 +127,16 @@ export async function reframeMixed(next: ProjectData, newIds: Set<string>): Prom
   const byId = new Map(conv.clips.map((c) => [c.id, c]));
   return { ...next, clips: next.clips.map((c) => byId.get(c.id) ?? c), backdrop: next.backdrop ?? conv.backdrop };
 }
+
+// 風格或設定一改就記下來，重新整理後接著用
+let lastKey = '';
+useMix.subscribe((s) => {
+  const key = JSON.stringify([s.f.styleId, pickStyleFields(s.f.settings)]);
+  if (key === lastKey) return;
+  lastKey = key;
+  try {
+    localStorage.setItem(LAST_KEY, JSON.stringify({ styleId: s.f.styleId, settings: pickStyleFields(s.f.settings) }));
+  } catch {
+    /* 存不了就算了 */
+  }
+});

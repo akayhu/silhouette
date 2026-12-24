@@ -119,6 +119,7 @@ npm run dev
 | 剪輯輔助進階 | `sensitive.ts`（敏感詞）、`copywrite.ts`（文案）、`pace.ts`（節奏）、`speakerTurns.ts`（音高分說話者）、`colorUnify.ts`（色彩統一）、`faceReframe.ts`（瀏覽器支援時用臉部取景）、`autoPrefs.ts`（記住偏好）；介面在 `AssistMore.tsx` |
 | 照片快閃進階 | `photoTools.ts`（運鏡與轉場風格、對拍點停留、混合專案、張數提醒，純計算）；`photoFlash.ts` 的 `planPhotoFlash` 加風格、對拍、逐張調整，新增 `planMixedPhotos`；`PhotoPanel.tsx` 照片面板 |
 | 我的模板進階 | `templateLibrary.ts`（命名、改名、更新、複製、排序搜尋、釘選、匯出入驗證與合併、位置提醒，純計算）；`userTemplates.ts` 加上分項存／套用與 `templateImpact`；`MyTemplates.tsx` 面板 |
+| 智能混剪進階 | `mixPlan.ts` 加每支轉場／速度／聲音（`setTune`）、挑段原因、計畫總覽 `planSummary`；`mixStyles.ts`（存風格、設定驗證，純計算）；`mixEdit.ts` 套用時吃每支設定；`mixJob.ts` 記住上次設定；`MixPanel.tsx` 面板與復原 |
 | 音訊工具 | `musicStructure.ts`（結構分段、小節縮短）、`beatTune.ts`（節拍校正、剪接點對拍）、`audioPro.ts`（環境音合成、底噪、爆音與風聲修復、錄音對時、前奏尾奏起伏、多首串接）、`visualRecommend.ts`（依畫面推薦）；介面在 `AudioProTools.tsx`、`VisualRecommend.tsx` |
 | 影片封面 | 仿剪映：從影片挑畫面或用圖片、加上可拖曳的封面標題；當作專案縮圖、下載 PNG，或匯出時放在影片開頭 0.1 秒 |
 | 復原／重做、快捷鍵 | 按 `?` 看全部快捷鍵（播放 J／K／L、字幕對時 `[` `]` 等） |

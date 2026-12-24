@@ -2,11 +2,12 @@ import { useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Film, GripVertical, Loader2, Play, RefreshCw, Sparkles, UploadCloud, Undo2, X } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
 import { placeMixPlan, type MixWhere } from '../../lib/mixEdit';
-import { buildPlan, MIX_STYLES, mixVariants, settingsOfStyle, type MixSettings, type MixStyleId } from '../../lib/mixPlan';
-import { analyzeMix, cancelMix, reframeMixed, useMix, useMixField } from './mixJob';
+import { AUDIO_LABELS, buildPlan, ITEM_SPEEDS, MIX_STYLES, mixVariants, planSummary, setTune, settingsOfStyle, type ItemAudio, type MixSettings, type MixStyleId } from '../../lib/mixPlan';
+import { addSaved, applySaved, removeSaved } from '../../lib/mixStyles';
+import { analyzeMix, cancelMix, loadSavedStyles, reframeMixed, storeSavedStyles, useMix, useMixField } from './mixJob';
 import { detectBeats } from '../../lib/beats';
 import { decodeAudio } from '../../lib/media';
-import { formatTime } from '../../lib/format';
+import { formatTime, uid } from '../../lib/format';
 import type { MediaItem } from '../../lib/types';
 import { clampRange } from '../../lib/mixPlan';
 import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
@@ -47,6 +48,8 @@ export function MixPanel() {
   const [reframe, setReframe] = useMixField('reframe');
   const running = useMix((s) => s.running);
   const [uploading, setUploading] = useState(0);
+  const [saved, setSaved] = useState(loadSavedStyles);
+  const [styleName, setStyleName] = useState('');
   const [preview, setPreview] = useState<{ list: { url: string; a: number; b: number }[]; key: string } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -144,7 +147,20 @@ export function MixPanel() {
       if (fresh && useEditor.getState().data === before) next = fresh;
     }
     useEditor.getState().commit((d) => (d === before ? next : place(d)));
-    toast(`已接好 ${plan.items.length} 支素材，共約 ${Math.round(plan.total)} 秒${plan.dropped.length ? `，略過 ${plan.dropped.length} 支` : ''}`, 'success');
+    const applied = useEditor.getState().data;
+    const keep = { picked, ms };
+    toast(`已接好 ${plan.items.length} 支素材，共約 ${Math.round(plan.total)} 秒${plan.dropped.length ? `，略過 ${plan.dropped.length} 支` : ''}`, 'success', {
+      label: '復原',
+      run: () => {
+        // 之後又改過專案的話，復原會動到別的編輯，所以只在還是剛接好的狀態時才復原並還原計畫
+        if (useEditor.getState().data !== applied) return toast('接好之後又改過專案，請用編輯器的復原', 'info');
+        useEditor.getState().undo();
+        setPicked(keep.picked);
+        setMs(keep.ms);
+        setPlanning(true);
+        toast('已復原，混剪計畫還在，可以改設定再套用', 'success');
+      },
+    });
     setPicked([]);
     setPlanning(false);
     setMs({});
@@ -196,6 +212,20 @@ export function MixPanel() {
             ))}
           </div>
           <p className="mt-1 text-[10px] text-ink-mute">{MIX_STYLES[styleId].hint}</p>
+          {saved.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5" data-testid="mix-saved">
+              {saved.map((x) => (
+                <span key={x.id} className="inline-flex items-center overflow-hidden rounded-lg bg-brand-soft text-[11px] font-bold text-brand">
+                  <button type="button" data-testid={`mix-saved-${x.name}`} className="px-2 py-1" onClick={() => { setStyleId('custom'); setSettings((s) => applySaved(s, x)); setMs((m) => ({ ...m, alt: {}, order: undefined })); }}>{x.name}</button>
+                  <button type="button" aria-label={`刪除風格 ${x.name}`} data-testid={`mix-saved-del-${x.name}`} className="px-1.5 py-1 hover:bg-brand/20" onClick={() => { const next = removeSaved(saved, x.id); if (storeSavedStyles(next)) setSaved(next); }}><X className="size-3" /></button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="mt-2 flex gap-1.5">
+            <input aria-label="風格名稱" data-testid="mix-style-name" maxLength={20} value={styleName} onChange={(e) => setStyleName(e.target.value)} placeholder="把目前設定存成我的風格" className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-xs" />
+            <Button size="sm" variant="secondary" data-testid="mix-style-save" onClick={() => { const next = addSaved(saved, styleName, settings, uid()); if (storeSavedStyles(next)) (setSaved(next), setStyleName(''), toast(`已存成「${next[0].name}」`, 'success')); else toast('瀏覽器空間不足，沒有存成功', 'error'); }}>存風格</Button>
+          </div>
         </div>
         <div>
           <label className="mb-1 block text-[11px] font-extrabold text-ink-soft" htmlFor="mix-order">排序</label>
@@ -281,6 +311,15 @@ export function MixPanel() {
             <h3 className="text-xs font-extrabold">混剪計畫</h3>
             <span className="text-[11px] tabular-nums text-ink-soft" data-testid="mix-total">{plan.items.length} 支・約 {formatTime(plan.total)}</span>
           </div>
+          {(() => {
+            const sum = planSummary(plan, settings);
+            return (
+              <div className="rounded-lg bg-sunken p-2 text-[11px] text-ink-soft" data-testid="mix-summary">
+                <div>{plan.items.length} 支、{sum.transitions} 個轉場、略過 {sum.dropped} 支、全長約 {Math.round(sum.total)} 秒</div>
+                {sum.warnings.map((w) => <div key={w} className="mt-0.5 text-amber-700" data-testid="mix-warning">⚠ {w}</div>)}
+              </div>
+            );
+          })()}
           <div className="grid grid-cols-3 gap-1.5">
             {variants.map((v, i) => (
               <button key={v.label} type="button" data-testid={`mix-variant-${i}`} aria-pressed={settings.seed === i} onClick={() => { setSettings((s) => ({ ...s, seed: i })); setMs((m) => ({ ...m, alt: {} })); }} className={`rounded-xl border-2 px-2 py-1.5 text-left ${settings.seed === i ? 'border-brand bg-brand-soft/50' : 'border-line hover:border-brand/40'}`}>
@@ -320,12 +359,37 @@ export function MixPanel() {
                       <span className="block text-[10px] tabular-nums text-ink-mute">{it.ranges.map(([a, b]) => `${formatTime(a)}–${formatTime(b)}`).join('、')}・{it.seconds.toFixed(1)} 秒・{it.photo ? '照片' : it.mode === 'speech' ? '講話' : it.mode === 'motion' ? '動態' : '整支'}{it.manual ? '・手動' : ''}</span>
                     </span>
                   </div>
+                  <p className="mt-1 text-[10px] text-ink-mute" data-testid={`mix-reason-${idx}`}>為什麼：{it.reason}</p>
                   {(it.label || it.flags.length > 0) && (
                     <div className="mt-1 flex flex-wrap gap-1">
                       {it.label && <span className="rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-bold text-brand">{it.label}</span>}
                       {it.flags.map((f) => <span key={f} className="rounded bg-coral/15 px-1.5 py-0.5 text-[10px] font-bold text-coral">{f}</span>)}
                     </div>
                   )}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-soft" data-testid={`mix-tune-${idx}`}>
+                    {idx > 0 && (
+                      <label className="flex items-center gap-1">轉場
+                        <select data-testid={`mix-tr-${idx}`} value={it.tune?.transition ?? ''} onChange={(e) => setMs((s) => setTune(s, it.id, { transition: (e.target.value || null) as never }))} className="rounded border border-line bg-surface px-1 py-0.5">
+                          <option value="">跟隨整體</option><option value="fade">淡化</option><option value="flash">閃白</option><option value="zoom">縮放</option><option value="slideLeft">推移</option><option value="none">不加</option>
+                        </select>
+                      </label>
+                    )}
+                    {!it.photo && (
+                      <label className="flex items-center gap-1">速度
+                        <select data-testid={`mix-speed-${idx}`} value={it.tune?.speed ?? 1} onChange={(e) => setMs((s) => setTune(s, it.id, { speed: Number(e.target.value) }))} className="rounded border border-line bg-surface px-1 py-0.5">
+                          {ITEM_SPEEDS.map((v) => <option key={v} value={v}>{v} 倍</option>)}
+                        </select>
+                      </label>
+                    )}
+                    {!it.photo && (
+                      <label className="flex items-center gap-1">聲音
+                        <select data-testid={`mix-audio-${idx}`} value={it.tune?.audio ?? ''} onChange={(e) => setMs((s) => setTune(s, it.id, { audio: (e.target.value || null) as ItemAudio | null }))} className="rounded border border-line bg-surface px-1 py-0.5">
+                          <option value="">跟隨整體</option>
+                          {(Object.keys(AUDIO_LABELS) as ItemAudio[]).map((k) => <option key={k} value={k}>{AUDIO_LABELS[k]}</option>)}
+                        </select>
+                      </label>
+                    )}
+                  </div>
                   <details className="mt-1" data-testid={`mix-trim-${idx}`}>
                     <summary className="cursor-pointer text-[10px] font-bold text-ink-mute">微調{it.photo ? '長度' : '起點與長度'}</summary>
                     <div className="mt-1 flex items-center gap-2 text-[10px] text-ink-soft">

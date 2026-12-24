@@ -359,20 +359,25 @@ export function applyMixPlan(
     if (!media || !item.ranges.length) continue;
     const base = mainDuration(clips);
     if (item.label && !(opts.titleText && base === startOfMix)) cardTimes.push({ time: base, text: item.label });
+    const speed = item.tune?.speed ?? 1;
+    // 每支自己的聲音設定優先，沒設定才看整體的「B-roll 靜音」
+    const volume = item.tune?.audio === 'mute' ? 0 : item.tune?.audio === 'half' ? 0.5 : item.tune?.audio === 'keep' ? 1 : opts.muteBroll && item.mode !== 'speech' ? 0 : 1;
+    const kind = item.tune?.transition ?? opts.transition;
     const newClips: VideoClip[] = item.ranges.map(([a, b], idx) => ({
       id: uid(),
       mediaId: media.id,
       in: a,
       out: b,
-      speed: 1,
-      volume: opts.muteBroll && item.mode !== 'speech' ? 0 : 1,
+      speed,
+      volume,
       ...(media.kind === 'image' ? { motion: 'zoomIn' as const } : {}),
-      transition: opts.transition !== 'none' && clips.length + idx > 0 ? { type: opts.transition, duration: 0.3 } : undefined,
+      // 轉場只放在這一支的第一段（接到前一支）；同一支裡的幾段沿用整體的轉場
+      transition: (idx === 0 ? kind : opts.transition) !== 'none' && clips.length + idx > 0 ? { type: (idx === 0 ? kind : opts.transition) as Exclude<MixSettings['transition'], 'none'>, duration: 0.3 } : undefined,
     }));
     clips = [...clips, ...newClips];
     const segs = segments.get(item.id);
     if (opts.withCaptions && segs?.length) {
-      const map = (t: number) => base + toEditedTime(item.ranges, t);
+      const map = (t: number) => base + toEditedTime(item.ranges, t) / speed;
       for (const s of segs) {
         const start = map(s.start);
         const end = map(s.end);

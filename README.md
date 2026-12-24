@@ -121,6 +121,7 @@ npm run dev
 | 我的模板進階 | `templateLibrary.ts`（命名、改名、更新、複製、排序搜尋、釘選、匯出入驗證與合併、位置提醒，純計算）；`userTemplates.ts` 加上分項存／套用與 `templateImpact`；`MyTemplates.tsx` 面板 |
 | 智能混剪進階 | `mixPlan.ts` 加每支轉場／速度／聲音（`setTune`）、挑段原因、計畫總覽 `planSummary`；`mixStyles.ts`（存風格、設定驗證，純計算）；`mixEdit.ts` 套用時吃每支設定；`mixJob.ts` 記住上次設定；`MixPanel.tsx` 面板與復原 |
 | 配樂挑選進階 | `musicPicks.ts`（長度判斷、副歌位置、加入選項與音量，純計算）；`musicRecommend.ts` 推薦帶關鍵字與換一批；`MusicPanel.tsx` 試聽音量、跳副歌、A/B、加入設定 |
+| 音效進階 | `autoSfx.ts` 加字幕／重點特寫音效、講話自動小聲、每種轉場指定音效、手動調過保留（`isTuned`）、自動音效清單、用量提醒、單個加入音量與提前量（純計算）；`MusicPanel.tsx` 音效分頁 |
 | 音訊工具 | `musicStructure.ts`（結構分段、小節縮短）、`beatTune.ts`（節拍校正、剪接點對拍）、`audioPro.ts`（環境音合成、底噪、爆音與風聲修復、錄音對時、前奏尾奏起伏、多首串接）、`visualRecommend.ts`（依畫面推薦）；介面在 `AudioProTools.tsx`、`VisualRecommend.tsx` |
 | 影片封面 | 仿剪映：從影片挑畫面或用圖片、加上可拖曳的封面標題；當作專案縮圖、下載 PNG，或匯出時放在影片開頭 0.1 秒 |
 | 復原／重做、快捷鍵 | 按 `?` 看全部快捷鍵（播放 J／K／L、字幕對時 `[` `]` 等） |

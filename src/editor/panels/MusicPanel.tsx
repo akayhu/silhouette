@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { saveLocalFile } from '../../lib/localMedia';
 import { Check, Loader2, Music2, Pause, Play, Plus, Search, Star, Trash2, UploadCloud } from 'lucide-react';
-import { applyAutoSfx, removeAutoSfx } from '../../lib/autoSfx';
+import { applyAutoSfx, autoSfxList, cleanAutoSettings, cleanSfxAdd, pinAuto, quieterAuto, removeAutoOne, removeAutoSfx, sfxAddPlan, sfxIdForTransition, sfxWarnings, swapAutoSfx, type AutoSfxSettings, type SfxAddOpts } from '../../lib/autoSfx';
 import { audioCategoryOf, layoutMain } from '../../lib/timeline';
 import { loadPrefs, pushRecent, savePrefs, toggleFav } from '../../lib/soundPrefs';
 import { api } from '../../lib/api';
@@ -78,7 +78,18 @@ const remember = (k: string, v: unknown) => {
   }
 };
 
+const AUTO_KEY = 'pianke.autoSfx';
+const SFXADD_KEY = 'pianke.sfxAdd';
+const load = <T,>(k: string, clean: (r: unknown) => T): T => {
+  try {
+    return clean(JSON.parse(localStorage.getItem(k) ?? 'null'));
+  } catch {
+    return clean(null);
+  }
+};
+
 interface PlaceOpts {
+  sfx: SfxAddOpts;
   add: AddOpts;
   where: MusicWhere;
   overlap: 'replace' | 'stack';
@@ -124,10 +135,11 @@ async function placeAudio(media: MediaItem, isMusic: boolean, o: PlaceOpts): Pro
   if (!ensureUnlocked(isMusic ? 'audio-music' : 'audio-sfx')) return false;
   if (!isMusic) {
     const { data, time, commit, select } = useEditor.getState();
-    const clip = { id: uid(), mediaId: media.id, start: time, in: 0, out: media.duration, volume: 1, fadeIn: 0, fadeOut: 0 };
+    const plan = sfxAddPlan(o.sfx, data, time);
+    const clip = { id: uid(), mediaId: media.id, start: plan.start, in: 0, out: media.duration, volume: plan.volume, fadeIn: 0, fadeOut: 0 };
     commit((d) => ({ ...d, media: data.media.some((m) => m.id === media.id) ? d.media : [...d.media, media], audio: [...d.audio, clip] }));
     select({ type: 'audio', id: clip.id });
-    return { volume: 1, loops: 1, replaced: 0, swapped: false };
+    return { volume: plan.volume, loops: 1, replaced: 0, swapped: false };
   }
   const lufs = await loudnessOf(media);
   const m: MediaItem = lufs != null && media.lufs == null ? { ...media, lufs } : media;
@@ -204,7 +216,7 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
   const selAudio = useEditor((s) => (s.selection?.type === 'audio' ? s.data.audio.find((a) => a.id === s.selection!.id) : undefined));
   const selMedia = selAudio ? allMedia.find((m) => m.id === selAudio.mediaId) : undefined;
   const swapTarget = selAudio && selMedia && audioCategoryOf(selMedia) === 'music' && !selAudio.dub ? selAudio : undefined;
-  const placeOpts = (): PlaceOpts => ({ add: addOpts, where, overlap, swapId: swap && swapTarget ? swapTarget.id : null });
+  const placeOpts = (): PlaceOpts => ({ sfx: sfxAdd, add: addOpts, where, overlap, swapId: swap && swapTarget ? swapTarget.id : null });
   const videoSec = useMemo(() => mainDuration(videoClips), [videoClips]);
   const mine = useMemo(() => allMedia.filter((m) => m.kind === 'audio' && m.origin === 'upload'), [allMedia]);
   const usedAudio = useMemo(() => new Set(audioClips.map((a) => a.mediaId)), [audioClips]);
@@ -294,17 +306,36 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
     setAdded(id);
     setTimeout(() => setAdded((x) => (x === id ? null : x)), 1500);
   };
-  const [autoT, setAutoT] = useState(true);
-  const [autoS, setAutoS] = useState(true);
+  const [auto, setAuto] = useState<AutoSfxSettings>(() => load(AUTO_KEY, cleanAutoSettings));
+  const patchAuto = (p: Partial<AutoSfxSettings>) => {
+    const next = cleanAutoSettings({ ...auto, ...p });
+    setAuto(next);
+    remember(AUTO_KEY, next);
+  };
+  const [sfxAdd, setSfxAdd] = useState<SfxAddOpts>(() => load(SFXADD_KEY, cleanSfxAdd));
+  const patchSfxAdd = (p: Partial<SfxAddOpts>) => {
+    const next = cleanSfxAdd({ ...sfxAdd, ...p });
+    setSfxAdd(next);
+    remember(SFXADD_KEY, next);
+  };
   const hasAuto = audioClips.some((a) => a.role === 'auto');
+  const autoRows = useMemo(() => autoSfxList({ audio: audioClips }), [audioClips]);
+  const sfxItems = useMemo(() => (items ?? []).filter((t) => t.category === 'sfx'), [items]);
+  const usedTransitions = useMemo(() => [...new Set(layoutMain(videoClips).filter((c) => c.transition && c.index > 0).map((c) => c.transition!.type as string))], [videoClips]);
+  const warns = useMemo(
+    () => sfxWarnings({ audio: audioClips }, (a) => !a.dub && audioCategoryOf(allMedia.find((m) => m.id === a.mediaId)) === 'music'),
+    [audioClips, allMedia],
+  );
   const runAutoSfx = () => {
     if (!items || !ensureUnlocked('audio-sfx')) return;
     const st = useEditor.getState();
-    const junctions = layoutMain(st.data.clips).filter((c) => c.transition && c.index > 0).map((c) => ({ time: c.start, type: c.transition!.type }));
-    const r = applyAutoSfx(st.data, items, { transitions: autoT, stickers: autoS }, junctions);
-    if (!r.added) return toast('沒有找到可以配音效的轉場或貼紙', 'info');
+    const placed = layoutMain(st.data.clips);
+    const junctions = placed.filter((c) => c.transition && c.index > 0).map((c) => ({ time: c.start, type: c.transition!.type }));
+    const highlights = placed.filter((c) => c.motion === 'punch' || c.motion === 'shake').map((c) => c.start);
+    const r = applyAutoSfx(st.data, items, auto, junctions, { map: auto.map, volume: auto.volume, duck: auto.duck, lead: auto.lead, highlights });
+    if (!r.added && !r.kept) return toast('沒有找到可以配音效的轉場、貼紙、字幕或重點特寫', 'info');
     st.commit(() => r.data);
-    toast(`已加入 ${r.added} 個音效，不滿意可以按復原，或按「移除自動音效」`, 'success');
+    toast(`已加入 ${r.added} 個音效${r.kept ? `，保留你手動調過的 ${r.kept} 個` : ''}，不滿意可以按復原，或在下面的清單單獨調整`, 'success');
   };
   const add = async (t: LibraryTrack) => {
     const r = await addTrack(t, placeOpts());
@@ -592,16 +623,87 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
           {tab === 'sfx' && (
             <div className="mt-3 rounded-xl bg-sunken p-3" data-testid="auto-sfx">
               <div className="text-xs font-extrabold text-ink-soft">一鍵配音效</div>
-              <div className="mt-2 flex gap-4 text-xs font-semibold">
-                <label className="flex items-center gap-1.5"><input type="checkbox" className="accent-brand" checked={autoT} onChange={(e) => setAutoT(e.target.checked)} />轉場</label>
-                <label className="flex items-center gap-1.5"><input type="checkbox" className="accent-brand" checked={autoS} onChange={(e) => setAutoS(e.target.checked)} />貼紙</label>
+              <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs font-semibold">
+                {([['transitions', '轉場'], ['stickers', '貼紙'], ['captions', '字幕出現'], ['highlights', '重點特寫']] as const).map(([k, label]) => (
+                  <label key={k} className="flex items-center gap-1.5"><input type="checkbox" className="accent-brand" data-testid={`auto-${k}`} checked={auto[k]} onChange={(e) => patchAuto({ [k]: e.target.checked })} />{label}</label>
+                ))}
               </div>
+              <details className="mt-2" data-testid="auto-sfx-opts">
+                <summary className="cursor-pointer text-[11px] font-extrabold text-ink-soft">音量、提前量、每種轉場的音效</summary>
+                <div className="mt-2 space-y-2 text-[11px] font-bold text-ink-soft">
+                  <label className="flex items-center gap-2">音量
+                    <input type="range" min={10} max={100} data-testid="auto-vol" value={Math.round(auto.volume * 100)} onChange={(e) => patchAuto({ volume: Number(e.target.value) / 100 })} className="flex-1 accent-brand" />
+                    <span className="w-9 text-right tabular-nums">{Math.round(auto.volume * 100)}%</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 font-semibold"><input type="checkbox" className="accent-brand" data-testid="auto-duck" checked={auto.duck} onChange={(e) => patchAuto({ duck: e.target.checked })} />有人講話的地方自動再小聲</label>
+                  <label className="flex items-center gap-2">轉場音效提前
+                    <input type="range" min={0} max={50} data-testid="auto-lead" value={Math.round(auto.lead * 100)} onChange={(e) => patchAuto({ lead: Number(e.target.value) / 100 })} className="flex-1 accent-brand" />
+                    <span className="w-12 text-right tabular-nums">{auto.lead} 秒</span>
+                  </label>
+                  {usedTransitions.length > 0 ? usedTransitions.map((tt) => (
+                    <label key={tt} className="flex items-center gap-2">轉場「{tt}」
+                      <select data-testid={`auto-map-${tt}`} value={auto.map[tt] ?? ''} onChange={(e) => { const m = { ...auto.map }; if (e.target.value) m[tt] = e.target.value; else delete m[tt]; patchAuto({ map: m }); }} className="h-7 min-w-0 flex-1 rounded-lg border border-line bg-surface px-1.5 text-xs font-normal">
+                        <option value="">預設（{sfxItems.find((x) => x.id === sfxIdForTransition(tt))?.title ?? '咻'}）</option>
+                        {sfxItems.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}
+                      </select>
+                    </label>
+                  )) : <p className="font-normal text-ink-mute">時間軸上有轉場之後，這裡可以替每一種轉場指定音效。</p>}
+                </div>
+              </details>
               <div className="mt-2 flex gap-1.5">
-                <button type="button" onClick={runAutoSfx} disabled={!items || (!autoT && !autoS)} data-testid="auto-sfx-run" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">為轉場與貼紙配音效</button>
-                {hasAuto && <button type="button" onClick={() => useEditor.getState().commit((d) => removeAutoSfx(d))} className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:border-brand">移除自動音效</button>}
+                <button type="button" onClick={runAutoSfx} disabled={!items || !(auto.transitions || auto.stickers || auto.captions || auto.highlights)} data-testid="auto-sfx-run" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40">{hasAuto ? '重新配音效' : '一鍵配音效'}</button>
+                {hasAuto && <button type="button" data-testid="auto-sfx-clear" onClick={() => useEditor.getState().commit((d) => removeAutoSfx(d))} className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:bg-sunken">移除自動音效</button>}
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-ink-mute">依轉場種類挑音效（滑動配咻、故障配電流聲…），貼紙出現時配「啵」；太近的只留一個。重按會先清掉上次自動加的。</p>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-ink-mute">依轉場種類挑音效，貼紙出現配「啵」，字幕與重點特寫可選；太近的只留一個。重新配的時候，你調過位置、音量、換過音效或釘住的會保留。</p>
+              {warns.texts.length > 0 && (
+                <div className="mt-2 rounded-lg bg-surface p-2 text-[11px] text-amber-700" data-testid="sfx-warnings">
+                  {warns.texts.map((w) => <div key={w}>⚠ {w}</div>)}
+                  <button type="button" data-testid="sfx-quieter" className="mt-1.5 rounded-lg bg-sunken px-2 py-1 font-bold text-ink-soft hover:text-brand" onClick={() => useEditor.getState().commit((d) => quieterAuto(d, 0.7))}>自動音效整體調小 30%</button>
+                </div>
+              )}
+              {autoRows.length > 0 && (
+                <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto" data-testid="auto-sfx-list">
+                  {autoRows.map((r, i) => {
+                    const m = allMedia.find((x) => x.id === r.mediaId);
+                    return (
+                      <li key={r.id} className="flex items-center gap-1.5 rounded-lg bg-surface p-1.5 text-[11px]" data-testid={`auto-row-${i}`}>
+                        <button type="button" className="min-w-0 flex-1 truncate text-left font-bold hover:text-brand" title="跳到這個音效的位置" onClick={() => seek(r.start)}>{formatTime(r.start)}　{r.label}</button>
+                        <select aria-label="換音效" data-testid={`auto-swap-${i}`} value="" onChange={(e) => { const t = sfxItems.find((x) => x.id === e.target.value); if (t) useEditor.getState().commit((d) => swapAutoSfx(d, r.id, t)); }} className="h-6 w-24 rounded border border-line bg-surface text-[11px]">
+                          <option value="">{m?.name ?? '音效'}</option>
+                          {sfxItems.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}
+                        </select>
+                        <label className="flex items-center gap-0.5" title="釘住：重新配音效時不會被換掉"><input type="checkbox" className="accent-brand" data-testid={`auto-pin-${i}`} checked={r.pinned || r.tuned} disabled={r.tuned && !r.pinned} onChange={(e) => useEditor.getState().commit((d) => pinAuto(d, r.id, e.target.checked))} />釘</label>
+                        <button type="button" aria-label="刪除這個音效" data-testid={`auto-del-${i}`} className="px-1 text-ink-mute hover:text-brand" onClick={() => useEditor.getState().commit((d) => removeAutoOne(d, r.id))}>×</button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
+          )}
+          {tab === 'sfx' && (
+            <details className="mt-3 rounded-xl bg-sunken p-3" data-testid="sfx-add-opts">
+              <summary className="cursor-pointer text-xs font-extrabold text-ink-soft">單個音效的加入設定</summary>
+              <div className="mt-2 space-y-2 text-[11px] font-bold text-ink-soft">
+                <label className="flex items-center gap-2">音量
+                  <select data-testid="sfx-volmode" value={sfxAdd.volMode} onChange={(e) => patchSfxAdd({ volMode: e.target.value as SfxAddOpts['volMode'] })} className="h-7 rounded-lg border border-line bg-surface px-1.5 text-xs font-normal">
+                    <option value="auto">自動（播放頭有人講話就小聲）</option>
+                    <option value="custom">我自己決定</option>
+                  </select>
+                </label>
+                {sfxAdd.volMode === 'custom' && (
+                  <label className="flex items-center gap-2">　
+                    <input type="range" min={5} max={100} data-testid="sfx-vol" value={Math.round(sfxAdd.volume * 100)} onChange={(e) => patchSfxAdd({ volume: Number(e.target.value) / 100 })} className="flex-1 accent-brand" />
+                    <span className="w-9 text-right tabular-nums">{Math.round(sfxAdd.volume * 100)}%</span>
+                  </label>
+                )}
+                <label className="flex items-center gap-2">比播放頭提早
+                  <input type="range" min={0} max={50} data-testid="sfx-lead" value={Math.round(sfxAdd.lead * 100)} onChange={(e) => patchSfxAdd({ lead: Number(e.target.value) / 100 })} className="flex-1 accent-brand" />
+                  <span className="w-12 text-right tabular-nums">{sfxAdd.lead} 秒</span>
+                </label>
+                <p className="font-normal text-ink-mute">讓聲音貼著畫面切點；設定會記住。</p>
+              </div>
+            </details>
           )}
           <label className="mt-3 flex h-9 items-center gap-2 rounded-xl border border-line bg-surface px-3 focus-within:border-brand">
             <Search className="size-4 text-ink-mute" />

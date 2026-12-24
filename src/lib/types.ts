@@ -358,6 +358,8 @@ export interface AudioClip {
   beats?: boolean;
   /** 智能剪輯模板加的配樂／音效（重新套用模板時會先移除） */
   role?: 'template' | 'auto';
+  /** 一鍵配音效加的這一個：配在哪種時刻、當初的位置與音量（之後被改過就視為手動調過，重配時保留）、是否釘住 */
+  auto?: { kind: 'transition' | 'sticker' | 'caption' | 'highlight'; label: string; start0: number; vol0: number; pin?: boolean };
   /** 變聲效果 */
   voice?: VoiceEffect;
   /** 音量關鍵影格（時間是素材秒數） */

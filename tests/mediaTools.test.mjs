@@ -93,6 +93,6 @@ test('我的常用：只收有本機檔案的、不重複、上限、讀回來�
   assert.deepEqual(parseCommon('不是 json'), []);
   assert.deepEqual(parseCommon(null), []);
   let many = [];
-  for (let i = 0; i < MAX_COMMON + 5; i++) many = addCommon(many, m('m' + i, { local: loc }));
+  for (let i = 0; i < MAX_COMMON + 5; i++) many = addCommon(many, m('m' + i, { local: { ...loc, fileName: `f${i}.png` } }));
   assert.equal(many.length, MAX_COMMON);
 });

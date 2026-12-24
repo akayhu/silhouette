@@ -41,6 +41,7 @@ npm run dev
 | 貼紙進階 | `stickerExtra.ts`（疊放順序、拖曳吸附、對齊等距、同樣長度、對齊字幕、貼到臉旁、外觀濾鏡）、`gifFrames.ts`（GIF 逐格，ImageDecoder） |
 | 表情貼紙進階 | `stickerFace.ts`（加入前設定轉貼紙欄位、一排表情、用量提醒、批次換款與刪除、預覽寬度，純計算）；`FaceTools.tsx` 設定與清單；`stickers.ts` 新增 8 款表情；`stickerRecommend.ts` 補齊表情關鍵字 |
 | 標籤貼紙進階 | `stickerBadge.ts`（自訂文字標籤的 SVG 產生、字寬估算、形狀與配色）；`LabelMaker.tsx` 自訂標籤；`FaceTools.tsx` 設定與清單改成表情與標籤共用（`stickerFace.ts` 加前綴參數）；`stickers.ts` 新增 8 款標籤 |
+| 指示貼紙進階 | `stickerPointer.ts`（點畫面指向的箭頭方向選擇，純計算）；`PointerAim.tsx` 點畫面指向；`stickerFace.ts` 清單判斷改成可傳函式；`stickers.ts` 新增 8 款指示；`stickerRecommend.ts` 補齊指示關鍵字 |
 | 多軌時間軸 | 字幕、貼紙、疊加、主軌、音訊五種軌道；拖曳修剪、排序、框選批次編輯、鎖定軌道 |
 | 分割與裁剪 | 分割（⌘B）、向左裁剪（Q）、向右裁剪（W）；主軌裁剪會自動補上空隙 |
 | 時間軸標記 | 在播放頭加標記（M），不屬於任何軌道；點擊跳轉、滑鼠移上去刪除，剪輯片段會自動吸附到標記 |

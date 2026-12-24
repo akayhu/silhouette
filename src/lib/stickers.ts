@@ -327,6 +327,35 @@ const pointers: StickerDef[] = [
   },
 ];
 
+const straightArrow = (angle: number) => svg(`<g transform="rotate(${angle} 100 100)"><path d="M24 100h96" stroke="${INK}" stroke-width="30" stroke-linecap="round"/><path d="M24 100h96" stroke="#ff4d4d" stroke-width="18" stroke-linecap="round"/><path d="M112 54l70 46-70 46z" fill="#ff4d4d" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/></g>`);
+pointers.push(
+  { id: 'arrow-upright', name: '箭頭（右上）', category: 'pointer', svg: straightArrow(-45) },
+  { id: 'arrow-upleft', name: '箭頭（左上）', category: 'pointer', svg: straightArrow(-135) },
+  { id: 'arrow-downright', name: '箭頭（右下）', category: 'pointer', svg: straightArrow(45) },
+  { id: 'arrow-downleft', name: '箭頭（左下）', category: 'pointer', svg: straightArrow(135) },
+  {
+    id: 'arrow-curve', name: '彎箭頭', category: 'pointer',
+    svg: svg(`<path d="M30 160c-14-72 36-118 104-100" fill="none" stroke="${INK}" stroke-width="26" stroke-linecap="round"/><path d="M30 160c-14-72 36-118 104-100" fill="none" stroke="#ff9f1c" stroke-width="14" stroke-linecap="round"/>
+      <path d="M124 26l56 30-52 40z" fill="#ff9f1c" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/>`),
+  },
+  {
+    id: 'arrow-double', name: '雙箭頭', category: 'pointer',
+    svg: svg(`<path d="M52 100h96" stroke="${INK}" stroke-width="28" stroke-linecap="round"/><path d="M52 100h96" stroke="#2f7bff" stroke-width="16" stroke-linecap="round"/>
+      <path d="M62 56L8 100l54 44z" fill="#2f7bff" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/><path d="M138 56l54 44-54 44z" fill="#2f7bff" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/>`),
+  },
+  {
+    id: 'mark-magnify', name: '放大鏡圈選', category: 'pointer',
+    svg: svg(`<circle cx="84" cy="84" r="54" fill="rgba(255,255,255,.25)" stroke="${INK}" stroke-width="26"/><circle cx="84" cy="84" r="54" fill="none" stroke="#ffd54a" stroke-width="14"/>
+      <path d="M124 124l50 50" stroke="${INK}" stroke-width="30" stroke-linecap="round"/><path d="M124 124l50 50" stroke="#ff9f1c" stroke-width="16" stroke-linecap="round"/>`),
+  },
+  {
+    id: 'mark-star', name: '星星標記', category: 'pointer',
+    svg: svg(`<path d="M100 14l26 56 62 8-46 42 12 60-54-30-54 30 12-60L12 78l62-8z" fill="#ffd54a" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/>
+      <path d="M72 70l-30 6" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity=".7"/>`),
+  },
+);
+
+
 // ---------- 裝飾 ----------
 const heartPath = 'M100 172C40 128 16 96 16 66c0-28 22-46 46-46 18 0 30 10 38 24 8-14 20-24 38-24 24 0 46 18 46 46 0 30-24 62-84 106z';
 const starPath = (cx: number, cy: number, r1: number, r2: number) => {

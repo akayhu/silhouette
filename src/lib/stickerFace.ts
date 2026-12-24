@@ -59,16 +59,18 @@ export function faceSeries(count: number, o: { at: number; gap: number; total: n
 }
 
 /* ---------- 用量與清單 ---------- */
-export const isKind = (s: Pick<StickerItem, 'stickerId' | 'shape' | 'effect' | 'mediaId' | 'viz' | 'meter'>, prefix: string): boolean => s.stickerId.startsWith(prefix) && !s.shape && !s.effect && !s.mediaId && !s.viz && !s.meter;
+/** 判斷哪些貼紙算同一類：字串是 id 前綴，函式是自訂條件（指示類的 id 沒有共同前綴） */
+export type KindMatch = string | ((id: string) => boolean);
+export const isKind = (s: Pick<StickerItem, 'stickerId' | 'shape' | 'effect' | 'mediaId' | 'viz' | 'meter'>, prefix: KindMatch): boolean => (typeof prefix === 'string' ? s.stickerId.startsWith(prefix) : prefix(s.stickerId)) && !s.shape && !s.effect && !s.mediaId && !s.viz && !s.meter;
 export const isFace = (s: Parameters<typeof isKind>[0]): boolean => isKind(s, 'face-');
-export const faceList = (stickers: StickerItem[], prefix = 'face-'): StickerItem[] => stickers.filter((s) => isKind(s, prefix)).sort((a, b) => a.start - b.start);
-export function faceCounts(stickers: StickerItem[], prefix = 'face-'): Record<string, number> {
+export const faceList = (stickers: StickerItem[], prefix: KindMatch = 'face-'): StickerItem[] => stickers.filter((s) => isKind(s, prefix)).sort((a, b) => a.start - b.start);
+export function faceCounts(stickers: StickerItem[], prefix: KindMatch = 'face-'): Record<string, number> {
   const out: Record<string, number> = {};
   for (const s of faceList(stickers, prefix)) out[s.stickerId] = (out[s.stickerId] ?? 0) + 1;
   return out;
 }
 /** 同一款用 4 次以上、或任何 6 秒內同時有 4 個以上表情，就提醒（只是提醒，不會自動改） */
-export function faceWarnings(stickers: StickerItem[], nameOf: (id: string) => string, prefix = 'face-', noun = '表情'): string[] {
+export function faceWarnings(stickers: StickerItem[], nameOf: (id: string) => string, prefix: KindMatch = 'face-', noun = '表情'): string[] {
   const list = faceList(stickers, prefix);
   const out: string[] = [];
   for (const [id, n] of Object.entries(faceCounts(stickers, prefix))) if (n >= 4) out.push(`「${nameOf(id)}」用了 ${n} 次，看起來會重複`);
@@ -77,12 +79,12 @@ export function faceWarnings(stickers: StickerItem[], nameOf: (id: string) => st
   }
   return out;
 }
-export const replaceFaces = (stickers: StickerItem[], ids: Set<string>, newStickerId: string, prefix = 'face-'): { stickers: StickerItem[]; changed: number } => {
+export const replaceFaces = (stickers: StickerItem[], ids: Set<string>, newStickerId: string, prefix: KindMatch = 'face-'): { stickers: StickerItem[]; changed: number } => {
   let changed = 0;
   const next = stickers.map((s) => { if (!ids.has(s.id) || !isKind(s, prefix) || s.stickerId === newStickerId) return s; changed++; return { ...s, stickerId: newStickerId }; });
   return { stickers: changed ? next : stickers, changed };
 };
-export const removeFaces = (stickers: StickerItem[], ids: Set<string>, prefix = 'face-'): { stickers: StickerItem[]; removed: number } => {
+export const removeFaces = (stickers: StickerItem[], ids: Set<string>, prefix: KindMatch = 'face-'): { stickers: StickerItem[]; removed: number } => {
   const next = stickers.filter((s) => !(ids.has(s.id) && isKind(s, prefix)));
   return { stickers: next.length === stickers.length ? stickers : next, removed: stickers.length - next.length };
 };

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { DEFAULT_FACE_OPTS, FACE_ANIMS, FACE_LENGTHS, FACE_POS, FACE_SIZES, FACE_TONES, faceList, faceOver, faceSeries, faceWarnings, faceWidthRatio, removeFaces, replaceFaces, type FaceOpts, type FacePos, type ToneId } from '../../lib/stickerFace';
+import { DEFAULT_FACE_OPTS, type KindMatch, FACE_ANIMS, FACE_LENGTHS, FACE_POS, FACE_SIZES, FACE_TONES, faceList, faceOver, faceSeries, faceWarnings, faceWidthRatio, removeFaces, replaceFaces, type FaceOpts, type FacePos, type ToneId } from '../../lib/stickerFace';
 import { stickerDef, stickerUrl, STICKERS } from '../../lib/stickers';
 import { aspectSize, totalDuration } from '../../lib/timeline';
 import { formatTime } from '../../lib/format';
@@ -13,6 +13,7 @@ const sel = 'h-7 rounded-lg border border-line bg-surface px-1.5 text-[11px]';
 const chip = (on: boolean) => `rounded-lg px-2 py-1 text-[11px] font-bold ${on ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-ink'}`;
 export const FACE_OPTS_KEY = 'silhouette.faceOpts';
 export const BADGE_OPTS_KEY = 'silhouette.badgeOpts';
+export const POINTER_OPTS_KEY = 'silhouette.pointerOpts';
 export const readFaceOpts = (key = FACE_OPTS_KEY): FaceOpts => { try { return { ...DEFAULT_FACE_OPTS, ...JSON.parse(localStorage.getItem(key) ?? '{}') }; } catch { return DEFAULT_FACE_OPTS; } };
 
 /** 表情設定：大小、時長、位置、動畫、臉色，真實比例預覽，一次加一排 */
@@ -82,13 +83,13 @@ export function FaceSettings({ opts, setOpts, previewId, sound, noun = '表情',
 }
 
 /** 專案裡的表情清單：用量提醒、跳過去、批次換款、刪除 */
-export function FaceList({ prefix = 'face-', noun = '表情', tid = 'face', category = 'face' }: { prefix?: string; noun?: string; tid?: string; category?: string }) {
+export function FaceList({ prefix = 'face-', noun = '表情', tid = 'face', category = 'face' }: { prefix?: KindMatch; noun?: string; tid?: string; category?: string }) {
   const toast = useToast();
   const stickers = useEditor((s) => s.data.stickers);
   const list = useMemo(() => faceList(stickers, prefix), [stickers, prefix]);
   const warnings = useMemo(() => faceWarnings(stickers, (id) => stickerDef(id)?.name ?? id, prefix, noun), [stickers, prefix, noun]);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
-  const [target, setTarget] = useState(prefix === 'face-' ? 'face-smile' : 'badge-new');
+  const [target, setTarget] = useState(category === 'face' ? 'face-smile' : category === 'badge' ? 'badge-new' : 'arrow-right');
   const ids = new Set([...picked].filter((id) => list.some((s) => s.id === id)));
   const faces = STICKERS.filter((s) => s.category === category);
   const counts = list.reduce<Record<string, number>>((m, s) => ({ ...m, [s.stickerId]: (m[s.stickerId] ?? 0) + 1 }), {});

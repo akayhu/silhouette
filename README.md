@@ -125,6 +125,7 @@ npm run dev
 | 我的音樂進階 | `myMusic.ts`（搜尋排序、改名備註、只用一段、響度標示、使用處數、統一音量，純計算）；`musicPlace.ts` `loopFrom`；`MusicPanel.tsx` 我的音樂分頁 |
 | 聲音大小進階 | `soundLevels.ts`（各組音量、場景預覽、存場景、獨奏、靜音總覽、人聲與配樂差距建議、整體響度對目標，純計算）；`mixPresets.ts` 支援朗讀音量與「不動」；`SoundMixer.tsx` 面板 |
 | 音訊工具進階 | `audioToolsPlus.ts`（結構編輯與保留段落、段落標記、串接順序與總長、環境音範圍鋪設、音訊量測與健康檢查，純計算）；`AudioProTools.tsx` 音訊工具分頁 |
+| 字幕清單進階 | `captionList.ts`（篩選與排序、校對進度、單句刪除／複製／挪動、播放頭所在句，純計算）；`TextPanel.tsx`、`CaptionRow.tsx` 字幕清單 |
 | 音訊工具 | `musicStructure.ts`（結構分段、小節縮短）、`beatTune.ts`（節拍校正、剪接點對拍）、`audioPro.ts`（環境音合成、底噪、爆音與風聲修復、錄音對時、前奏尾奏起伏、多首串接）、`visualRecommend.ts`（依畫面推薦）；介面在 `AudioProTools.tsx`、`VisualRecommend.tsx` |
 | 影片封面 | 仿剪映：從影片挑畫面或用圖片、加上可拖曳的封面標題；當作專案縮圖、下載 PNG，或匯出時放在影片開頭 0.1 秒 |
 | 復原／重做、快捷鍵 | 按 `?` 看全部快捷鍵（播放 J／K／L、字幕對時 `[` `]` 等） |

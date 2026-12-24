@@ -13,6 +13,9 @@ import { useEditor } from '../store';
 import { ensureUnlocked, LockedBanner } from '../locks';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 import { CaptionRow } from './CaptionRow';
+import { checkCaptions, ISSUE_LABELS, type IssueKind } from '../../lib/captionCheck';
+import { arrangeList, cpsOf, currentCaptionId, deleteCaption, duplicateCaption, filterCounts, neighborId, nudgeCaption, reviewProgress, setReviewed, type ListFilter, type ListSort } from '../../lib/captionList';
+import { uid } from '../../lib/format';
 import { CaptionCheck } from './CaptionCheck';
 import { CaptionTools } from './CaptionTools';
 
@@ -57,6 +60,13 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
   const [scope, setScope] = useState<Scope>('visible');
   const [content, setContent] = useState<SubtitleContent>('both');
   const [page, setPage] = useState(0);
+  const [listFilter, setListFilter] = useState<ListFilter>('all');
+  const [listSort, setListSort] = useState<ListSort>('time');
+  const [follow, setFollow] = useState(true);
+  const [playId, setPlayId] = useState<string | null>(null);
+  const aspect = useEditor((s) => s.data.aspect);
+  const playing = useEditor((s) => s.playing);
+  const activeId = useEditor((s) => currentCaptionId(s.data.captions, s.time));
   const [offset, setOffset] = useState('0');
   const [preset, setPreset] = useState(0);
   const [emphasisOn, setEmphasisOn] = useState(false);
@@ -79,7 +89,14 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
     const q = flowerSearch.trim();
     return q ? FLOWER_STYLES.filter((f) => f.name.includes(q)) : FLOWER_STYLES;
   }, [flowerSearch]);
-  const filtered = useMemo(() => eligible.filter((c) => matchesCaption(c, find, matchCase)), [eligible, find, matchCase]);
+  const issueMap = useMemo(() => {
+    const m: Record<string, string[]> = {};
+    for (const i of checkCaptions(captions, aspect)) (m[i.id] ??= []).push(i.kind);
+    return m;
+  }, [captions, aspect]);
+  const counts = useMemo(() => filterCounts(eligible, issueMap), [eligible, issueMap]);
+  const progress = useMemo(() => reviewProgress(eligible.filter((c) => !c.role)), [eligible]);
+  const filtered = useMemo(() => arrangeList(eligible.filter((c) => matchesCaption(c, find, matchCase)), { filter: listFilter, sort: listSort, issues: issueMap }), [eligible, find, matchCase, listFilter, listSort, issueMap]);
   const checked = new Set(selected.filter((s) => s.type === 'caption').map((s) => s.id));
   const targets = scope === 'selected' ? eligible.filter((c) => checked.has(c.id)) : scope === 'all' ? eligible : filtered;
   const targetIds = new Set(targets.map((c) => c.id));
@@ -130,13 +147,13 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
     const state = useEditor.getState();
     if (state.data.captions.find((c) => c.id === id)?.text === text) return;
     if (editing.current?.id !== id || !editing.current.checkpointed) { state.checkpoint(); editing.current = { id, checkpointed: true }; }
-    state.live((d) => ({ ...d, captions: d.captions.map((c) => c.id === id ? { ...c, text } : c) }));
+    state.live((d) => ({ ...d, captions: d.captions.map((c) => c.id === id ? { ...c, text, edited: true } : c) }));
   };
   const changeTranslation = (id: string, translation: string) => {
     if (!ensureUnlocked('caption')) return;
     const state = useEditor.getState();
     if (editing.current?.id !== id || !editing.current.checkpointed) { state.checkpoint(); editing.current = { id, checkpointed: true }; }
-    state.live((d) => ({ ...d, captions: d.captions.map((c) => c.id === id ? { ...c, translation } : c) }));
+    state.live((d) => ({ ...d, captions: d.captions.map((c) => c.id === id ? { ...c, translation, edited: true } : c) }));
   };
   const split = (id: string) => apply((d) => {
     const caption = d.captions.find((c) => c.id === id);
@@ -159,6 +176,51 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
     let id = '';
     apply((d) => { const result = mergeCaptions(d.captions, checkedEligible); id = result.id; return { ...d, captions: result.captions }; }, '已合併；沿用第一句樣式，保留各句換行。');
     if (id) useEditor.getState().select({ type: 'caption', id });
+  };
+  // 單句操作、就地試聽、跟著播放捲動
+  const plain = useMemo(() => eligible.filter((c) => !c.role), [eligible]);
+  const delOne = (id: string) => apply((d) => ({ ...d, captions: deleteCaption(d.captions, id) }), '已刪除這一句，可以復原。');
+  const dupOne = (id: string) => {
+    let nid: string | null = null;
+    apply((d) => { const r = duplicateCaption(d.captions, id, uid); nid = r.id; return { ...d, captions: r.captions }; }, '已複製，接在這一句後面。');
+    if (nid) useEditor.getState().select({ type: 'caption', id: nid });
+  };
+  const mergeNeighbor = (id: string, dir: -1 | 1) => {
+    const other = neighborId(plain, id, dir);
+    if (!other) return;
+    let nid = '';
+    apply((d) => { const r = mergeCaptions(d.captions, new Set([id, other])); nid = r.id; return { ...d, captions: r.captions }; }, dir < 0 ? '已和上一句合併。' : '已和下一句合併。');
+    if (nid) useEditor.getState().select({ type: 'caption', id: nid });
+  };
+  const nudgeOne = (id: string, delta: number) => apply((d) => ({ ...d, captions: nudgeCaption(d.captions, id, delta) }));
+  const reviewOne = (id: string, flag: boolean) => apply((d) => ({ ...d, captions: setReviewed(d.captions, new Set([id]), flag) }));
+  const reviewMany = (ids: string[], flag: boolean) => apply((d) => ({ ...d, captions: setReviewed(d.captions, new Set(ids), flag) }), flag ? `已把 ${ids.length} 句標為已校對。` : `已取消 ${ids.length} 句的已校對。`);
+  const playOne = (c: { id: string; start: number }) => {
+    const st = useEditor.getState();
+    if (playId === c.id) { st.setPlaying(false); setPlayId(null); return; }
+    seek(c.start); st.setPlaying(true); setPlayId(c.id);
+  };
+  useEffect(() => {
+    if (!playId) return;
+    const c = useEditor.getState().data.captions.find((x) => x.id === playId);
+    if (!c) { setPlayId(null); return; }
+    return useEditor.subscribe((s) => {
+      if (!s.playing) setPlayId(null);
+      else if (s.time >= c.end) { s.setPlaying(false); setPlayId(null); }
+    });
+  }, [playId]);
+  const showCaption = (id: string) => {
+    const at = filtered.findIndex((c) => c.id === id);
+    if (at < 0) return false;
+    setPage(Math.floor(at / PAGE));
+    requestAnimationFrame(() => document.querySelector(`[data-caption-id="${id}"]`)?.scrollIntoView({ block: 'nearest' }));
+    return true;
+  };
+  useEffect(() => { if (follow && playing && activeId) showCaption(activeId); }, [activeId, follow, playing]);
+  const jumpToCurrent = () => {
+    if (!activeId) return inform('播放頭還沒到第一句字幕。');
+    if (!showCaption(activeId)) return inform('播放頭所在那句被目前的篩選或搜尋藏起來了。');
+    useEditor.getState().select({ type: 'caption', id: activeId });
   };
   const exportFile = (format: 'srt' | 'vtt' | 'ass' | 'txt' | 'txt-time') => {
     try {
@@ -257,16 +319,45 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
           <button className="text-ink-soft" onClick={() => useEditor.getState().setSelected(selected.filter((s) => s.type !== 'caption'))}>取消勾選</button>
           <button disabled={locked || checkedEligible.size < 2} className="ml-auto font-bold text-brand disabled:opacity-40" title="合併相鄰字幕；沿用第一句樣式，跨空白處也會連成同一段" onClick={merge}>合併勾選 {checkedEligible.size} 句</button>
         </div>
+        <div className="mt-3 space-y-2 rounded-xl bg-sunken p-2.5 text-[11px]" data-testid="cap-list-bar">
+          <div className="flex items-center gap-2" data-testid="cap-progress">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface"><div className="h-full bg-mint" style={{ width: `${progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%` }} /></div>
+            <span className="tabular-nums font-bold text-ink-soft" data-testid="cap-progress-text">已校對 {progress.done}／{progress.total}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="font-extrabold text-ink-soft">顯示
+              <select data-testid="cap-filter" value={listFilter} onChange={(e) => { setListFilter(e.target.value as ListFilter); setPage(0); }} className={`${field} mt-1 font-normal`}>
+                <option value="all">全部（{counts.all}）</option>
+                <option value="issue">有問題（{counts.issue}）</option>
+                {(Object.keys(ISSUE_LABELS) as IssueKind[]).filter((k) => counts['kind:' + k]).map((k) => <option key={k} value={`kind:${k}`}>　{ISSUE_LABELS[k]}（{counts['kind:' + k]}）</option>)}
+                <option value="unreviewed">還沒校對（{counts.unreviewed}）</option>
+                <option value="reviewed">已校對（{counts.reviewed}）</option>
+                <option value="words">有逐字時間（{counts.words}）</option>
+                <option value="edited">我改過的（{counts.edited}）</option>
+              </select>
+            </label>
+            <label className="font-extrabold text-ink-soft">排序
+              <select data-testid="cap-sort" value={listSort} onChange={(e) => { setListSort(e.target.value as ListSort); setPage(0); }} className={`${field} mt-1 font-normal`}>
+                <option value="time">依時間</option><option value="length">依長度（長的在前）</option><option value="cps">依每秒字數（快的在前）</option>
+              </select>
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="rounded bg-surface px-2 py-1 font-bold text-ink-soft hover:text-brand disabled:opacity-40" disabled={locked || !filtered.some((c) => !c.role && !c.reviewed)} data-testid="cap-review-all" onClick={() => reviewMany(filtered.filter((c) => !c.role && !c.reviewed).map((c) => c.id), true)}>列表全標為已校對</button>
+            <button type="button" className="rounded bg-surface px-2 py-1 font-bold text-ink-soft hover:text-brand" data-testid="cap-jump" onClick={jumpToCurrent}>跳到播放頭這句</button>
+            <label className="flex items-center gap-1 font-semibold text-ink-soft"><input type="checkbox" className="accent-brand" data-testid="cap-follow" checked={follow} onChange={(e) => setFollow(e.target.checked)} />播放時跟著捲動</label>
+          </div>
+        </div>
         <p className="mt-2 text-[10px] text-ink-mute">Enter 下一句・Shift+Enter 換行・⌘／Ctrl+Enter 依文字游標拆句。批次操作可復原。</p>
         {pagination}
         {!filtered.length ? <p className="rounded-xl bg-sunken p-3 text-xs text-ink-soft">{eligible.length ? '沒有符合搜尋條件的字幕。' : '還沒有一般字幕，可新增、匯入或使用 AI 自動字幕。'}</p> : <ul className="space-y-2">
-          {visible.map((c, index) => <CaptionRow key={c.id} caption={c} number={currentPage * PAGE + index + 1} checked={checked.has(c.id)} active={selection?.id === c.id} locked={locked}
+          {visible.map((c, index) => <CaptionRow key={c.id} tags={(issueMap[c.id] ?? []).map((k) => ISSUE_LABELS[k as IssueKind] ?? k)} cps={c.role ? undefined : cpsOf(c)} current={activeId === c.id} ops={c.role ? undefined : { del: () => delOne(c.id), dup: () => dupOne(c.id), mergePrev: neighborId(plain, c.id, -1) ? () => mergeNeighbor(c.id, -1) : undefined, mergeNext: neighborId(plain, c.id, 1) ? () => mergeNeighbor(c.id, 1) : undefined, nudge: (dl) => nudgeOne(c.id, dl), play: () => playOne(c), playing: playId === c.id, toggleReviewed: () => reviewOne(c.id, !c.reviewed) }} caption={c} number={currentPage * PAGE + index + 1} checked={checked.has(c.id)} active={selection?.id === c.id} locked={locked}
             inputRef={(el) => { if (el) inputs.current.set(c.id, el); else inputs.current.delete(c.id); }}
             toggle={() => { if (ensureUnlocked('caption')) useEditor.getState().toggleSelect({ type: 'caption', id: c.id }); }}
             focus={() => focus(c.id, c.start)} change={(text) => changeText(c.id, text)} changeTranslation={(text) => changeTranslation(c.id, text)} split={() => { split(c.id); editing.current = null; }} next={() => next(c.id)} blur={() => { editing.current = null; }} error={(text) => inform(text, true)}
             retime={(start, end) => {
               if (start < 0 || end <= start) throw new Error('結束時間必須晚於開始時間。');
-              apply((d) => ({ ...d, captions: d.captions.map((x) => x.id === c.id ? { ...x, start, end } : x) }));
+              apply((d) => ({ ...d, captions: d.captions.map((x) => x.id === c.id ? { ...x, start, end, edited: true } : x) }));
             }} />)}
         </ul>}
         {filtered.length > PAGE && pagination}

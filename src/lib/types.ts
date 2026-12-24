@@ -436,6 +436,10 @@ export interface Caption {
   translationStash?: Record<string, { text: string; of: string }>;
   /** 翻譯行字級的縮放（0.6～1），翻得太長時縮小用 */
   translationScale?: number;
+  /** 你在清單裡手動改過文字、翻譯或時間 */
+  edited?: boolean;
+  /** 在字幕清單裡標記為「已校對」 */
+  reviewed?: boolean;
   /** 智能剪輯加上的花字（重新套用模板時會先移除） */
   role?: 'flower' | 'card';
   /** 圖卡種類（role 是 card 時） */

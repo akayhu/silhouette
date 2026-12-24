@@ -3,7 +3,10 @@ import { useProxyJobs } from '../../lib/proxy';
 import { planRelink, unreadableHint, type RelinkGuess } from '../../lib/mediaFiles';
 import { placeMain } from '../../lib/mediaPlace';
 import { audioPeaks } from '../../lib/media';
-import { importOrReuse, withBusy } from '../mediaImport';
+import { getFolderMode, importBatch, setFolderMode, withBusy } from '../mediaImport';
+import { FOLDER_MODES, bytesText, type FolderMode } from '../../lib/importPlan';
+import { probeHealth } from '../../lib/healthProbe';
+import { ImportReview } from '../ImportReview';
 import { FreeSpaceDialog } from './FreeSpaceDialog';
 import { builtinOf } from '../../lib/builtinMedia';
 import { isMissing, isOnServer, moveToDevice, relinkFiles, saveLocalFile, storageUsage } from '../../lib/localMedia';
@@ -122,15 +125,7 @@ export function placeAt(items: MediaItem[], at: number, how: 'playhead' | 'drop'
 /** 拖放或貼上的檔案：加進素材庫並放上時間軸。沒有指定位置時，影片圖片接在主軌最後、音訊放在播放頭 */
 export async function importAndPlace(files: { file: File; folder?: string | null }[], at?: { time: number; overlay: boolean }) {
   const items: MediaItem[] = [];
-  for (const { file, folder } of files) {
-    try {
-      const { media, reused } = await importOrReuse(file, importMediaFile);
-      if (folder && !reused) useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === media.id ? { ...x, folder } : x)) }));
-      items.push(media);
-    } catch (error) {
-      notify((error as Error).message, 'error');
-    }
-  }
+  await importBatch(files, (f) => importMediaFile(f), (_entry, media) => items.push(media));
   if (!items.length) return;
   if (at) placeAt(items, at.time, at.overlay ? 'overlay' : 'drop');
   else items.forEach((m) => addToTimeline(m));
@@ -142,10 +137,10 @@ export async function importAndPlace(files: { file: File; folder?: string | null
  * 素材面板與首次使用引導共用；不放上時間軸，由呼叫端決定。
  */
 export function importMediaFile(original: File): Promise<MediaItem> {
-  return withBusy(original.name, () => addFileToLibrary(original));
+  return withBusy(original.name, (progress) => addFileToLibrary(original, progress));
 }
 
-async function addFileToLibrary(original: File): Promise<MediaItem> {
+async function addFileToLibrary(original: File, progress: (p: number) => void = () => {}): Promise<MediaItem> {
   // 動態 GIF 先在這台電腦轉成影片，才能在時間軸上播放和匯出；轉不了就當一般圖片
   let file = original;
   if (isGifFile(original)) {
@@ -162,11 +157,16 @@ async function addFileToLibrary(original: File): Promise<MediaItem> {
     const meta = await probe(preview, kind).catch(() => {
       throw new Error(unreadableHint(file.name, file.type));
     });
+    progress(0.3);
     const peaks = kind === 'audio' && file.size < 60 * 1024 * 1024 ? await audioPeaks(file) : undefined;
     const thumb = kind === 'video' ? await videoPoster(preview) : kind === 'image' ? await imageThumb(preview) : undefined;
+    progress(0.55);
     const id = uid();
     const { url, local } = await saveLocalFile(id, file, file.name);
-    const m: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind, url, origin: 'upload', thumb, local, added: Date.now(), taken: original.lastModified || undefined, ...(peaks ? { peaks } : {}), ...meta };
+    progress(0.85);
+    // 素材體檢：讀音軌與幀率（失敗或太久就略過，不影響加入）
+    const health = kind === 'video' ? await probeHealth(file) : undefined;
+    const m: MediaItem = { id, name: file.name.replace(/\.[^.]+$/, ''), kind, url, origin: 'upload', thumb, local, added: Date.now(), taken: original.lastModified || undefined, ...(peaks ? { peaks } : {}), ...(health && Object.keys(health).length ? { health } : {}), ...meta };
     useEditor.getState().commit((d) => ({ ...d, media: [...d.media, m] }));
     return m;
   } finally {
@@ -190,10 +190,17 @@ export function MediaPanel() {
 
   /** 拖進來或選整個資料夾時，記下每個檔案要放進哪個素材資料夾 */
   const folderOf = useRef(new Map<File, string | null>());
+  const [review, setReview] = useState<File[] | null>(null);
+  const [folderMode, setFolderModeState] = useState<FolderMode>(getFolderMode);
   const upload = (files: FileList | File[], folders?: Map<File, string | null>) => {
     // 先轉成陣列：呼叫端接著會清空 input，FileList 會跟著變空
     const list = Array.from(files);
     folders?.forEach((v, k) => folderOf.current.set(k, v));
+    // 一次選很多個先列出來確認；只有一個就直接加
+    if (list.length >= 2) setReview(list);
+    else proceed(list);
+  };
+  const proceed = (list: File[]) => {
     if (list.some((f) => kindOf(f) === 'video')) setAsking(list);
     else void addFiles(list, false);
   };
@@ -209,25 +216,23 @@ export function MediaPanel() {
   };
 
   const addFiles = async (files: File[], autoEdit: boolean) => {
-    for (const file of files) {
-      try {
-        const first = useEditor.getState().data.clips.length === 0 && kindOf(file) !== 'audio';
-        const { media: m, reused } = await importOrReuse(file, importMediaFile);
-        const folder = folderOf.current.get(file);
-        folderOf.current.delete(file);
+    const entries = files.map((file) => ({ file, folder: folderOf.current.get(file) }));
+    await importBatch(
+      entries,
+      (f) => importMediaFile(f),
+      (entry, m, reused) => {
+        folderOf.current.delete(entry.file);
+        const first = useEditor.getState().data.clips.length === 0 && m.kind !== 'audio';
         if (reused) {
           if (first) addToTimeline(m);
-          toast(`沿用素材庫裡的「${m.name}」`, 'info');
-          continue;
+          if (files.length === 1) toast(`沿用素材庫裡的「${m.name}」`, 'info');
+          return;
         }
-        if (folder) useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === m.id ? { ...x, folder } : x)) }));
         // 影片交給自動剪輯，分析完讓使用者選版本後才放上時間軸
         if (m.kind === 'video' && autoEdit) useAutoEdit.getState().enqueue(m);
         else if (first) addToTimeline(m);
-      } catch (err) {
-        toast((err as Error).message, 'error');
-      }
-    }
+      },
+    );
   };
 
   const missing = media.filter(isMissing);
@@ -318,6 +323,7 @@ export function MediaPanel() {
 
   return (
     <PanelShell>
+      {review && <ImportReview files={review} onCancel={() => setReview(null)} onConfirm={(picked) => { setReview(null); proceed(picked); }} />}
       <Modal open={!!asking} onClose={() => answer(false)}>
         <h2 className="flex items-center gap-2 text-xl font-extrabold">
           <Sparkles className="size-5 text-coral" /> 要自動剪輯嗎？
@@ -391,6 +397,12 @@ export function MediaPanel() {
       <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => setBuiltin(true)} data-testid="open-builtin">
         <Palette className="size-4" /> 內建背景與特效素材
       </Button>
+      <label className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-ink-soft">
+        自動分資料夾
+        <select value={folderMode} onChange={(e) => { setFolderModeState(e.target.value as FolderMode); setFolderMode(e.target.value as FolderMode); }} data-testid="folder-mode" className="h-7 rounded-lg border border-line bg-surface px-1.5 text-[11px]">
+          {FOLDER_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        </select>
+      </label>
       <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-ink-mute">
         <HardDrive className="mt-0.5 size-3.5 shrink-0" />
         素材只存在這台裝置的瀏覽器裡，不會上傳。換電腦或清除瀏覽器資料後需要重新提供素材，請保留原始檔案，或在「我的專案」匯出專案檔備份。

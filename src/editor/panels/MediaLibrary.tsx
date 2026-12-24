@@ -17,6 +17,7 @@ import { openMix } from '../toolNav';
 import { pickForMix } from './mixJob';
 import { MediaPreview } from '../MediaPreview';
 import { useEditor } from '../store';
+import { healthFlags } from '../../lib/mediaHealth';
 import { addToOverlay, addToTimeline, MEDIA_DRAG_TYPE, patchMedia, placeAt, ProxyTag } from './MediaPanel';
 import { audioPeaks } from '../../lib/media';
 import { useCommon } from './CommonLibrary';
@@ -564,6 +565,7 @@ interface CardProps {
 }
 
 function MediaCard(p: CardProps) {
+  const aspect = useEditor((s) => s.data.aspect);
   const { m, grid } = p;
   const kindLabel = m.origin === 'tts' ? '朗讀配音' : m.origin === 'library' ? '音樂庫' : m.builtin ? '內建素材' : m.kind === 'video' ? '影片' : m.kind === 'image' ? '圖片' : '音訊';
   const KindIcon = m.kind === 'video' ? Film : m.kind === 'image' ? ImageIcon : Music;
@@ -613,6 +615,9 @@ function MediaCard(p: CardProps) {
             {p.used && <span className="rounded bg-mint-soft px-1 font-bold text-mint">{p.uses > 1 ? `用了 ${p.uses} 處` : '使用中'}</span>}
             {isMissing(m) && <span className="rounded bg-brand-soft px-1 font-bold text-brand">需重新提供</span>}
             <ProxyTag media={m} />
+            {healthFlags(m, aspect).map((fl) => (
+              <span key={fl.id} title={fl.hint} data-testid={`health-${fl.id}`} className="rounded bg-amber-100 px-1 font-bold text-amber-800">{fl.label}</span>
+            ))}
           </div>
           {m.note && <div className="mt-0.5 truncate text-[10px] text-ink-soft" title={m.note}>📝 {m.note}</div>}
           {(m.tags?.length || p.tagging) && (

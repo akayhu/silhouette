@@ -88,6 +88,8 @@ export interface MediaItem {
   fav?: boolean;
   /** 素材庫的資料夾名稱 */
   folder?: string;
+  /** 匯入時讀到的音軌與幀率資訊（素材體檢用） */
+  health?: { audio?: boolean; vfr?: boolean; fps?: number };
   /** 加入素材庫的時間（毫秒），「最新加入」排序用 */
   added?: number;
   /** 程式產生的內建素材（沒有版權問題）：種類名稱 */

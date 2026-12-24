@@ -426,6 +426,8 @@ export interface Caption {
   style: CaptionStyle;
   /** 逐字時間（時間軸秒數）。文字或位置被改到對不上時視為失效，改用整句時間 */
   words?: CaptionWord[];
+  /** 文字剪輯裡手動標的說話者（A～D），只用來分色、選取與匯出 */
+  speaker?: string;
   /** 雙語字幕：第二行的翻譯（顯示在原文下方、字小一點） */
   translation?: string;
   /** 翻譯當下的原文；之後原文改了就提醒翻譯可能過期 */

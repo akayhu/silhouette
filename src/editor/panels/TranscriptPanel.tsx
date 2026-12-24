@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Headphones, Scissors, Search, X } from 'lucide-react';
+import { Download, Headphones, Scissors, Search, X } from 'lucide-react';
 import { formatCaptionTime, orderedCaptions } from '../../lib/captions';
 import { formatTime } from '../../lib/format';
 import { audioCategoryOf, captionWords, cutTranscript, mainDuration } from '../../lib/timeline';
@@ -14,7 +14,8 @@ import { suggestCuts, type CutSuggestion } from '../../lib/cutSuggestions';
 import { Button, useToast, useUpgrade } from '../../components/ui';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
-import { complement, cutListText, cutPreview, DEFAULT_PHRASES, FILLER_WORD, findPauses, findPhrases, findRepeatedLines, findStutters, lineSpeed, matchText, mergeRanges, shortenPauses, speechStats, survivingKeys } from '../../lib/transcriptTools';
+import { complement, cutListText, cutPreview, DEFAULT_PHRASES, FILLER_WORD, findPhrases, findRepeatedLines, findStutters, lineSpeed, mergeRanges, speechStats, survivingKeys } from '../../lib/transcriptTools';
+import { estimateWords, exportTranscript, invertKeys, keysInRange, keysToEnd, keysFromStart, listPauses, matchMany, pauseRanges, seamRanges, speakerCounts, speakerKeys, SPEAKERS, SPEAKER_COLORS, stepTime, suggestPauseMin } from '../../lib/transcriptPlus';
 
 const PHRASE_KEY = 'silhouette.transcriptPhrases';
 const FOLLOW_KEY = 'silhouette.transcriptFollow';
@@ -84,7 +85,12 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [extra, setExtra] = useState<Range[]>([]);
+  const [pauses, setPauses] = useState<{ mode: 'cut' | 'shorten'; min: number; off: string[] } | null>(null);
+  const [seen, setSeen] = useState<number[]>([]);
+  const [exFormat, setExFormat] = useState<'txt' | 'md' | 'srt'>('txt');
+  const [exMode, setExMode] = useState<'before' | 'after'>('before');
+  const pauseRows = useMemo(() => (pauses ? listPauses(tokens, pauses.min) : []), [tokens, pauses]);
+  const extra = useMemo<Range[]>(() => (pauses ? pauseRanges(pauseRows, new Set(pauses.off), pauses.mode) : []), [pauses, pauseRows]);
   const [query, setQuery] = useState('');
   const [hit, setHit] = useState(0);
   const [pauseMin, setPauseMin] = useState(0.6);
@@ -109,7 +115,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
   useEffect(() => {
     setPicked((p) => (p.size ? survivingKeys(prevTimes.current, tokens, p) : p));
     setAnchor(null);
-    setExtra([]);
+    setPauses(null);
     prevTimes.current = new Map(tokens.map((t) => [t.key, [t.start, t.end] as [number, number]]));
   }, [tokens]);
 
@@ -118,7 +124,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
   const fillers = useMemo(() => tokens.filter((t) => FILLER.test(t.text)), [tokens]);
   const untimed = lines.filter((l) => !l.timed).length;
   const stats = useMemo(() => speechStats(tokens, (t) => FILLER.test(t)), [tokens]);
-  const search = useMemo(() => matchText(tokens, query), [tokens, query]);
+  const search = useMemo(() => matchMany(tokens, query), [tokens, query]);
   const total = currentDuration;
   const hasSel = picked.size > 0 || extra.length > 0;
   const preview = useMemo(() => (picked.size ? cutPreview(lines.map((l) => ({ id: l.caption.id, text: l.caption.text, tokens: l.tokens })), picked) : []), [lines, picked]);
@@ -131,7 +137,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
     const n = speedSelection(ranges, factor);
     if (!n) return toast('選取的範圍沒有影片可以變速', 'info');
     setPicked(new Set());
-    setExtra([]);
+    setPauses(null);
     toast(`已把 ${ranges.length} 段改成 ${factor} 倍速；字幕跟著移動，音訊、貼紙只移動起點`, 'success');
   };
   const restoreAll = () => {
@@ -151,6 +157,50 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
   };
   const addKeys = (keys: Set<string>) => setPicked(new Set([...picked, ...keys]));
 
+  const spLines = useMemo(() => lines.map((l) => ({ id: l.caption.id, speaker: l.caption.speaker, tokens: l.tokens })), [lines]);
+  const spCounts = useMemo(() => speakerCounts(spLines), [spLines]);
+  const invert = () => setPicked(invertKeys(tokens, picked));
+  const selectLine = () => {
+    const line = (cursor && lines.find((l) => l.tokens.some((t) => t.key === cursor))) || lines.find((l) => time >= l.caption.start && time < l.caption.end);
+    if (!line) return toast('先點一個字，或把播放頭放在要選的那句', 'info');
+    addKeys(new Set(line.tokens.map((t) => t.key)));
+  };
+  const toEdge = (edge: 'start' | 'end') => {
+    const key = cursor ?? tokens.find((t) => t.end > time)?.key;
+    if (!key) return toast('先點一個字，再選到結尾或從開頭', 'info');
+    addKeys(edge === 'end' ? keysToEnd(tokens, key) : keysFromStart(tokens, key));
+  };
+  const setSpeaker = (id: string, sp: string) => {
+    if (!ensureUnlocked('caption')) return;
+    useEditor.getState().commit((d) => ({ ...d, captions: d.captions.map((c) => (c.id === id ? { ...c, speaker: sp || undefined } : c)) }));
+  };
+  const estimateAll = () => {
+    if (!ensureUnlocked('caption')) return;
+    const ids = new Set(lines.filter((l) => !l.timed).map((l) => l.caption.id));
+    let n = 0;
+    useEditor.getState().commit((d) => ({ ...d, captions: d.captions.map((c) => { if (!ids.has(c.id) || c.role) return c; const w = estimateWords(c.text, c.start, c.end); if (!w) return c; n++; return { ...c, words: w }; }) }));
+    toast(n ? `已替 ${n} 句估算逐字時間（依字數平均分配，不是真的語音時間，剪的位置可能差一點，剪前先試聽）` : '這些句子太短或太短促，沒辦法估算', n ? 'success' : 'info');
+  };
+  const exportFile = () => {
+    const ex = lines.map((l) => ({ start: l.caption.start, end: l.caption.end, text: l.caption.text, speaker: l.caption.speaker, tokens: l.tokens.map((t) => ({ key: t.key, text: t.text, start: t.start, end: t.end })) }));
+    const r = exportTranscript(ex, picked, ranges, { format: exFormat, mode: exMode });
+    if (!r.count) return toast('沒有可以匯出的內容', 'info');
+    const url = URL.createObjectURL(new Blob([r.text], { type: 'text/plain;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `逐字稿${exMode === 'after' ? '（剪後）' : ''}.${exFormat}`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`已匯出 ${r.count} 句`, 'success');
+  };
+  const stepTarget = (dir: 1 | -1) => {
+    const times = [...suggestions.map((c) => c.start), ...listPauses(tokens, pauseMin).map((p) => p.start)];
+    const t = stepTime(times, useEditor.getState().time, dir);
+    if (t === null) return toast(dir === 1 ? '後面沒有可能要剪的地方了' : '前面沒有可能要剪的地方了', 'info');
+    seek(t);
+  };
+  const seamPlay = () => {
+    const r = seamRanges(ranges, total);
+    r.length ? playRanges(r) : toast('先選取要剪的字，再試聽剪接點', 'info');
+  };
   const blocks = useMemo(() => {
     const groups = grouped ? paragraphs(lines.map((l) => l.caption)) : lines.map((_, i) => [i]);
     return groups.map((g) => g.map((i) => lines[i]));
@@ -206,7 +256,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
       if (!done) return toast('選取的範圍太短（不到 0.1 秒），多選幾個字再試', 'info');
       // 做完就清掉選取，下一個動作才不會連這次的字一起套用
       setPicked(new Set());
-      setExtra([]);
+      setPauses(null);
       setAnchor(null);
       toast(mute ? `已${kind === 'beep' ? '換成嗶聲' : '消音'} ${ranges.length} 處，畫面保留` : `已在 ${ranges.length} 處加上特寫推近${kind === 'ding' ? '和提示音' : ''}`, 'success');
     } catch (e) {
@@ -237,7 +287,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
     const title = tokens.filter((t) => picked.has(t.key)).map((t) => t.text).join('').slice(0, 16);
     addChapter(ranges[0][0], title);
     setPicked(new Set());
-    setExtra([]);
+    setPauses(null);
     toast(`已在 ${formatTime(ranges[0][0])} 加上章節；名稱可在時間軸點標記修改`, 'success');
   };
   const chapters = useMemo(() => chaptersOf(markers, total), [markers, total]);
@@ -316,6 +366,13 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
       void navigator.clipboard.writeText(text).then(() => toast(`已複製 ${[...text].length} 個字`, 'success'), () => toast('複製失敗', 'error'));
       return;
     }
+    if (!mod && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'l') { e.preventDefault(); e.stopPropagation(); selectLine(); return; }
+      if (k === 'i') { e.preventDefault(); e.stopPropagation(); invert(); return; }
+      if (k === '[' || k === ']') { e.preventDefault(); e.stopPropagation(); stepTarget(k === ']' ? 1 : -1); return; }
+      if (k === 'p') { e.preventDefault(); e.stopPropagation(); seamPlay(); return; }
+    }
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); move(e.key === 'ArrowRight' ? 1 : -1, e.shiftKey); return; }
     if (e.key === ' ' && cursor) {
       e.preventDefault(); e.stopPropagation();
@@ -331,7 +388,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
     } else if (e.key === 'Escape' && hasSel) {
       e.stopPropagation();
       setPicked(new Set());
-      setExtra([]);
+      setPauses(null);
     }
   };
 
@@ -368,7 +425,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
           <div className="mt-3 space-y-2 rounded-xl border border-line p-2.5" aria-label="文字剪輯工具">
             <div className="flex items-center gap-1.5">
               <Search className="size-3.5 text-ink-mute" />
-              <input aria-label="搜尋逐字稿" data-testid="tr-search" placeholder="搜尋逐字稿" className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-xs" value={query} onChange={(e) => { setQuery(e.target.value); setHit(0); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); gotoHit(e.shiftKey ? hit - 1 : hit + 1); } e.stopPropagation(); }} />
+              <input aria-label="搜尋逐字稿" data-testid="tr-search" placeholder="搜尋逐字稿（用「、」分隔可一次搜多個詞）" className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-xs" value={query} onChange={(e) => { setQuery(e.target.value); setHit(0); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); gotoHit(e.shiftKey ? hit - 1 : hit + 1); } e.stopPropagation(); }} />
               <span data-testid="tr-search-count" className="text-[11px] tabular-nums text-ink-mute">{query ? `${search.starts.length ? hit + 1 : 0}/${search.starts.length}` : ''}</span>
               <button className="rounded px-1.5 py-0.5 text-[11px] font-bold text-ink-soft hover:bg-sunken disabled:opacity-30" disabled={!search.starts.length} onClick={() => gotoHit(hit - 1)} aria-label="上一個">↑</button>
               <button className="rounded px-1.5 py-0.5 text-[11px] font-bold text-ink-soft hover:bg-sunken disabled:opacity-30" disabled={!search.starts.length} onClick={() => gotoHit(hit + 1)} aria-label="下一個">↓</button>
@@ -376,9 +433,39 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
               <label className="flex items-center gap-1">停頓超過<input type="number" step={0.1} min={0.2} max={5} aria-label="停頓門檻秒數" className="w-14 rounded border border-line bg-surface px-1 py-0.5" value={pauseMin} onChange={(e) => setPauseMin(Math.min(5, Math.max(0.2, Number(e.target.value) || 0.6)))} />秒</label>
-              <Button variant="secondary" size="sm" data-testid="pick-pauses" onClick={() => { const r = findPauses(tokens, pauseMin); r.length ? setExtra(r) : toast('沒有這麼長的停頓', 'info'); }}>選取停頓</Button>
-              <Button variant="secondary" size="sm" data-testid="shorten-pauses" onClick={() => { const r = shortenPauses(tokens, Math.max(0.8, pauseMin), 0.3); r.length ? setExtra(r) : toast('沒有需要縮短的停頓', 'info'); }} title="把長停頓壓到 0.3 秒，保留節奏">縮短停頓</Button>
+              <Button variant="secondary" size="sm" data-testid="tr-pause-suggest" title="依這支影片的停頓分布建議門檻" onClick={() => { const v = suggestPauseMin(tokens); v ? (setPauseMin(v), toast(`建議門檻 ${v} 秒（約三成明顯停頓會超過）`, 'info')) : toast('停頓太少，沒有可建議的門檻', 'info'); }}>建議</Button>
+              <Button variant="secondary" size="sm" data-testid="pick-pauses" onClick={() => { listPauses(tokens, pauseMin).length ? setPauses({ mode: 'cut', min: pauseMin, off: [] }) : toast('沒有這麼長的停頓', 'info'); }}>選取停頓</Button>
+              <Button variant="secondary" size="sm" data-testid="shorten-pauses" onClick={() => { const m = Math.max(0.8, pauseMin); pauseRanges(listPauses(tokens, m), new Set(), 'shorten').length ? setPauses({ mode: 'shorten', min: m, off: [] }) : toast('沒有需要縮短的停頓', 'info'); }} title="把長停頓壓到 0.3 秒，保留節奏">縮短停頓</Button>
             </div>
+            {pauses && (
+              <div className="rounded-lg bg-sunken p-2 text-[11px]" data-testid="tr-pause-list">
+                <div className="flex items-center justify-between font-bold"><span>{pauses.mode === 'cut' ? '要剪的停頓' : '要縮短的停頓'}（{pauseRows.length - pauses.off.length}／{pauseRows.length}）</span><button className="text-brand" data-testid="tr-pause-close" onClick={() => setPauses(null)}>清除</button></div>
+                <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto">
+                  {pauseRows.map((r, i) => (
+                    <li key={r.id} className="flex items-center gap-1.5" data-testid={`tr-pause-${i}`}>
+                      <input type="checkbox" aria-label="剪這個停頓" className="accent-brand" checked={!pauses.off.includes(r.id)} onChange={() => setPauses({ ...pauses, off: pauses.off.includes(r.id) ? pauses.off.filter((x) => x !== r.id) : [...pauses.off, r.id] })} />
+                      <span className="min-w-0 flex-1 truncate text-ink-soft">…{r.before}　<b className="tabular-nums text-ink">{r.len.toFixed(1)} 秒</b>　{r.after}…</span>
+                      <button className="font-bold text-brand" onClick={() => playRanges([[Math.max(0, r.start - 1), r.end + 1]])}>試聽</button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]" data-testid="tr-quick">
+              <span className="font-bold text-ink-soft">快速選取</span>
+              <Button variant="secondary" size="sm" data-testid="tr-invert" onClick={invert}>反選</Button>
+              <Button variant="secondary" size="sm" data-testid="tr-line" onClick={selectLine}>這句</Button>
+              <Button variant="secondary" size="sm" data-testid="tr-to-end" onClick={() => toEdge('end')}>到結尾</Button>
+              <Button variant="secondary" size="sm" data-testid="tr-from-start" onClick={() => toEdge('start')}>從開頭</Button>
+              {SPEAKERS.filter((sp) => (spCounts[sp] ?? 0) > 0).map((sp) => <Button key={sp} variant="secondary" size="sm" data-testid={`tr-sp-pick-${sp}`} onClick={() => { addKeys(speakerKeys(spLines, sp)); }}>選 {sp}（{spCounts[sp]} 句）</Button>)}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]" data-testid="tr-export">
+              <span className="font-bold text-ink-soft">匯出逐字稿</span>
+              <select aria-label="匯出內容" data-testid="tr-ex-mode" className="rounded border border-line bg-surface px-1 py-0.5" value={exMode} onChange={(e) => setExMode(e.target.value as 'before' | 'after')}><option value="before">原稿</option><option value="after">剪掉選取之後</option></select>
+              <select aria-label="匯出格式" data-testid="tr-ex-format" className="rounded border border-line bg-surface px-1 py-0.5" value={exFormat} onChange={(e) => setExFormat(e.target.value as 'txt' | 'md' | 'srt')}><option value="txt">txt</option><option value="md">md</option><option value="srt">srt</option></select>
+              <Button variant="secondary" size="sm" data-testid="tr-ex-go" onClick={exportFile}><Download className="size-3.5" /> 匯出</Button>
+            </div>
+            <p className="text-[10px] leading-relaxed text-ink-mute" data-testid="tr-keys">鍵盤：← → 逐字移動（Shift 連選）・空白 選／取消・L 選這句・I 反選・[ ] 上／下一個可能要剪處・P 試聽剪接點・Delete 剪掉</p>
             <label className="flex items-center gap-1.5 text-[11px] text-ink-soft"><input type="checkbox" data-testid="tr-fade" checked={seam ? true : fade} onChange={(e) => { setFade(e.target.checked); useEditor.getState().commit((d) => ({ ...d, seam: e.target.checked ? d.seam ?? 0.04 : undefined })); }} />剪接點聲音淡化（避免啪聲；長度在「音樂 → 聲音大小」調）</label>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-ink-soft">
               <label className="flex items-center gap-1"><input type="checkbox" data-testid="tr-follow" checked={follow} onChange={(e) => { setFollow(e.target.checked); saveFlag(FOLLOW_KEY, e.target.checked); }} />播放時跟隨</label>
@@ -395,14 +482,16 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
           <div className="mt-3 rounded-xl bg-amber-50 p-3" aria-label="可能要剪的段落">
             <div className="text-xs font-extrabold text-amber-900">可能要剪的段落（{suggestions.length} 處）</div>
             <p className="mt-1 text-[11px] leading-relaxed text-amber-800">找到重講的句子或「再一次」「你要說」這類指導語。不會自動剪：先試聽，確定要剪再按「選取」和「剪掉」。</p>
+            <div className="mt-1 flex gap-3 text-[11px] font-bold"><button className="text-brand" data-testid="sug-all" onClick={() => { const k = new Set<string>(); for (const c of suggestions) if (!seen.includes(c.start)) keysInRange(tokens, c.start, c.end).forEach((x) => k.add(x)); k.size ? addKeys(k) : toast('沒有可以選取的建議', 'info'); }}>全部選取</button>{seen.length > 0 && <button className="text-ink-soft" data-testid="sug-reset" onClick={() => setSeen([])}>找回略過的（{seen.length}）</button>}</div>
             <ul className="mt-2 space-y-2">
-              {suggestions.map((c) => (
+              {suggestions.filter((c) => !seen.includes(c.start)).map((c) => (
                 <li key={c.start} className="rounded-lg bg-white/80 p-2 text-[11px] text-[#16171b]">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold tabular-nums">{formatTime(c.start)} - {formatTime(c.end)}　{c.reasons.join('・')}</span>
                     <span className="flex gap-2">
                       <button className="font-bold text-brand" onClick={() => playRanges([[c.start, c.end]])}>試聽</button>
                       <button className="font-bold text-brand" onClick={() => pickSuggestion(c)}>選取</button>
+                      <button className="font-bold text-ink-mute" data-testid="sug-skip" onClick={() => setSeen([...seen, c.start])}>略過</button>
                     </span>
                   </div>
                   <p className="mt-0.5 line-clamp-2 leading-relaxed">{c.text}</p>
@@ -442,6 +531,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
         {untimed > 0 && (
           <p className="mt-3 rounded-xl bg-sunken px-3 py-2 text-xs leading-relaxed text-ink-soft">
             有 {untimed} 句沒有逐字時間（手動輸入、改過字數，或舊版辨識），只能整句剪。到「AI 工具」重新產生字幕，就能逐字剪輯。
+            <button className="ml-1 font-bold text-brand" data-testid="tr-estimate" onClick={estimateAll}>或先依字數估算逐字時間</button>
           </p>
         )}
       </div>
@@ -482,6 +572,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
                   </button>
                   {!grouped && !first.timed && <span data-testid={`untimed-${bi}`} title="這句沒有逐字時間，只能整句剪" className="ml-1 rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-800">整句</span>}
                   {!grouped && (() => { const sp = lineSpeed(first.tokens); return sp && sp.level !== 'ok' ? <span data-testid={`speed-${sp.level}`} className={`ml-1 rounded px-1 text-[10px] font-bold ${sp.level === 'fast' ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-700'}`}>{sp.level === 'fast' ? '語速快' : '語速慢'} {sp.cps} 字／秒</span> : null; })()}
+                  {!grouped && <select aria-label="說話者" data-testid={`tr-speaker-${bi}`} className={`ml-1 rounded px-1 text-[10px] font-bold ${first.caption.speaker ? SPEAKER_COLORS[first.caption.speaker] ?? '' : 'bg-sunken text-ink-mute'}`} value={first.caption.speaker ?? ''} onChange={(e) => setSpeaker(first.caption.id, e.target.value)}><option value="">說話者</option>{SPEAKERS.map((sp) => <option key={sp} value={sp}>{sp}</option>)}</select>}
                   <span className="ml-auto flex text-[11px] text-ink-mute">
                     {!grouped && <button className="rounded px-1 hover:bg-sunken" data-testid={`tr-edit-${bi}`} aria-label={`改第 ${bi + 1} 句的字`} title="改字（也可以雙擊字）" onClick={() => setEditing({ id: first.caption.id, text: first.caption.text })}>改字</button>}
                     <button className="rounded px-1 hover:bg-sunken disabled:opacity-30" data-testid={`tr-up-${bi}`} aria-label={`${label}往前移`} disabled={bi === 0} onClick={() => moveBlock(bi, bi - 1)}>↑</button>
@@ -539,7 +630,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
               <span className="text-ink-mute">・共 {seconds.toFixed(1)} 秒</span>
               <span data-testid="tr-remain" className="block text-[11px] text-ink-mute">剪掉後 {Math.max(0, total - seconds).toFixed(1)} 秒（原本 {total.toFixed(1)} 秒）</span>
             </span>
-            <button className="grid size-7 place-items-center rounded-lg text-ink-soft hover:bg-sunken" onClick={() => { setPicked(new Set()); setExtra([]); }} aria-label="取消選取" title="取消選取（Esc）">
+            <button className="grid size-7 place-items-center rounded-lg text-ink-soft hover:bg-sunken" onClick={() => { setPicked(new Set()); setPauses(null); }} aria-label="取消選取" title="取消選取（Esc）">
               <X className="size-4" />
             </button>
           </div>
@@ -551,6 +642,7 @@ export function TranscriptPanel({ seek, playRanges }: { seek: (t: number) => voi
               <Headphones className="size-4" /> 試聽
             </Button>
             <Button variant="secondary" size="sm" data-testid="tr-preview-result" onClick={previewResult} title="跳過選取的部分，播放剪完會是什麼樣子">預覽結果</Button>
+            <Button variant="secondary" size="sm" data-testid="tr-seam" onClick={seamPlay} title="每個剪掉的位置前後各 1 秒，連著聽接起來順不順">試聽剪接點</Button>
             <Button variant="secondary" size="sm" data-testid="tr-keep-only" onClick={keepOnly} title="反過來：只留下選取的，其他全部剪掉">只留這些</Button>
           </div>
           {preview.length > 0 && (

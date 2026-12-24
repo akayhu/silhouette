@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpDown, Bookmark, ListPlus, WandSparkles, ChevronDown, ChevronRight, Eye, Film, FolderInput, ImageIcon, Info, LayoutGrid, Layers, List, Loader2, Music, Pencil, Plus, Scissors, Search, Star, Tag, Trash2, Brush, Download } from 'lucide-react';
+import { ArrowUpDown, Bookmark, ListPlus, WandSparkles, ChevronDown, ChevronRight, Eye, Film, FolderInput, ImageIcon, Info, LayoutGrid, Layers, List, Loader2, Music, Pencil, Plus, Scissors, Search, Star, Tag, Trash2, Brush, Download, Copy as CopyIcon, FileDown, AlertTriangle } from 'lucide-react';
 import { isMissing } from '../../lib/localMedia';
 import { allTags, filterMedia, isFiltering, NO_FILTER, withTag, withoutTag, type KindFilter, type MediaFilter } from '../../lib/mediaFilter';
 import { folderNames, normalizeFolder, referencedIds, renamed, sizeText, SORT_LABELS, sortMedia, unusedMedia, useCounts, usageOf, withFolder, type SortKey } from '../../lib/mediaOrganize';
@@ -21,6 +21,10 @@ import { healthFlags } from '../../lib/mediaHealth';
 import { addToOverlay, addToTimeline, MEDIA_DRAG_TYPE, patchMedia, placeAt, ProxyTag } from './MediaPanel';
 import { audioPeaks } from '../../lib/media';
 import { useCommon } from './CommonLibrary';
+import { ContextMenu, type MenuItem } from '../ContextMenu';
+import { CompareDialog, DuplicatesDialog } from '../LibraryDialogs';
+import { COLLECTIONS, findDuplicateGroups, mediaListCsv, type Collection } from '../../lib/libraryTools';
+import { removeMedia } from '../../lib/mediaOrganize';
 
 const VIEW_KEY = 'silhouette.mediaView';
 const SORT_KEY = 'silhouette.mediaSort';
@@ -60,7 +64,13 @@ export function MediaLibrary() {
   const [filter, setFilter] = useState<MediaFilter>(NO_FILTER);
   const [sort, setSort] = useState<SortKey>(() => read(SORT_KEY, Object.keys(SORT_LABELS) as SortKey[], 'manual'));
   const [view, setView] = useState<'list' | 'grid'>(() => read(VIEW_KEY, ['list', 'grid'] as const, 'list'));
-  const visible = useMemo(() => sortMedia(filterMedia(listed, filter, refs), sort, uses), [listed, filter, refs, sort, uses]);
+  const visible = useMemo(() => sortMedia(filterMedia(listed, filter, refs, { uses, now: Date.now(), missing: isMissing }), sort, uses), [listed, filter, refs, sort, uses]);
+  const missingCount = useMemo(() => listed.filter(isMissing).length, [listed]);
+  const dupGroups = useMemo(() => findDuplicateGroups(listed, uses), [listed, uses]);
+  const [dupOpen, setDupOpen] = useState(false);
+  const [comparing, setComparing] = useState<[MediaItem, MediaItem] | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; m: MediaItem } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
   const tags = useMemo(() => allTags(listed), [listed]);
   const folders = useMemo(() => folderNames(listed), [listed]);
   const [groupMode, setGroupMode] = useState<GroupMode>(() => read(GROUP_KEY, Object.keys(GROUP_LABELS) as GroupMode[], 'folder'));
@@ -102,19 +112,11 @@ export function MediaLibrary() {
       return next;
     });
     if (!e.shiftKey) lastPicked.current = m.id;
+    box.current?.focus({ preventScroll: true });
   };
   const clearPicked = () => (setPicked(new Set()), (lastPicked.current = null));
 
-  const removeIds = (ids: Set<string>) =>
-    useEditor.getState().commit((d) => ({
-      ...d,
-      media: d.media.filter((x) => !ids.has(x.id)),
-      clips: d.clips.filter((c) => !ids.has(c.mediaId)),
-      audio: d.audio.filter((a) => !ids.has(a.mediaId)),
-      overlays: d.overlays.filter((o) => !ids.has(o.mediaId)),
-      stickers: d.stickers.filter((k) => !k.mediaId || !ids.has(k.mediaId)),
-      scenes: d.scenes?.filter((s) => !ids.has(s.of)),
-    }));
+  const removeIds = (ids: Set<string>) => useEditor.getState().commit((d) => removeMedia(d, ids));
   /** 時間軸上用到的素材先問；沒用到的直接移除 */
   const requestRemove = (ids: Set<string>) => {
     if ([...ids].some((id) => refs.has(id))) return setRemoving(ids);
@@ -123,7 +125,7 @@ export function MediaLibrary() {
   const finishRemove = (ids: Set<string>) => {
     removeIds(ids);
     setRemoving(null);
-    toast(`已移除 ${ids.size} 個素材，按復原可以找回`, 'success');
+    toast(`已移除 ${ids.size} 個素材`, 'success', { label: '復原', run: () => useEditor.getState().undo() });
     clearPicked();
   };
   const removePicked = () => requestRemove(new Set(pickedItems.map((m) => m.id)));
@@ -153,7 +155,38 @@ export function MediaLibrary() {
     const ids = new Set(cleanup.items.map((m) => m.id));
     removeIds(ids);
     setCleaning(false);
-    toast(`已清掉 ${ids.size} 個沒用到的素材，按復原可以全部找回`, 'success');
+    toast(`已清掉 ${ids.size} 個沒用到的素材`, 'success', { label: '復原', run: () => useEditor.getState().undo() });
+  };
+
+  const exportList = () => {
+    const rows = filter.query || isFiltering(filter) ? visible : listed;
+    const url = URL.createObjectURL(new Blob([mediaListCsv(rows, uses, isMissing)], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '素材清單.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    toast(`已匯出 ${rows.length} 個素材的清單`, 'success');
+  };
+  const askRelink = () => window.dispatchEvent(new CustomEvent('pianke:relink'));
+  const menuItems = (m: MediaItem): MenuItem[] => {
+    const group = picked.has(m.id) && picked.size > 1 ? pickedItems : [m];
+    const ids = new Set(group.map((x) => x.id));
+    const n = group.length > 1 ? `（${group.length} 個）` : '';
+    return [
+      { label: '預覽', run: () => setPreviewing(m) },
+      { label: `插在播放頭${n}`, run: () => insertAtPlayhead(group) },
+      { label: `加到主軌最後${n}`, run: () => group.forEach((x) => addToTimeline(x)) },
+      { label: `疊加${n}`, disabled: group.every((x) => x.kind === 'audio'), run: () => group.filter((x) => x.kind !== 'audio').forEach((x) => addToOverlay(x)) },
+      ...(group.length === 2 ? [{ label: '並排比較這兩個', run: () => setComparing([group[0], group[1]]) }] : []),
+      { label: m.fav ? '取消收藏' : '收藏', run: () => patchMediaItems(ids, (x) => (m.fav ? (({ fav: _f, ...r }) => r)(x) : { ...x, fav: true })) },
+      { label: '改名', run: () => setRenaming(m.id) },
+      { label: '加標籤', run: () => setTagging(m.id) },
+      { label: '放進資料夾', run: () => setFoldering(m.id) },
+      { label: '素材資訊', run: () => setInfo(m.id) },
+      ...(m.defaultRange ? [{ label: '清除記住的入出點', run: () => patchOne(m.id, (x) => (({ defaultRange: _r, ...r }) => r)(x)) }] : []),
+      { label: `移除${n}`, run: () => requestRemove(ids) },
+    ];
   };
 
   const card = (m: MediaItem) => (
@@ -187,6 +220,7 @@ export function MediaLibrary() {
       onInfo={() => setInfo(info === m.id ? null : m.id)}
       onPatch={(fn) => patchOne(m.id, fn)}
       onRemove={() => requestRemove(new Set([m.id]))}
+      onContext={(e) => (e.preventDefault(), setMenu({ x: e.clientX, y: e.clientY, m }))}
       onInsert={() => insertAtPlayhead([m])}
       onAutoEdit={() => autoEdit(m)}
       dragIds={() => (picked.has(m.id) ? visible.filter((x) => picked.has(x.id)).map((x) => x.id) : [m.id])}
@@ -196,6 +230,14 @@ export function MediaLibrary() {
   return (
     <>
       <h2 className="text-sm font-extrabold">素材庫</h2>
+      {missingCount > 0 && (
+        <div className="mt-3 flex items-center gap-2 rounded-xl border border-brand/30 bg-brand-soft/40 p-2.5 text-xs" role="alert" data-testid="missing-banner">
+          <AlertTriangle className="size-4 shrink-0 text-brand" />
+          <span className="min-w-0 flex-1 leading-relaxed"><b>{missingCount} 個素材找不到原檔</b>（換了裝置或清過瀏覽器資料）。選回檔案就會依檔名和大小自動配對。</span>
+          <button type="button" data-testid="missing-relink" onClick={askRelink} className="shrink-0 rounded-lg bg-brand px-2.5 py-1.5 font-bold text-white hover:bg-brand-hover">重新提供</button>
+          <button type="button" data-testid="missing-filter" onClick={() => setFilter((f) => ({ ...f, collection: f.collection === 'missing' ? 'all' : 'missing' }))} className="shrink-0 font-bold text-brand hover:underline">{filter.collection === 'missing' ? '看全部' : '只看缺檔'}</button>
+        </div>
+      )}
       {listed.length > 0 && (
         <div className="mt-3 space-y-2">
           <label className="flex h-9 items-center gap-2 rounded-xl border border-line bg-surface px-3 focus-within:border-brand">
@@ -218,6 +260,13 @@ export function MediaLibrary() {
             <button type="button" aria-pressed={filter.unusedOnly} onClick={() => setFilter((f) => ({ ...f, unusedOnly: !f.unusedOnly }))} className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${filter.unusedOnly ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-ink'}`}>
               沒用到的
             </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="快速集合">
+            {COLLECTIONS.filter((c) => c.id !== 'all' && (c.id !== 'missing' || missingCount > 0)).map((c) => (
+              <button key={c.id} type="button" aria-pressed={filter.collection === c.id} data-testid={`collection-${c.id}`} onClick={() => setFilter((f) => ({ ...f, collection: f.collection === c.id ? 'all' : (c.id as Collection) }))} className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold transition ${filter.collection === c.id ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-soft hover:text-ink'}`}>
+                {c.label}{c.id === 'missing' ? ` ${missingCount}` : ''}
+              </button>
+            ))}
           </div>
           <div className="flex items-center gap-2">
             <label className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-sunken px-2 text-[11px] font-bold text-ink-soft">
@@ -257,6 +306,14 @@ export function MediaLibrary() {
                 </button>
               ))}
             </div>
+            {dupGroups.length > 0 && (
+              <button type="button" data-testid="open-dups" onClick={() => setDupOpen(true)} className="grid h-8 w-8 place-items-center rounded-lg bg-sunken text-ink-soft transition hover:text-brand" aria-label={`找到 ${dupGroups.length} 組重複素材，點開整理`} title={`找到 ${dupGroups.length} 組重複素材`}>
+                <CopyIcon className="size-3.5" />
+              </button>
+            )}
+            <button type="button" data-testid="export-list" onClick={() => exportList()} className="grid h-8 w-8 place-items-center rounded-lg bg-sunken text-ink-soft transition hover:text-brand" aria-label="匯出素材清單（CSV）" title="匯出素材清單（CSV）">
+              <FileDown className="size-3.5" />
+            </button>
             {cleanup.items.length > 0 && (
               <button type="button" data-testid="open-cleanup" onClick={() => setCleaning(true)} className="grid h-8 w-8 place-items-center rounded-lg bg-sunken text-ink-soft transition hover:text-brand" aria-label="清理沒用到的素材" title={`清理沒用到的素材（${cleanup.items.length} 個）`}>
                 <Brush className="size-3.5" />
@@ -313,6 +370,7 @@ export function MediaLibrary() {
             <Button size="sm" variant="secondary" onClick={() => addPicked(false)}>加入主軌</Button>
             <Button size="sm" variant="secondary" onClick={() => addPicked(true)}>疊加</Button>
             <Button size="sm" variant="secondary" data-testid="picked-mix" onClick={() => { if (pickForMix(pickedItems) < 2) return toast('智能混剪至少要選 2 個影片或照片', 'info'); openMix(); clearPicked(); }}>混剪</Button>
+            {pickedItems.length === 2 && <Button size="sm" variant="secondary" data-testid="picked-compare" onClick={() => setComparing([pickedItems[0], pickedItems[1]])}>比較</Button>}
             <Button size="sm" variant="secondary" data-testid="picked-insert" onClick={() => (insertAtPlayhead(pickedItems), clearPicked())}>插在播放頭</Button>
             <button type="button" className={iconBtn} aria-label="收藏選取的素材" title="收藏／取消收藏" onClick={favPicked}><Star className="size-3.5" /></button>
             <button type="button" className={iconBtn} aria-label="批次改名" title="批次改名" data-testid="picked-rename" onClick={() => setBatch((v) => !v)}><Pencil className="size-3.5" /></button>
@@ -330,6 +388,8 @@ export function MediaLibrary() {
         </div>
       )}
       <div
+        ref={box}
+        data-testid="media-list"
         className="mt-3 space-y-2 outline-none"
         tabIndex={0}
         onKeyDown={(e) => {
@@ -338,6 +398,22 @@ export function MediaLibrary() {
             e.preventDefault();
             setPicked(new Set(visible.map((x) => x.id)));
           } else if (e.key === 'Escape' && picked.size) clearPicked();
+          else if ((e.key === 'Delete' || e.key === 'Backspace') && picked.size) {
+            e.preventDefault();
+            e.nativeEvent.stopImmediatePropagation();
+            removePicked();
+          } else if (e.key === 'Enter' && picked.size) {
+            e.preventDefault();
+            insertAtPlayhead(pickedItems);
+          } else if (e.key.startsWith('Arrow') && visible.length) {
+            e.preventDefault();
+            const at = visible.findIndex((x) => x.id === lastPicked.current);
+            const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
+            const next = visible[Math.max(0, Math.min(visible.length - 1, at < 0 ? 0 : at + step))];
+            pick(next, { shiftKey: e.shiftKey, metaKey: false, ctrlKey: false });
+            if (e.shiftKey) lastPicked.current = next.id;
+            document.querySelector(`[data-testid="media-card-${next.id}"]`)?.scrollIntoView({ block: 'nearest' });
+          }
         }}
       >
         {listed.length === 0 && <p className="py-6 text-center text-xs text-ink-mute">還沒有素材</p>}
@@ -408,6 +484,9 @@ export function MediaLibrary() {
           <Button variant="danger" data-testid="confirm-cleanup" onClick={doCleanup}>清掉 {cleanup.items.length} 個</Button>
         </div>
       </Modal>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.m)} onClose={() => setMenu(null)} />}
+      {dupOpen && <DuplicatesDialog groups={dupGroups} uses={uses} onClose={() => setDupOpen(false)} />}
+      {comparing && <CompareDialog a={comparing[0]} b={comparing[1]} onClose={() => { setComparing(null); clearPicked(); }} />}
       {previewing && <MediaPreview media={previewing} onClose={() => setPreviewing(null)} />}
     </>
   );
@@ -519,7 +598,7 @@ function PictureThumb({ m, big }: { m: MediaItem; big: boolean }) {
       onMouseLeave={() => setFrac(null)}
       data-testid={canScrub ? 'scrub-thumb' : undefined}
     >
-      {m.thumb ? <img src={m.thumb} alt="" className="h-full w-full object-cover" /> : m.kind === 'image' ? <ImageIcon className="size-5 text-ink-mute" /> : <Film className="size-5 text-ink-mute" />}
+      {m.thumb ? <img src={m.thumb} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : m.kind === 'image' ? <ImageIcon className="size-5 text-ink-mute" /> : <Film className="size-5 text-ink-mute" />}
       {frac !== null && canScrub && (
         <>
           <video ref={video} src={src} muted preload="auto" playsInline className="absolute inset-0 h-full w-full object-cover" onLoadedMetadata={() => seek(frac)} />
@@ -559,6 +638,7 @@ interface CardProps {
   onInfo: () => void;
   onPatch: (fn: (m: MediaItem) => MediaItem) => void;
   onRemove: () => void;
+  onContext: (e: React.MouseEvent) => void;
   onInsert: () => void;
   onAutoEdit: () => void;
   dragIds: () => string[];
@@ -578,9 +658,10 @@ function MediaCard(p: CardProps) {
         e.dataTransfer.effectAllowed = 'copy';
       }}
       aria-selected={p.picked}
+      onContextMenu={p.onContext}
       data-testid={`media-card-${m.id}`}
       onClick={(e) => !(e.target as HTMLElement).closest('button,input,select,a') && p.onPick(e)}
-      className={`group rounded-xl border bg-surface p-1.5 transition hover:border-brand/40 hover:shadow-card ${p.picked ? 'border-brand bg-brand-soft/40' : 'border-line'}`}
+      className={`group rounded-xl border bg-surface p-1.5 transition [contain-intrinsic-size:auto_96px] [content-visibility:auto] hover:border-brand/40 hover:shadow-card ${p.picked ? 'border-brand bg-brand-soft/40' : 'border-line'}`}
     >
       <div className={grid ? 'flex flex-col gap-1.5' : 'flex cursor-pointer items-start gap-3'}>
         <div className={grid ? 'relative' : 'relative shrink-0'}>
@@ -615,6 +696,11 @@ function MediaCard(p: CardProps) {
             {p.used && <span className="rounded bg-mint-soft px-1 font-bold text-mint">{p.uses > 1 ? `用了 ${p.uses} 處` : '使用中'}</span>}
             {isMissing(m) && <span className="rounded bg-brand-soft px-1 font-bold text-brand">需重新提供</span>}
             <ProxyTag media={m} />
+            {m.defaultRange && m.kind !== 'image' && (
+              <button type="button" data-testid={`range-${m.id}`} title="插入時預設只用這一段，點一下清除" onClick={() => p.onPatch((x) => (({ defaultRange: _r, ...r }) => r)(x))} className="rounded bg-sky-100 px-1 font-bold text-sky-800">
+                只用 {formatTime(m.defaultRange.in)}–{formatTime(m.defaultRange.out)} ✕
+              </button>
+            )}
             {healthFlags(m, aspect).map((fl) => (
               <span key={fl.id} title={fl.hint} data-testid={`health-${fl.id}`} className="rounded bg-amber-100 px-1 font-bold text-amber-800">{fl.label}</span>
             ))}

@@ -88,6 +88,8 @@ export interface MediaItem {
   fav?: boolean;
   /** 素材庫的資料夾名稱 */
   folder?: string;
+  /** 素材庫：之後插入時預設用這一段（入點～出點，秒） */
+  defaultRange?: { in: number; out: number };
   /** 常用圖片：這張圖的疊加預設與分組 */
   picPreset?: { pos: 'tl' | 'tr' | 'bl' | 'br' | 'center' | 'top' | 'bottom'; scale: number; opacity: number; span: 'whole' | 'secs'; secs: number };
   picGroup?: 'logo' | 'watermark' | 'card' | 'bg';

@@ -139,13 +139,14 @@ export function UpgradeProvider({ children }: { children: ReactNode }) {
 }
 
 // ---------- 提示訊息 ----------
-type Toast = { id: number; text: string; tone: 'info' | 'error' | 'success' };
-const ToastContext = createContext<(text: string, tone?: Toast['tone']) => void>(() => {});
+export type ToastAction = { label: string; run: () => void };
+type Toast = { id: number; text: string; tone: 'info' | 'error' | 'success'; action?: ToastAction };
+const ToastContext = createContext<(text: string, tone?: Toast['tone'], action?: ToastAction) => void>(() => {});
 export const useToast = () => useContext(ToastContext);
 
 /** 不在元件裡（例如工具函式）也能顯示提示訊息 */
-let globalToast: ((text: string, tone?: Toast['tone']) => void) | null = null;
-export const notify = (text: string, tone?: Toast['tone']) => globalToast?.(text, tone);
+let globalToast: ((text: string, tone?: Toast['tone'], action?: ToastAction) => void) | null = null;
+export const notify = (text: string, tone?: Toast['tone'], action?: ToastAction) => globalToast?.(text, tone, action);
 
 function ToastItem({ toast, onClose }: { toast: Toast; onClose: (id: number) => void }) {
   const [paused, setPaused] = useState(false);
@@ -165,6 +166,11 @@ function ToastItem({ toast, onClose }: { toast: Toast; onClose: (id: number) => 
       }`}
     >
       <span className="min-w-0 flex-1 break-words">{toast.text}</span>
+      {toast.action && (
+        <button onClick={() => (toast.action!.run(), onClose(toast.id))} data-testid="toast-action" className="shrink-0 rounded-md bg-white/20 px-2 py-0.5 text-xs font-bold hover:bg-white/30">
+          {toast.action.label}
+        </button>
+      )}
       {toast.tone === 'error' && (
         <button onClick={() => onClose(toast.id)} className="-mr-1 shrink-0 rounded-md px-1 text-white/80 hover:bg-white/15 hover:text-white" aria-label="關閉提示">
           ✕
@@ -177,10 +183,10 @@ function ToastItem({ toast, onClose }: { toast: Toast; onClose: (id: number) => 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const close = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
-  const push = useCallback((text: string, tone: Toast['tone'] = 'info') => {
+  const push = useCallback((text: string, tone: Toast['tone'] = 'info', action?: ToastAction) => {
     const id = Date.now() + Math.random();
     // 同一句話連續出現多次（例如連按）只留一則
-    setToasts((t) => [...t.filter((x) => x.text !== text), { id, text, tone }]);
+    setToasts((t) => [...t.filter((x) => x.text !== text), { id, text, tone, action }]);
   }, []);
   useEffect(() => {
     globalToast = push;

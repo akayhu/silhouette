@@ -5,6 +5,7 @@ import { formatTime } from '../lib/format';
 import type { MediaItem } from '../lib/types';
 import { addToOverlay, addToTimeline } from './panels/MediaPanel';
 import { useEditor } from './store';
+import { cleanRange } from '../lib/libraryTools';
 
 /**
  * 素材預覽：加進時間軸之前先看一遍，標出要用的那一段（入點～出點）再插入，
@@ -13,7 +14,7 @@ import { useEditor } from './store';
 export function MediaPreview({ media, onClose }: { media: MediaItem; onClose: () => void }) {
   const toast = useToast();
   const el = useRef<HTMLVideoElement & HTMLAudioElement>(null);
-  const [range, setRange] = useState<{ in: number; out: number }>({ in: 0, out: media.duration });
+  const [range, setRange] = useState<{ in: number; out: number }>(() => cleanRange(media.defaultRange, media.duration) ?? { in: 0, out: media.duration });
   const [time, setTime] = useState(0);
   const timed = media.kind !== 'image';
   const src = media.proxy ?? media.url;
@@ -36,8 +37,14 @@ export function MediaPreview({ media, onClose }: { media: MediaItem; onClose: ()
     useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === media.id ? { ...x, thumb } : x)) }));
     toast('已把這一格設成縮圖', 'success');
   };
+  /** 記住這一段：之後從素材庫插入（含右鍵、拖曳、插在播放頭）都預設只用這段 */
+  const remember = (on: boolean) => {
+    const r = on ? cleanRange(range, media.duration) : undefined;
+    useEditor.getState().commit((d) => ({ ...d, media: d.media.map((x) => (x.id === media.id ? (({ defaultRange: _r, ...rest }) => (r ? { ...rest, defaultRange: r } : rest))(x) : x)) }));
+    toast(on ? (r ? '已記住這一段，之後插入預設只用這段' : '選的是整段，不用另外記') : '已清除，之後插入整段', 'success');
+  };
   const insert = (overlay: boolean) => {
-    const used = timed && (range.in > 0.05 || range.out < media.duration - 0.05) ? range : undefined;
+    const used = timed ? range : undefined;
     if (overlay) addToOverlay(media, undefined, used);
     else addToTimeline(media, undefined, used);
     onClose();
@@ -76,6 +83,8 @@ export function MediaPreview({ media, onClose }: { media: MediaItem; onClose: ()
             <button type="button" className="font-bold text-ink-mute hover:text-ink" onClick={() => setRange({ in: 0, out: media.duration })}>
               整段
             </button>
+            <Button size="sm" variant="secondary" data-testid="remember-range" onClick={() => remember(true)}>記住這段</Button>
+            {media.defaultRange && <button type="button" data-testid="forget-range" className="font-bold text-ink-mute hover:text-ink" onClick={() => remember(false)}>清除記住的</button>}
             <button
               type="button"
               className="font-bold text-brand hover:underline"

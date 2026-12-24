@@ -1,5 +1,6 @@
 /** 素材庫的搜尋、類型篩選、標籤 */
 import type { MediaItem } from './types';
+import { inCollection } from './libraryTools.ts';
 
 export type KindFilter = 'all' | 'video' | 'image' | 'audio';
 
@@ -16,13 +17,15 @@ export interface MediaFilter {
   res: '4k' | 'hd' | 'sd' | null;
   /** 只看有這個顏色標籤的素材；null 不篩 */
   color: string | null;
+  /** 快速集合：最近加入、常用、收藏、缺檔 */
+  collection: 'all' | 'recent' | 'many' | 'fav' | 'missing';
 }
 
-export const NO_FILTER: MediaFilter = { query: '', kind: 'all', tag: null, unusedOnly: false, shape: null, res: null, color: null };
+export const NO_FILTER: MediaFilter = { query: '', kind: 'all', tag: null, unusedOnly: false, shape: null, res: null, color: null, collection: 'all' };
 export const MAX_TAGS = 8;
 export const MAX_TAG_LENGTH = 12;
 
-export const isFiltering = (f: MediaFilter) => !!f.query.trim() || f.kind !== 'all' || f.tag !== null || f.unusedOnly || f.shape !== null || f.res !== null || f.color !== null;
+export const isFiltering = (f: MediaFilter) => !!f.query.trim() || f.kind !== 'all' || f.tag !== null || f.unusedOnly || f.shape !== null || f.res !== null || f.color !== null || f.collection !== 'all';
 
 /** 標籤整理：去掉頭尾空白和 #，限制長度；空的回傳 null */
 export function normalizeTag(raw: string): string | null {
@@ -30,7 +33,7 @@ export function normalizeTag(raw: string): string | null {
   return t || null;
 }
 
-export function filterMedia(list: MediaItem[], f: MediaFilter, used: Set<string>): MediaItem[] {
+export function filterMedia(list: MediaItem[], f: MediaFilter, used: Set<string>, ctx?: { uses: Map<string, number>; now: number; missing: (m: MediaItem) => boolean }): MediaItem[] {
   const q = f.query.trim().toLowerCase();
   return list.filter((m) => {
     if (f.kind !== 'all' && m.kind !== f.kind) return false;
@@ -39,6 +42,7 @@ export function filterMedia(list: MediaItem[], f: MediaFilter, used: Set<string>
     if (f.shape !== null && shapeOf(m) !== f.shape) return false;
     if (f.res !== null && resOf(m) !== f.res) return false;
     if (f.color !== null && m.color !== f.color) return false;
+    if (f.collection !== 'all' && ctx && !inCollection(m, f.collection, ctx)) return false;
     if (!q) return true;
     return m.name.toLowerCase().includes(q) || (m.tags ?? []).some((t) => t.toLowerCase().includes(q)) || (m.note ?? '').toLowerCase().includes(q);
   });

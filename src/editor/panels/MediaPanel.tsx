@@ -8,6 +8,7 @@ import { FOLDER_MODES, bytesText, type FolderMode } from '../../lib/importPlan';
 import { probeHealth } from '../../lib/healthProbe';
 import { ImportReview } from '../ImportReview';
 import { PicturesPanel } from './PicturesPanel';
+import { rangeFor } from '../../lib/libraryTools';
 import { clampPreset, effectivePreset, placeImage, presetSpan, type PicPreset } from '../../lib/picPresets';
 import { FreeSpaceDialog } from './FreeSpaceDialog';
 import { builtinOf } from '../../lib/builtinMedia';
@@ -45,8 +46,10 @@ const SECTIONS: { id: Section; label: string }[] = [
 export const MEDIA_DRAG_TYPE = 'application/x-pianke-media';
 
 /** at：丟在時間軸的哪一秒；沒有就接在主軌最後（音訊放在播放頭） */
-export function addToTimeline(m: MediaItem, at?: number, range?: { in: number; out: number }) {
+export function addToTimeline(m: MediaItem, at?: number, explicit?: { in: number; out: number }) {
   if (!ensureUnlocked(m.kind === 'audio' ? `audio-${audioCategoryOf(m)}` : 'main')) return;
+  // 素材記住了預設入出點（在預覽裡設的），沒另外指定時就用它
+  const range = rangeFor(m, explicit);
   const { commit, time } = useEditor.getState();
   if (m.kind === 'audio') {
     commit((d) => ({ ...d, audio: [...d.audio, { id: uid(), mediaId: m.id, start: at ?? time, in: range?.in ?? 0, out: range?.out ?? m.duration, volume: 1 }] }));
@@ -91,8 +94,9 @@ function overlayItem(data: ProjectData, m: MediaItem, at: number, range?: { in: 
 }
 
 /** 疊加到主軌上方：從播放頭開始，找沒被佔用的最低層；佔滿就往上疊一層 */
-export function addToOverlay(m: MediaItem, at?: number, range?: { in: number; out: number }, override?: Partial<PicPreset>) {
+export function addToOverlay(m: MediaItem, at?: number, explicit?: { in: number; out: number }, override?: Partial<PicPreset>) {
   if (!ensureUnlocked('overlay')) return;
+  const range = rangeFor(m, explicit);
   const { commit, time: playhead, select, data } = useEditor.getState();
   const item = overlayItem(data, m, at ?? playhead, range, override);
   commit((d) => ({ ...d, overlays: [...d.overlays, item] }));
@@ -118,12 +122,12 @@ export function placeAt(items: MediaItem[], at: number, how: 'playhead' | 'drop'
         t += item.out - item.in;
       }
     } else {
-      const clips: VideoClip[] = visual.map((m) => ({ id: uid(), mediaId: m.id, in: 0, out: m.duration, speed: 1, volume: 1 }));
+      const clips: VideoClip[] = visual.map((m) => ({ id: uid(), mediaId: m.id, in: rangeFor(m)?.in ?? 0, out: rangeFor(m)?.out ?? m.duration, speed: 1, volume: 1 }));
       next = placeMain(next, clips, at, how);
     }
     let t = at;
     for (const m of sounds) {
-      next = { ...next, audio: [...next.audio, { id: uid(), mediaId: m.id, start: t, in: 0, out: m.duration, volume: 1 }] };
+      next = { ...next, audio: [...next.audio, { id: uid(), mediaId: m.id, start: t, in: rangeFor(m)?.in ?? 0, out: rangeFor(m)?.out ?? m.duration, volume: 1 }] };
       t += m.duration;
     }
     return next;
@@ -246,6 +250,7 @@ export function MediaPanel() {
 
   const missing = media.filter(isMissing);
   const relinkInput = useRef<HTMLInputElement>(null);
+  const relinkRef = useRef<(l: FileList) => Promise<void>>(async () => {});
   const [relinking, setRelinking] = useState(false);
   /** 只有大小或檔名其中一項對得上的，等使用者確認 */
   const [guesses, setGuesses] = useState<{ pairs: (RelinkGuess & { picked: boolean })[]; files: File[] } | null>(null);
@@ -258,6 +263,19 @@ export function MediaPanel() {
     const left = useEditor.getState().data.media.filter(isMissing).length;
     toast(found ? `已找回 ${found} 個素材${left ? `，還有 ${left} 個沒配對到` : ''}` : '選的檔案和找不到的素材對不上，請確認是原本的檔案', found && !left ? 'success' : 'info');
   };
+  // 素材庫的「缺檔」提示按下「重新提供」時，沿用這裡的配對流程
+  useEffect(() => {
+    const open = () => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.multiple = true;
+      input.accept = 'video/*,image/*,audio/*';
+      input.onchange = () => input.files && void relinkRef.current(input.files);
+      input.click();
+    };
+    window.addEventListener('pianke:relink', open);
+    return () => window.removeEventListener('pianke:relink', open);
+  }, []);
   const relink = async (list: FileList) => {
     setRelinking(true);
     try {
@@ -272,6 +290,7 @@ export function MediaPanel() {
       setRelinking(false);
     }
   };
+  relinkRef.current = relink;
   const confirmGuesses = async () => {
     const g = guesses!;
     setGuesses(null);

@@ -10,6 +10,14 @@ export const SHAPES: { kind: ShapeKind; name: string; ratio: number; color: stri
   { kind: 'star', name: '星形', ratio: 0.95, color: '#ffcc00', icon: '★' },
   { kind: 'heart', name: '愛心', ratio: 0.9, color: '#ff3b6b', icon: '♥' },
   { kind: 'triangle', name: '三角形', ratio: 0.85, color: '#34c759', icon: '▲' },
+  { kind: 'dashed', name: '虛線', ratio: 0.12, color: '#ffcc00', icon: '┄' },
+  { kind: 'double', name: '雙箭頭', ratio: 0.45, color: '#ff3b30', icon: '↔' },
+  { kind: 'roundrect', name: '圓角方框', ratio: 0.6, color: '#34c759', icon: '▢' },
+  { kind: 'cross', name: '十字', ratio: 0.9, color: '#ff3b30', icon: '✚' },
+  { kind: 'diamond', name: '菱形', ratio: 0.9, color: '#5ac8fa', icon: '◆' },
+  { kind: 'hexagon', name: '六邊形', ratio: 0.87, color: '#af52de', icon: '⬢' },
+  { kind: 'bracket', name: '括號', ratio: 1.1, color: '#ffcc00', icon: '［］' },
+  { kind: 'bubble', name: '對話框', ratio: 0.75, color: '#ffffff', icon: '◌' },
 ];
 
 export const newShape = (kind: ShapeKind): StickerShape => {
@@ -20,13 +28,13 @@ export const newShape = (kind: ShapeKind): StickerShape => {
 export const shapeName = (kind: ShapeKind) => SHAPES.find((s) => s.kind === kind)?.name ?? '圖形';
 
 /** 這個形狀有沒有「外框／填滿」可以選（箭頭、色塊、底線本來就固定） */
-export const canToggleFill = (kind: ShapeKind) => kind === 'circle' || kind === 'rect' || kind === 'star' || kind === 'heart' || kind === 'triangle';
+export const canToggleFill = (kind: ShapeKind) => kind === 'circle' || kind === 'rect' || kind === 'star' || kind === 'heart' || kind === 'triangle' || kind === 'roundrect' || kind === 'diamond' || kind === 'hexagon' || kind === 'bubble';
 
 /** 實際要不要填滿：沒設定時，星形、愛心、三角形填滿，圓圈、方框只畫外框 */
 export const isFilled = (shape: StickerShape) => {
   if (shape.kind === 'block') return true;
   if (!canToggleFill(shape.kind)) return false;
-  return shape.filled ?? (shape.kind === 'star' || shape.kind === 'heart' || shape.kind === 'triangle');
+  return shape.filled ?? (shape.kind === 'star' || shape.kind === 'heart' || shape.kind === 'triangle' || shape.kind === 'diamond' || shape.kind === 'bubble');
 };
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -121,6 +129,77 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: StickerShape, wi
     ctx.lineTo(hw, hh);
     ctx.lineTo(-hw, hh);
     ctx.closePath();
+    finish();
+  } else if (shape.kind === 'dashed') {
+    ctx.setLineDash([line * 2, line * 1.6]);
+    ctx.moveTo(-w / 2 + line / 2, 0);
+    ctx.lineTo(w / 2 - line / 2, 0);
+    ctx.stroke();
+  } else if (shape.kind === 'double') {
+    const head = Math.min(w * 0.3, Math.max(line * 2.2, h * 0.6));
+    ctx.moveTo(-w / 2 + head * 0.8, 0);
+    ctx.lineTo(w / 2 - head * 0.8, 0);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 0);
+    ctx.lineTo(w / 2 - head, -h / 2);
+    ctx.lineTo(w / 2 - head, h / 2);
+    ctx.closePath();
+    ctx.moveTo(-w / 2, 0);
+    ctx.lineTo(-w / 2 + head, -h / 2);
+    ctx.lineTo(-w / 2 + head, h / 2);
+    ctx.closePath();
+    ctx.fill();
+  } else if (shape.kind === 'roundrect') {
+    const inset = filled ? 0 : line;
+    const rw = Math.max(1, w - inset), rh = Math.max(1, h - inset);
+    ctx.roundRect(-rw / 2, -rh / 2, rw, rh, Math.min(rw, rh) * 0.3);
+    finish();
+  } else if (shape.kind === 'cross') {
+    ctx.moveTo(-w / 2 + line / 2, 0);
+    ctx.lineTo(w / 2 - line / 2, 0);
+    ctx.moveTo(0, -h / 2 + line / 2);
+    ctx.lineTo(0, h / 2 - line / 2);
+    ctx.stroke();
+  } else if (shape.kind === 'diamond') {
+    const inset = filled ? 0 : line;
+    const hw = Math.max(1, w - inset) / 2, hh = Math.max(1, h - inset) / 2;
+    ctx.moveTo(0, -hh);
+    ctx.lineTo(hw, 0);
+    ctx.lineTo(0, hh);
+    ctx.lineTo(-hw, 0);
+    ctx.closePath();
+    finish();
+  } else if (shape.kind === 'hexagon') {
+    const inset = filled ? 0 : line;
+    const hw = Math.max(1, w - inset) / 2, hh = Math.max(1, h - inset) / 2;
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i;
+      const x = Math.cos(a) * hw, y = Math.sin(a) * hh;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.closePath();
+    finish();
+  } else if (shape.kind === 'bracket') {
+    const arm = Math.max(line, w * 0.18);
+    const x0 = -w / 2 + line / 2, x1 = w / 2 - line / 2, y0 = -h / 2 + line / 2, y1 = h / 2 - line / 2;
+    ctx.moveTo(x0 + arm, y0);
+    ctx.lineTo(x0, y0);
+    ctx.lineTo(x0, y1);
+    ctx.lineTo(x0 + arm, y1);
+    ctx.moveTo(x1 - arm, y0);
+    ctx.lineTo(x1, y0);
+    ctx.lineTo(x1, y1);
+    ctx.lineTo(x1 - arm, y1);
+    ctx.stroke();
+  } else if (shape.kind === 'bubble') {
+    const inset = filled ? 0 : line;
+    const bw = Math.max(1, w - inset), bh = Math.max(1, h * 0.8 - inset);
+    const top = -h / 2 + inset / 2, bottom = top + bh;
+    ctx.roundRect(-bw / 2, top, bw, bh, Math.min(bw, bh) * 0.25);
+    ctx.moveTo(-w * 0.25, bottom - 1);
+    ctx.lineTo(-w * 0.34, h / 2 - inset / 2);
+    ctx.lineTo(-w * 0.05, bottom - 1);
     finish();
   } else {
     ctx.moveTo(-w / 2 + line / 2, 0);

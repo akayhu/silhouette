@@ -516,7 +516,7 @@ export interface ElementAnim {
   loop?: 'breathe' | 'float' | 'swing' | 'shake' | 'blink';
 }
 
-export type ShapeKind = 'arrow' | 'circle' | 'rect' | 'block' | 'underline' | 'star' | 'heart' | 'triangle';
+export type ShapeKind = 'arrow' | 'circle' | 'rect' | 'block' | 'underline' | 'star' | 'heart' | 'triangle' | 'dashed' | 'double' | 'roundrect' | 'cross' | 'diamond' | 'hexagon' | 'bracket' | 'bubble';
 
 export interface StickerShape {
   kind: ShapeKind;

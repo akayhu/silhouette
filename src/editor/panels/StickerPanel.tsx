@@ -10,7 +10,7 @@ import { aspectSize } from '../../lib/timeline';
 import { Button, useToast } from '../../components/ui';
 import { ensureUnlocked } from '../locks';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
-import { EffectButtons, ShapeButtons } from '../ShapeControls';
+import { EffectButtons } from '../ShapeControls';
 import { useEditor } from '../store';
 import { addSounds, BUILTIN_COMBOS, putCombo, putStickers, readSound, saveSound, stickerAt, type StickerSound } from './stickerActions';
 import { addOwn, listOwn, MAX_OWN, ownMedia, removeOwn, type OwnSticker } from './stickerLibrary';
@@ -19,6 +19,7 @@ import { BADGE_OPTS_KEY, DECO_OPTS_KEY, POINTER_OPTS_KEY, FaceList, FaceSettings
 import { LabelMaker } from './LabelMaker';
 import { PointerAim } from './PointerAim';
 import { DecoScatter } from './DecoScatter';
+import { ShapeStudio } from './ShapeStudio';
 import { faceOver, type FaceOpts } from '../../lib/stickerFace';
 
 const PREF_KEY = 'silhouette.stickerPrefs';
@@ -115,7 +116,7 @@ export function StickerPanel() {
           <>
             <h2 className="text-sm font-extrabold">{cat === 'shape' ? '圖形' : '畫面特效'}</h2>
             <p className="mt-1 text-xs text-ink-mute">{cat === 'shape' ? '圈重點用。加到畫面後可拖曳、旋轉，在右側改顏色和粗細。' : '作用在整個影像，字幕和貼紙不受影響。滑過按鈕可以預覽；加上後在時間軸拖曳調整時間。'}</p>
-            {cat === 'shape' ? <ShapeButtons /> : <EffectButtons />}
+            {cat === 'shape' ? <ShapeStudio /> : <EffectButtons />}
           </>
         ) : cat === 'mine' ? (
           <MineSection sound={sound} soundPicker={soundPicker} />

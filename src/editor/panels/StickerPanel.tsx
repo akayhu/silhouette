@@ -20,6 +20,7 @@ import { LabelMaker } from './LabelMaker';
 import { PointerAim } from './PointerAim';
 import { DecoScatter } from './DecoScatter';
 import { ShapeStudio } from './ShapeStudio';
+import { MineStudio } from './MineStudio';
 import { faceOver, type FaceOpts } from '../../lib/stickerFace';
 
 const PREF_KEY = 'silhouette.stickerPrefs';
@@ -119,7 +120,7 @@ export function StickerPanel() {
             {cat === 'shape' ? <ShapeStudio /> : <EffectButtons />}
           </>
         ) : cat === 'mine' ? (
-          <MineSection sound={sound} soundPicker={soundPicker} />
+          <MineStudio sound={sound} soundPicker={soundPicker} />
         ) : cat === 'auto' ? (
           <AutoSection sound={sound} soundPicker={soundPicker} />
         ) : (
@@ -171,92 +172,6 @@ export function StickerPanel() {
         )}
       </div>
     </PanelShell>
-  );
-}
-
-function MineSection({ sound, soundPicker }: { sound: StickerSound; soundPicker: React.ReactNode }) {
-  const toast = useToast();
-  const input = useRef<HTMLInputElement>(null);
-  const [own, setOwn] = useState<(OwnSticker & { url: string })[]>([]);
-  const [combos, setCombos] = useState<Combo[]>(() => parseCombos(read(COMBO_KEY)));
-  const [name, setName] = useState('');
-  const refresh = () => listOwn().then((list) => setOwn(list.map((o) => ({ ...o, url: URL.createObjectURL(o.blob) }))), () => setOwn([]));
-  useEffect(() => { void refresh(); }, []);
-  useEffect(() => () => own.forEach((o) => URL.revokeObjectURL(o.url)), [own]);
-
-  const upload = async (files: File[]) => {
-    const room = MAX_OWN - own.length;
-    let ok = 0;
-    for (const f of files.slice(0, Math.max(0, room))) {
-      try { await addOwn(f); ok++; } catch { toast(`讀不了「${f.name}」`, 'error'); }
-    }
-    if (ok) toast(`已加入 ${ok} 張到我的貼紙`, 'success');
-    else if (room <= 0) toast(`最多 ${MAX_OWN} 張，先刪掉不用的`, 'info');
-    void refresh();
-  };
-  const add = async (o: OwnSticker) => {
-    if (!ensureUnlocked('sticker')) return;
-    const media = await ownMedia(o);
-    const item = placeAtPlayhead(`my:${o.id}`, { mediaId: media.id });
-    const { commit, select } = useEditor.getState();
-    commit((d) => withMedia({ ...d, stickers: [...d.stickers, item] }, media));
-    select({ type: 'sticker', id: item.id });
-    void addSounds([item.start], sound);
-  };
-  const saveCombos = (next: Combo[]) => { setCombos(next); write(COMBO_KEY, next); };
-  const save = () => {
-    const { data, time, selected } = useEditor.getState();
-    const picked = new Set(selected.filter((x) => x.type === 'sticker').map((x) => x.id));
-    const items = data.stickers.filter((s) => !s.effect && (picked.size > 1 ? picked.has(s.id) : time >= s.start && time < s.end));
-    if (!items.length) return toast('先把播放頭移到有貼紙或圖形的地方', 'info');
-    saveCombos([makeCombo(uid(), name || `組合 ${combos.length + 1}`, items), ...combos].slice(0, 30));
-    setName('');
-    toast(`已存成組合（${items.length} 個）`, 'success');
-  };
-  const apply = async (c: Combo) => {
-    const at = useEditor.getState().time;
-    if (!(await putCombo(c, at))) return toast('這個組合的圖片已經刪除', 'error');
-    void addSounds([at], sound);
-    toast(`已套用「${c.name}」`, 'success');
-  };
-
-  return (
-    <>
-      <h2 className="text-sm font-extrabold">我的貼紙</h2>
-      <p className="mt-1 text-xs text-ink-mute">上傳 logo 或去背 PNG，只存在這台裝置，之後每個專案都能用。</p>
-      {soundPicker}
-      <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden data-testid="own-file" onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
-      <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => input.current?.click()}><Upload className="size-3.5" /> 上傳圖片</Button>
-      <div className="mt-3 grid grid-cols-3 gap-2">
-        {own.map((o, i) => (
-          <div key={o.id} className="group relative">
-            <button onClick={() => void add(o)} data-testid={`own-${i}`} className="flex w-full flex-col items-center rounded-2xl border border-line bg-surface p-2 hover:border-brand/40" title={o.name}>
-              <img src={o.url} alt={o.name} className="size-14 object-contain" draggable={false} />
-              <span className="mt-1 w-full truncate text-center text-[11px] font-semibold text-ink-soft">{o.name}</span>
-            </button>
-            <button aria-label={`刪除 ${o.name}`} className="absolute right-1 top-1 rounded p-0.5 text-ink-mute opacity-0 hover:text-red-600 focus:opacity-100 group-hover:opacity-100" onClick={() => void removeOwn(o.id).then(refresh)}><Trash2 className="size-3.5" /></button>
-          </div>
-        ))}
-      </div>
-
-      <h2 className="mt-6 text-sm font-extrabold">我的組合</h2>
-      <p className="mt-1 text-xs text-ink-mute">把播放頭上（或框選的）貼紙和圖形存成一組，之後一鍵放回。</p>
-      <div className="mt-2 flex gap-1.5">
-        <input aria-label="組合名稱" placeholder="組合名稱" className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-xs" value={name} onChange={(e) => setName(e.target.value)} />
-        <Button variant="secondary" size="sm" data-testid="combo-save" onClick={save}>存成組合</Button>
-      </div>
-      <ul className="mt-2 space-y-1.5">
-        {[...combos, ...BUILTIN_COMBOS].map((c, i) => (
-          <li key={c.id} className="flex items-center justify-between rounded-xl border border-line px-2.5 py-1.5 text-xs">
-            <span className="min-w-0 truncate font-bold">{c.name}<span className="ml-1 font-normal text-ink-mute">{c.items.length} 個{c.id.startsWith('builtin') ? '・內建' : ''}</span></span>
-            <span className="flex items-center gap-2">
-              <button className="font-bold text-brand" data-testid={`combo-apply-${i}`} onClick={() => void apply(c)}>套用</button>
-              {!c.id.startsWith('builtin') && <button aria-label={`刪除 ${c.name}`} className="text-ink-mute hover:text-red-600" onClick={() => saveCombos(combos.filter((x) => x.id !== c.id))}><Trash2 className="size-3.5" /></button>}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </>
   );
 }
 

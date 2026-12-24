@@ -491,7 +491,7 @@ export interface OverlayClip {
 
 export type VoiceEffect = 'chipmunk' | 'deep' | 'robot' | 'telephone' | 'echo' | 'room' | 'hall';
 
-export type ScreenEffectKind = 'shake' | 'flash' | 'pulse' | 'vhs' | 'glitch' | 'leak' | 'oldfilm' | 'flare' | 'mirror' | 'kaleido' | 'blur' | 'duotone' | 'strobe' | 'flicker' | 'rgbflash' | 'spotlight' | 'magnify' | 'look';
+export type ScreenEffectKind = 'shake' | 'flash' | 'pulse' | 'vhs' | 'glitch' | 'leak' | 'oldfilm' | 'flare' | 'mirror' | 'kaleido' | 'blur' | 'duotone' | 'strobe' | 'flicker' | 'rgbflash' | 'spotlight' | 'magnify' | 'chroma' | 'pixelate' | 'vignette' | 'scanlines' | 'zoompulse' | 'invert' | 'motionblur' | 'handheld' | 'look';
 
 export interface ScreenEffect {
   kind: ScreenEffectKind;

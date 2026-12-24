@@ -20,6 +20,14 @@ export const SCREEN_EFFECTS: { id: ScreenEffectKind; label: string }[] = [
   { id: 'rgbflash', label: 'RGB 閃光' },
   { id: 'spotlight', label: '聚光燈' },
   { id: 'magnify', label: '局部放大' },
+  { id: 'chroma', label: '色差' },
+  { id: 'pixelate', label: '像素化' },
+  { id: 'vignette', label: '暈影' },
+  { id: 'scanlines', label: '掃描線' },
+  { id: 'zoompulse', label: '縮放脈衝' },
+  { id: 'invert', label: '反相閃' },
+  { id: 'motionblur', label: '動態模糊' },
+  { id: 'handheld', label: '鏡頭抖動' },
 ];
 
 export const screenEffectName = (kind: ScreenEffectKind) => (kind === 'look' ? '濾鏡段落' : (SCREEN_EFFECTS.find((e) => e.id === kind)?.label ?? '特效'));
@@ -268,6 +276,87 @@ export function drawScreenEffect(ctx: CanvasRenderingContext2D, effect: ScreenEf
       ctx.globalAlpha = k * 0.7 * Math.max(0, 1 - (phase % 1) / 0.6);
       ctx.fillStyle = color;
       ctx.fillRect(0, 0, W, H);
+      break;
+    }
+    case 'chroma': {
+      // 紅藍通道往兩邊錯開，邊緣出現彩色鬼影
+      const source = copy();
+      const off = W * 0.012 * k * (1 + 0.4 * Math.sin(local * 6));
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.5 * k;
+      ctx.drawImage(source, -off, 0, W, H);
+      ctx.drawImage(source, off, 0, W, H);
+      break;
+    }
+    case 'pixelate': {
+      // 縮小再放大成馬賽克，強度越高格子越大
+      const source = copy();
+      const cell = Math.max(2, Math.round(Math.min(W, H) * (0.004 + 0.04 * k)));
+      const sw = Math.max(1, Math.ceil(W / cell)), sh = Math.max(1, Math.ceil(H / cell));
+      const small = document.createElement('canvas');
+      small.width = sw; small.height = sh;
+      small.getContext('2d')!.drawImage(source, 0, 0, sw, sh);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(small, 0, 0, sw, sh, 0, 0, sw * cell, sh * cell);
+      break;
+    }
+    case 'vignette': {
+      const vig = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.72);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, `rgba(0,0,0,${0.85 * k})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, W, H);
+      break;
+    }
+    case 'scanlines': {
+      const line = Math.max(1, Math.round(H / 270));
+      ctx.globalAlpha = 0.35 * k;
+      ctx.fillStyle = '#000';
+      const roll = (local * H * 0.05) % (line * 2);
+      for (let y = -line * 2 + roll; y < H; y += line * 2) ctx.fillRect(0, y, W, line);
+      break;
+    }
+    case 'zoompulse': {
+      // 每 0.5 秒快速推近再回到原位
+      const source = copy();
+      const beat = (local % 0.5) / 0.5;
+      const scale = 1 + 0.12 * k * Math.max(0, 1 - beat * 2.2) ** 2;
+      ctx.translate(W / 2, H / 2);
+      ctx.scale(scale, scale);
+      ctx.drawImage(source, -W / 2, -H / 2, W, H);
+      break;
+    }
+    case 'invert': {
+      // 一下反相、很快回來
+      const phase = (local % 0.6) / 0.6;
+      const on = Math.max(0, 1 - phase / 0.3);
+      if (on <= 0) break;
+      ctx.globalCompositeOperation = 'difference';
+      ctx.globalAlpha = Math.min(1, k) * on;
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, W, H);
+      break;
+    }
+    case 'motionblur': {
+      // 往水平方向疊幾張位移的殘影
+      const source = copy();
+      const steps = 6;
+      const spread = W * 0.03 * k;
+      ctx.globalAlpha = 0.5 / steps * 2;
+      for (let i = 0; i < steps; i++) ctx.drawImage(source, (i / (steps - 1) - 0.5) * spread, 0, W, H);
+      break;
+    }
+    case 'handheld': {
+      // 緩慢、不規則的手持晃動（比震動輕很多）
+      const source = copy();
+      const t = local * 2.2;
+      const dx = (Math.sin(t * 1.7) + Math.sin(t * 2.9 + 1)) * 0.5 * W * 0.008 * k;
+      const dy = (Math.sin(t * 2.3 + 2) + Math.sin(t * 3.7)) * 0.5 * H * 0.006 * k;
+      const rot = Math.sin(t * 1.3) * 0.006 * k;
+      ctx.translate(W / 2 + dx, H / 2 + dy);
+      ctx.rotate(rot);
+      ctx.scale(1.04, 1.04);
+      ctx.drawImage(source, -W / 2, -H / 2, W, H);
       break;
     }
     case 'leak': {

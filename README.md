@@ -44,6 +44,7 @@ npm run dev
 | 指示貼紙進階 | `stickerPointer.ts`（點畫面指向的箭頭方向選擇，純計算）；`PointerAim.tsx` 點畫面指向；`stickerFace.ts` 清單判斷改成可傳函式；`stickers.ts` 新增 8 款指示；`stickerRecommend.ts` 補齊指示關鍵字 |
 | 裝飾貼紙進階 | `stickerScatter.ts`（撒滿畫面：固定種子亂數、範圍、大小角度與依序出現，純計算）；`DecoScatter.tsx` 撒滿畫面；`stickers.ts` 新增 8 款裝飾；`stickerRecommend.ts` 補齊裝飾關鍵字 |
 | 圖形進階 | `shapeKit.ts`（加入前設定、配色組合、橫排／直排／環狀排法、我的圖形樣式、清單提醒與批次換形狀換色，純計算）；`ShapeStudio.tsx` 圖形分頁；`shapes.ts` 新增 8 種圖形的畫法 |
+| 畫面特效進階 | `fxKit.ts`（加入前設定、特效組合、套用範圍、閃光安全提醒、清單批次修改，純計算）；`FxStudio.tsx` 特效分頁；`screenFx.ts` 新增 8 種特效的畫法 |
 | 多軌時間軸 | 字幕、貼紙、疊加、主軌、音訊五種軌道；拖曳修剪、排序、框選批次編輯、鎖定軌道 |
 | 分割與裁剪 | 分割（⌘B）、向左裁剪（Q）、向右裁剪（W）；主軌裁剪會自動補上空隙 |
 | 時間軸標記 | 在播放頭加標記（M），不屬於任何軌道；點擊跳轉、滑鼠移上去刪除，剪輯片段會自動吸附到標記 |

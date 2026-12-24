@@ -8,6 +8,7 @@ import type { ScreenEffectKind, ShapeKind, StickerItem, StickerShape } from '../
 import { ensureUnlocked } from './locks';
 import { useEditor } from './store';
 import { Button, useToast } from '../components/ui';
+import { FxStudio } from './panels/FxStudio';
 import { applyBeatEffects, clearBeatEffects } from './panels/stickerActions';
 
 
@@ -133,7 +134,7 @@ function VisualizerButtons() {
 }
 
 /** 用一張示意畫面播放特效，滑到哪個按鈕就看哪個 */
-function EffectPreview({ kind }: { kind: ScreenEffectKind | null }) {
+export function EffectPreview({ kind, strength = 70 }: { kind: ScreenEffectKind | null; strength?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -141,12 +142,30 @@ function EffectPreview({ kind }: { kind: ScreenEffectKind | null }) {
     const ctx = canvas.getContext('2d')!;
     const { width: W, height: H } = canvas;
     const scratch = document.createElement('canvas');
+    const off = document.createElement('canvas');
+    const sc = document.createElement('canvas');
     scratch.width = W;
     scratch.height = H;
     let frame = 0;
     const started = performance.now();
     const draw = () => {
       const t = ((performance.now() - started) / 1000) % 2;
+      const live = document.querySelector<HTMLCanvasElement>('canvas[data-main-preview]');
+      if (live && live.width > 0 && live.height > 0) {
+        // 用編輯畫面目前這一格當底圖：先縮成預覽大小的離屏畫布，特效畫在上面，再等比例置中
+        const s = Math.min(W / live.width, H / live.height);
+        const w = Math.max(1, Math.round(live.width * s)), h = Math.max(1, Math.round(live.height * s));
+        if (off.width !== w || off.height !== h) { off.width = w; off.height = h; sc.width = w; sc.height = h; }
+        const og = off.getContext('2d')!;
+        og.clearRect(0, 0, w, h);
+        og.drawImage(live, 0, 0, w, h);
+        if (kind) drawScreenEffect(og, { kind, strength }, t, w, h, () => sc);
+        ctx.fillStyle = '#111';
+        ctx.fillRect(0, 0, W, H);
+        ctx.drawImage(off, Math.round((W - w) / 2), Math.round((H - h) / 2));
+        frame = requestAnimationFrame(draw);
+        return;
+      }
       const sky = ctx.createLinearGradient(0, 0, 0, H);
       sky.addColorStop(0, '#7db7ff');
       sky.addColorStop(1, '#ffd9a0');
@@ -162,12 +181,12 @@ function EffectPreview({ kind }: { kind: ScreenEffectKind | null }) {
       ctx.font = `bold ${Math.round(H * 0.14)}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillText('預覽', W * 0.5, H * 0.5);
-      if (kind) drawScreenEffect(ctx, { kind, strength: 70 }, t, W, H, () => scratch);
+      if (kind) drawScreenEffect(ctx, { kind, strength }, t, W, H, () => scratch);
       frame = requestAnimationFrame(draw);
     };
     draw();
     return () => cancelAnimationFrame(frame);
-  }, [kind]);
+  }, [kind, strength]);
   return (
     <div className="sticky -top-4 z-10 bg-surface pb-1 pt-2">
       <canvas ref={ref} width={320} height={180} data-testid="fx-preview" className="mx-auto h-28 w-auto rounded-xl" aria-hidden />
@@ -218,26 +237,9 @@ function BeatEffects() {
 }
 
 export function EffectButtons() {
-  const [hover, setHover] = useState<ScreenEffectKind | null>(null);
-  const add = (kind: ScreenEffectKind) => {
-    if (!ensureUnlocked('sticker')) return;
-    const { time, commit, select } = useEditor.getState();
-    // 閃光類本來就是瞬間的，其他的預設淡入淡出各 0.2 秒
-    const fade = ['flash', 'strobe', 'rgbflash'].includes(kind) ? {} : { fadeIn: 0.2, fadeOut: 0.2 };
-    const item: StickerItem = { id: uid(), stickerId: `fx:${kind}`, effect: { kind, strength: 60, ...fade }, start: time, end: time + 2, x: 0.5, y: 0.5, scale: 1, rotation: 0, opacity: 1, animation: 'none' };
-    commit((d) => ({ ...d, stickers: [...d.stickers, item] }));
-    select({ type: 'sticker', id: item.id });
-  };
   return (
     <div className="mt-3">
-      <EffectPreview kind={hover} />
-      <div className="mt-2 grid grid-cols-2 gap-1.5">
-        {SCREEN_EFFECTS.map((e) => (
-          <button key={e.id} data-testid={`fx-${e.id}`} className="rounded-xl border border-line py-2 text-[11px] font-bold text-ink-soft hover:border-brand/40 hover:text-brand" onClick={() => add(e.id)} onPointerEnter={() => setHover(e.id)} onFocus={() => setHover(e.id)}>
-            {e.label}
-          </button>
-        ))}
-      </div>
+      <FxStudio />
       <BeatEffects />
       <VisualizerButtons />
       <MeterButtons />

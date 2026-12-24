@@ -412,7 +412,7 @@ export function Preview({
             onDoubleClick={() => setZoom(1)}
             title={zoom !== 1 ? '按住 ⌘／Ctrl 滾動可縮放；雙擊還原' : '按住 ⌘／Ctrl 滾動可縮放預覽'}
           >
-            <canvas ref={canvasRef} className={`block h-full w-full touch-none ${picking ? 'cursor-crosshair' : 'cursor-move'}`} onPointerDown={dragFrame} />
+            <canvas ref={canvasRef} data-main-preview className={`block h-full w-full touch-none ${picking ? 'cursor-crosshair' : 'cursor-move'}`} onPointerDown={dragFrame} />
             {showGuides && <GuidesOverlay zones={zones} />}
             {showVertical && <CenterLine axis="vertical" />}
             {showHorizontal && <CenterLine axis="horizontal" />}

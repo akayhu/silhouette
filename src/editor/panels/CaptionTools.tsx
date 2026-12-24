@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertOctagon, ScanFace, Languages, Loader2, Mic, MoveVertical, Palette, Scissors, Smile, Timer, Users, Wand2 } from 'lucide-react';
+import { AlertOctagon, Eraser, WrapText, ScanFace, Languages, Loader2, Mic, MoveVertical, Palette, Scissors, Smile, Timer, Users, Wand2 } from 'lucide-react';
 import { convertCaptions, detectScript, type ConvertDir } from '../../lib/captionConvert';
 import { hasEmoji, removeEmojis } from '../../lib/captionEmoji';
 import { checkSafeZone, moveToSafe, SAFE_ZONES } from '../../lib/captionSafe';
@@ -9,6 +9,7 @@ import { nudgeWord } from '../../lib/captionWordTime';
 import { tidyCaptions, type TidyOptions } from '../../lib/captionTidy';
 import { applyTemplate, BUILTIN_TEMPLATES, makeTemplate, parseTemplates, type CaptionTemplate } from '../../lib/captionTemplates';
 import { applySuspectFixes, findSuspects, SUSPECT_LABELS } from '../../lib/captionSuspect';
+import { applyChosen, cleanFillers, countLong, diffCaptions, exportTemplates, FILLERS_RISKY, FILLERS_SAFE, fillerCounts, importTemplates, resolveScope, scopeCount, wrapCaptions, type CaptionDiff, type ToolScope } from '../../lib/captionToolsPlus';
 import { assignSpeakers, mergeTurns, segmentF0 } from '../../lib/speakerTurns';
 import { decodeAudio } from '../../lib/media';
 import { uid } from '../../lib/format';
@@ -34,18 +35,41 @@ export function CaptionTools({ seek }: { seek: (t: number) => void }) {
   const selected = useEditor((s) => s.selected);
   const plain = useMemo(() => captions.filter((c) => !c.role), [captions]);
   const picked = useMemo(() => new Set(selected.filter((s) => s.type === 'caption').map((s) => s.id).filter((id) => plain.some((c) => c.id === id))), [selected, plain]);
-  const ids = picked.size ? picked : undefined;
-  const scopeText = picked.size ? `選取的 ${picked.size} 句` : `全部 ${plain.length} 句`;
   const [busy, setBusy] = useState(false);
+  const [scope, setScope] = useState<ToolScope>('auto');
+  const [rangeFrom, setRangeFrom] = useState(0);
+  const [rangeTo, setRangeTo] = useState(30);
+  const time = useEditor((s) => Math.round(s.time * 10) / 10);
+  const [previewOn, setPreviewOn] = useState(false);
+  const [pending, setPending] = useState<{ label: string; base: Caption[]; next: Caption[]; msg: string; diffs: CaptionDiff[]; chosen: Set<string> } | null>(null);
+  const [last, setLast] = useState<{ label: string; msg: string; diffs: CaptionDiff[] } | null>(null);
 
   /** 一次改動：先檢查鎖定、存還原點，再 commit */
+  const commitEdit = (label: string, base: Caption[], next: Caption[], msg: string) => {
+    void snapshotNow(`${label}前`);
+    useEditor.getState().commit((d) => ({ ...d, captions: next }));
+    setLast({ label, msg, diffs: diffCaptions(base, next) });
+    toast(msg, 'success');
+  };
   const edit = (label: string, fn: (list: Caption[]) => { captions: Caption[]; msg: string } | null) => {
     if (!ensureUnlocked('caption')) return;
-    const r = fn(useEditor.getState().data.captions);
+    const base = useEditor.getState().data.captions;
+    const r = fn(base);
     if (!r) return;
-    void snapshotNow(`${label}前`);
-    useEditor.getState().commit((d) => ({ ...d, captions: r.captions }));
-    toast(r.msg, 'success');
+    if (previewOn) {
+      const diffs = diffCaptions(base, r.captions);
+      if (diffs.length) { setPending({ label, base, next: r.captions, msg: r.msg, diffs, chosen: new Set(diffs.filter((d) => d.kind === 'edit').map((d) => d.id)) }); return; }
+    }
+    commitEdit(label, base, r.captions, r.msg);
+  };
+  const confirmPending = () => {
+    if (!pending || !ensureUnlocked('caption')) return;
+    const cur = useEditor.getState().data.captions;
+    if (cur !== pending.base) { setPending(null); toast('預覽之後字幕有變動，請重新按一次', 'info'); return; }
+    const next = applyChosen(pending.base, pending.next, pending.chosen);
+    const skipped = pending.diffs.filter((d) => d.kind === 'edit').length - [...pending.chosen].length;
+    commitEdit(pending.label, pending.base, next, skipped > 0 ? `${pending.msg}（略過你取消的 ${skipped} 句）` : pending.msg);
+    setPending(null);
   };
   const empty = !plain.length;
 
@@ -95,6 +119,10 @@ export function CaptionTools({ seek }: { seek: (t: number) => void }) {
   const [turns, setTurns] = useState<SpeakerTurn[] | null>(null);
   const [spColor, setSpColor] = useState(true);
   const [spPrefix, setSpPrefix] = useState(false);
+  const speakers = useMemo(() => (turns ? speakerOf(plain, turns) : undefined), [turns, plain]);
+  const ids = useMemo(() => resolveScope(plain, { scope, picked, playhead: time, from: rangeFrom, to: rangeTo, speakers }), [plain, scope, picked, time, rangeFrom, rangeTo, speakers]);
+  const nScope = scopeCount(plain, ids);
+  const scopeText = scope === 'auto' ? (picked.size ? `選取的 ${picked.size} 句` : `全部 ${plain.length} 句`) : `${nScope} 句`;
   const detect = async () => {
     const d = useEditor.getState().data;
     const placed = layoutMain(d.clips);
@@ -144,12 +172,115 @@ export function CaptionTools({ seek }: { seek: (t: number) => void }) {
   const [mine, setMine] = useState<CaptionTemplate[]>(readTemplates);
   const [tplName, setTplName] = useState('');
   const saveMine = (list: CaptionTemplate[]) => { setMine(list); try { localStorage.setItem(TPL_KEY, JSON.stringify(list)); } catch { /* 存不了就算了 */ } };
-  // 疑點
+  // 疑點：可逐項取消
   const suspects = useMemo(() => findSuspects(plain), [plain]);
+  const suspKey = (s: (typeof suspects)[number]) => `${s.id}|${s.kind}|${s.fix?.from ?? ''}`;
+  const [skipSusp, setSkipSusp] = useState<Set<string>>(new Set());
+  const useful = suspects.filter((s) => s.fix && !skipSusp.has(suspKey(s)));
+  // 贅字
+  const [fillers, setFillers] = useState<string[]>(FILLERS_SAFE);
+  const [customFiller, setCustomFiller] = useState('');
+  const fillerWords = useMemo(() => [...fillers, ...customFiller.split(/[\s,，、]+/).filter(Boolean)], [fillers, customFiller]);
+  const fillerNums = useMemo(() => fillerCounts(plain, [...FILLERS_SAFE, ...FILLERS_RISKY]), [plain]);
+  // 換行
+  const [wrapMax, setWrapMax] = useState(14);
+  const longCount = useMemo(() => countLong(plain, ids, wrapMax), [plain, ids, wrapMax]);
+  // 範本匯入
+  const [tplFile, setTplFile] = useState<HTMLInputElement | null>(null);
 
   return (
     <div data-testid="caption-tools" className="space-y-3">
-      <div><h2 className="text-sm font-extrabold">字幕工具</h2><p className="mt-0.5 text-[11px] text-ink-soft">套用範圍：{scopeText}（在字幕清單勾選句子可限縮範圍）。每個動作都可以按 ⌘Z 復原。</p></div>
+      <div><h2 className="text-sm font-extrabold">字幕工具</h2><p className="mt-0.5 text-[11px] text-ink-soft">每個動作都可以按 ⌘Z 復原。</p></div>
+
+      <div className="space-y-2 rounded-xl bg-sunken p-2.5 text-[11px]" data-testid="tool-scope-bar">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="font-extrabold text-ink-soft">套用範圍
+            <select data-testid="tool-scope" value={scope} onChange={(e) => setScope(e.target.value as ToolScope)} className="ml-1.5 rounded border border-line bg-surface px-1.5 py-0.5 font-normal">
+              <option value="auto">勾選的句子（沒勾就全部）</option>
+              <option value="all">全部</option>
+              <option value="after">從播放頭到結尾</option>
+              <option value="range">指定時間區間</option>
+              {turns && <><option value="speaker:0">說話者 A</option><option value="speaker:1">說話者 B</option></>}
+            </select>
+          </label>
+          <span className="rounded bg-surface px-2 py-0.5 font-bold text-brand" data-testid="tool-scope-count">會動 {nScope}／{plain.length} 句</span>
+        </div>
+        {scope === 'range' && (
+          <div className="flex items-center gap-1.5">
+            <input type="number" min={0} step={0.5} aria-label="區間開始秒數" data-testid="tool-range-from" className="w-16 rounded border border-line bg-surface px-1 py-0.5" value={rangeFrom} onChange={(e) => setRangeFrom(Math.max(0, Number(e.target.value) || 0))} />
+            <span>到</span>
+            <input type="number" min={0} step={0.5} aria-label="區間結束秒數" data-testid="tool-range-to" className="w-16 rounded border border-line bg-surface px-1 py-0.5" value={rangeTo} onChange={(e) => setRangeTo(Math.max(0, Number(e.target.value) || 0))} />
+            <span>秒</span>
+            <button type="button" className="rounded bg-surface px-1.5 py-0.5 font-bold text-ink-soft hover:text-brand" onClick={() => { setRangeFrom(Math.round(useEditor.getState().time * 10) / 10); }}>起點用播放頭</button>
+          </div>
+        )}
+        <label className="flex items-center gap-1.5 font-semibold text-ink-soft"><input type="checkbox" className="accent-brand" data-testid="tool-preview-on" checked={previewOn} onChange={(e) => setPreviewOn(e.target.checked)} />套用前先預覽（每句改前改後，可逐句取消）</label>
+      </div>
+
+      {pending && (
+        <div className="rounded-xl border border-brand bg-brand-soft/30 p-2.5 text-[11px]" data-testid="tool-preview">
+          <p className="mb-1.5 font-extrabold">「{pending.label}」會改 {pending.diffs.length} 處</p>
+          <ul className="max-h-52 space-y-1 overflow-y-auto">
+            {pending.diffs.map((d, i) => (
+              <li key={d.id + i} className="rounded-lg bg-surface px-2 py-1" data-testid={`preview-row-${i}`}>
+                <label className="flex items-start gap-1.5">
+                  {d.kind === 'edit'
+                    ? <input type="checkbox" className="mt-0.5 accent-brand" data-testid={`preview-check-${i}`} checked={pending.chosen.has(d.id)} onChange={(e) => { const s = new Set(pending.chosen); if (e.target.checked) s.add(d.id); else s.delete(d.id); setPending({ ...pending, chosen: s }); }} />
+                    : <span className="mt-0.5 w-3.5 shrink-0 text-center text-ink-mute">•</span>}
+                  <span className="min-w-0 flex-1">
+                    <b className="text-ink-mute">{d.note}</b>
+                    {d.kind !== 'add' && <span className="block truncate text-ink-soft line-through decoration-ink-mute/50">{d.before || '（空白）'}</span>}
+                    {d.kind !== 'delete' && <span className="block truncate">{d.after || '（空白）'}</span>}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" data-testid="preview-apply" onClick={confirmPending}>套用勾選的</Button>
+            <Button size="sm" variant="ghost" data-testid="preview-cancel" onClick={() => setPending(null)}>取消</Button>
+          </div>
+        </div>
+      )}
+      {last && !pending && (
+        <details className="rounded-xl bg-surface p-2 text-[11px] ring-1 ring-line" data-testid="tool-last">
+          <summary className="cursor-pointer font-bold">剛才「{last.label}」：{last.msg}（改了 {last.diffs.length} 處，點開看哪幾句）</summary>
+          <ul className="mt-1.5 max-h-40 space-y-1 overflow-y-auto">
+            {last.diffs.slice(0, 40).map((d, i) => (
+              <li key={d.id + i} className="rounded bg-sunken px-2 py-1" data-testid={`last-row-${i}`}>
+                <b className="text-ink-mute">{d.note}</b>
+                {d.kind !== 'add' && <span className="block truncate text-ink-soft line-through decoration-ink-mute/50">{d.before || '（空白）'}</span>}
+                {d.kind !== 'delete' && <span className="block truncate">{d.after || '（空白）'}</span>}
+              </li>
+            ))}
+            {last.diffs.length > 40 && <li className="text-ink-mute">…還有 {last.diffs.length - 40} 處</li>}
+          </ul>
+          <p className="mt-1 text-ink-mute">不滿意可以按 ⌘Z 一次復原整個動作。</p>
+        </details>
+      )}
+
+      <Card icon={Eraser} title="贅字與口頭禪清理" desc="口播常有「嗯、啊」。勾選要清的詞，連同後面的標點一起清掉；整句只剩贅字就刪掉那句。「那個、然後、就是」有時是正文，預設不勾，請先預覽。">
+        <div className="flex flex-wrap gap-1.5" data-testid="filler-list">
+          {[...FILLERS_SAFE, ...FILLERS_RISKY].map((w) => (
+            <label key={w} className={chip(fillers.includes(w))}>
+              <input type="checkbox" className="hidden" data-testid={`filler-${w}`} checked={fillers.includes(w)} onChange={(e) => setFillers(e.target.checked ? [...fillers, w] : fillers.filter((x) => x !== w))} />
+              {w}<span className="ml-1 font-normal opacity-70">{fillerNums[w] ?? 0}</span>
+            </label>
+          ))}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input aria-label="自訂贅字" data-testid="filler-custom" placeholder="自訂（用空白或逗號分開）" className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-xs" value={customFiller} onChange={(e) => setCustomFiller(e.target.value)} />
+          <Button size="sm" variant="secondary" disabled={empty || !fillerWords.length} data-testid="filler-apply" onClick={() => edit('清贅字', (l) => { const r = cleanFillers(l, ids, fillerWords); return r.changed || r.deleted ? { captions: r.captions, msg: `已清理 ${r.changed} 句${r.deleted ? `、刪掉 ${r.deleted} 句只剩贅字的` : ''}` } : (toast('範圍內沒有找到這些詞', 'info'), null); })}>清理（{scopeText}）</Button>
+        </div>
+      </Card>
+
+      <Card icon={WrapText} title="自動換行與每行字數" desc="每行超過上限就均勻拆成兩行以上：優先在標點後斷、不拆英文單字、標點不放行首。原本已有的換行保留。">
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <label className="flex items-center gap-1">每行最多<input type="number" min={6} max={30} aria-label="每行最多字數" data-testid="wrap-max" className="w-14 rounded border border-line bg-surface px-1 py-0.5 text-xs" value={wrapMax} onChange={(e) => setWrapMax(Math.min(30, Math.max(6, Number(e.target.value) || 14)))} />字</label>
+          <span data-testid="wrap-count" className="text-ink-soft">{longCount ? `${longCount} 句有超過的行` : '範圍內沒有超過的行'}</span>
+          <Button size="sm" variant="secondary" disabled={!longCount} data-testid="wrap-apply" onClick={() => edit('自動換行', (l) => { const r = wrapCaptions(l, ids, wrapMax); return r.changed ? { captions: r.captions, msg: `已替 ${r.changed} 句換行` } : null; })}>換行</Button>
+        </div>
+      </Card>
 
       <Card icon={Languages} title="簡繁轉換" desc={`離線轉換，含兩岸用語（視頻→影片、软件→軟體）。目前字幕偏${script === 'simplified' ? '簡體' : script === 'traditional' ? '繁體' : '——（判斷不出來）'}。`}>
         <div className="flex flex-wrap items-center gap-2">
@@ -233,6 +364,26 @@ export function CaptionTools({ seek }: { seek: (t: number) => void }) {
             </span>
           ))}
         </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+          <Button size="sm" variant="ghost" disabled={!mine.length} data-testid="tpl-export" onClick={() => {
+            const url = URL.createObjectURL(new Blob([exportTemplates(mine)], { type: 'application/json' }));
+            const a = document.createElement('a'); a.href = url; a.download = '字幕樣式範本.json'; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            toast(`已匯出 ${mine.length} 個範本`, 'success');
+          }}>匯出我的範本</Button>
+          <Button size="sm" variant="ghost" data-testid="tpl-import" onClick={() => tplFile?.click()}>匯入範本檔</Button>
+          <input ref={setTplFile} type="file" accept=".json,application/json" className="hidden" aria-label="匯入範本檔" data-testid="tpl-file" onChange={async (e) => {
+            const file = e.target.files?.[0]; e.target.value = '';
+            if (!file) return;
+            try {
+              if (file.size > 500_000) throw new Error('範本檔太大了。');
+              const r = importTemplates(await file.text(), mine, uid);
+              if (r.added.length) saveMine([...mine, ...r.added]);
+              toast(`匯入 ${r.added.length} 個範本${r.skipped ? `，略過 ${r.skipped} 個（同名、格式不對或已達 30 個上限）` : ''}`, r.added.length ? 'success' : 'info');
+            } catch (err) { toast(err instanceof Error ? err.message : '匯入失敗', 'error'); }
+          }} />
+          <span className="text-ink-mute">按範本會套用到上面「套用範圍」的句子（可選某位說話者）。</span>
+        </div>
         <div className="mt-2 flex gap-2">
           <input aria-label="範本名稱" data-testid="tpl-name" placeholder="範本名稱" maxLength={12} className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-xs" value={tplName} onChange={(e) => setTplName(e.target.value)} />
           <Button size="sm" variant="secondary" disabled={!(one ?? plain[0])} data-testid="tpl-save" onClick={() => { const src = one ?? plain[0]; saveMine([...mine, makeTemplate(tplName, src.style, uid())]); setTplName(''); toast(one ? '已存成範本（用選取那句的樣式）' : '已存成範本（用第一句的樣式）', 'success'); }}>存目前樣式</Button>
@@ -245,10 +396,10 @@ export function CaptionTools({ seek }: { seek: (t: number) => void }) {
             <ul data-testid="suspect-list" className="max-h-44 space-y-1 overflow-y-auto text-[11px]">
               {suspects.map((s, i) => {
                 const c = plain.find((x) => x.id === s.id);
-                return <li key={i}><button className="w-full rounded-lg bg-sunken px-2 py-1 text-left hover:bg-brand-soft/60" onClick={() => c && seek(c.start)}><b>{SUSPECT_LABELS[s.kind]}</b>　{s.note}{s.fix ? `（建議「${s.fix.from}」→「${s.fix.to}」）` : ''}<span className="block truncate text-ink-mute">{c?.text}</span></button></li>;
+                return <li key={i} className="flex items-start gap-1.5">{s.fix && <input type="checkbox" aria-label="套用這項建議" data-testid={`suspect-check-${i}`} className="mt-2 accent-brand" checked={!skipSusp.has(suspKey(s))} onChange={(e) => { const n = new Set(skipSusp); if (e.target.checked) n.delete(suspKey(s)); else n.add(suspKey(s)); setSkipSusp(n); }} />}<button className="min-w-0 flex-1 rounded-lg bg-sunken px-2 py-1 text-left hover:bg-brand-soft/60" onClick={() => { if (c) { seek(c.start); useEditor.getState().select({ type: 'caption', id: c.id }); } }}><b>{SUSPECT_LABELS[s.kind]}</b>　{s.note}{s.fix ? `（建議「${s.fix.from}」→「${s.fix.to}」）` : ''}<span className="block truncate text-ink-mute">{c?.text}</span></button></li>;
               })}
             </ul>
-            <Button size="sm" variant="secondary" className="mt-2" disabled={!suspects.some((s) => s.fix)} data-testid="suspect-fix" onClick={() => edit('套用建議', (l) => { const r = applySuspectFixes(l, suspects); return r.fixed ? { captions: r.captions, msg: `已修正 ${r.fixed} 處` } : (toast('沒有可自動修的', 'info'), null); })}>套用建議修正</Button>
+            <Button size="sm" variant="secondary" className="mt-2" disabled={!useful.length} data-testid="suspect-fix" onClick={() => edit('套用建議', (l) => { const r = applySuspectFixes(l, useful); return r.fixed ? { captions: r.captions, msg: `已修正 ${r.fixed} 處` } : (toast('沒有可自動修的', 'info'), null); })}>套用勾選的建議（{useful.length}）</Button>
           </>
         ) : <p data-testid="suspect-none" className="text-[11px] text-ink-mute">沒有發現疑點。</p>}
       </Card>

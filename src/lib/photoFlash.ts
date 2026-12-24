@@ -1,6 +1,7 @@
 import { DEFAULT_CLIP_FILTER } from './filters';
 import { uid } from './format';
 import { isLocked, layoutMain, mainDuration } from './timeline';
+import { MIN_SEC, motionFor, planDurations, styleMixedPhotos, transitionFor, type FlashTransition, type MotionStyle } from './photoTools';
 import type { AudioClip, LibraryTrack, MediaItem, ProjectData, VideoClip } from './types';
 
 /**
@@ -16,6 +17,25 @@ export interface PhotoFlashOptions {
   softFilter: boolean;
   /** 自動配樂 */
   music: boolean;
+  /** 運鏡風格；沒指定 = 全部慢慢放大 */
+  motionStyle?: MotionStyle;
+  /** 換張的轉場；沒指定 = 閃白 */
+  transition?: FlashTransition;
+  /** 讓換張落在配樂的拍點上（要有配樂而且曲子有 bpm 資料） */
+  beatSync?: boolean;
+  /** 最後一張停留的倍數 */
+  endHold?: number;
+  /** 逐張調整（順序、秒數、運鏡、略過）；沒給就用目前主軌的順序 */
+  items?: PhotoItem[];
+}
+
+export interface PhotoItem {
+  mediaId: string;
+  /** 主軌上已經有的片段 id；沒有就新建 */
+  clipId?: string;
+  sec?: number | null;
+  motion?: MotionStyle | null;
+  skip?: boolean;
 }
 
 export type PhotoFlashResult =
@@ -44,25 +64,57 @@ export function pickFlashMusic(library: LibraryTrack[]): LibraryTrack | null {
   return [...tracks].sort((a, b) => dist(a) - dist(b) || a.id.localeCompare(b.id))[0];
 }
 
+/** 混合專案（主軌有影片也有照片）：只處理照片片段的運鏡、轉場、色調，影片與每段長度不動 */
+export function planMixedPhotos(input: ProjectData, opts: Pick<PhotoFlashOptions, 'motionStyle' | 'transition' | 'softFilter'>): { ok: true; data: ProjectData; count: number } | { ok: false; reason: string } {
+  if (isLocked(input, 'main')) return { ok: false, reason: '主軌已鎖定，先解鎖再套用' };
+  const byId = new Map(input.media.map((m) => [m.id, m]));
+  const r = styleMixedPhotos(input.clips, (id) => isPhoto(byId.get(id)), {
+    motion: opts.motionStyle ?? 'zoomIn',
+    transition: opts.transition ?? 'flash',
+    soft: opts.softFilter,
+    cream: { ...DEFAULT_CLIP_FILTER, preset: 'cream' as const, intensity: 1 },
+    overlap: FLASH_LEN,
+  });
+  if (!r.count) return { ok: false, reason: '主軌上沒有照片片段' };
+  return { ok: true, data: { ...input, clips: r.clips }, count: r.count };
+}
+
 export function planPhotoFlash(input: ProjectData, library: LibraryTrack[], opts: PhotoFlashOptions): PhotoFlashResult {
   if (isLocked(input, 'main')) return { ok: false, reason: '主軌已鎖定，先解鎖再套用' };
   const photos = photoFlashPhotos(input);
   if (photos === 'has-video') return { ok: false, reason: '主軌上有影片：照片快閃只用在全部都是照片的專案，才不會打亂口白和字幕的時間' };
   if (!photos.length) return { ok: false, reason: '先把照片加進專案' };
 
-  const sec = Math.min(3, Math.max(0.4, opts.secondsPerPhoto));
+  const sec = Math.min(3, Math.max(MIN_SEC, opts.secondsPerPhoto));
   const overlap = Math.min(FLASH_LEN, sec * 0.4);
-  const filter = opts.softFilter ? { ...DEFAULT_CLIP_FILTER, preset: 'cream' as const, intensity: 1 } : undefined;
-  const base: VideoClip[] = input.clips.length ? input.clips : photos.map((m) => ({ id: uid(), mediaId: m.id, in: 0, out: sec, speed: 1, volume: 1 }));
-  const clips: VideoClip[] = base.map((c, i) => ({
-    ...c,
-    in: 0,
-    out: sec,
-    speed: 1,
-    motion: 'zoomIn',
-    transition: i === 0 ? undefined : { type: 'flash', duration: overlap },
-    ...(filter ? { filter } : {}),
-  }));
+  const motionStyle = opts.motionStyle ?? 'zoomIn';
+  const transitionKind = opts.transition ?? 'flash';
+  const song = opts.music ? pickFlashMusic(library) : null;
+  const sync = !!opts.beatSync && !!song?.bpm;
+  const cream = { ...DEFAULT_CLIP_FILTER, preset: 'cream' as const, intensity: 1 };
+  const mk = (mediaId: string): VideoClip => ({ id: uid(), mediaId, in: 0, out: sec, speed: 1, volume: 1 });
+  const byClip = new Map(input.clips.map((c) => [c.id, c]));
+  const source: { clip: VideoClip; item?: PhotoItem }[] = opts.items
+    ? opts.items.filter((it) => !it.skip).map((it) => ({ clip: (it.clipId && byClip.get(it.clipId)) || mk(it.mediaId), item: it }))
+    : (input.clips.length ? input.clips : photos.map((m) => mk(m.id))).map((c) => ({ clip: c }));
+  if (!source.length) return { ok: false, reason: '每一張都被略過了，至少留一張' };
+  const durs = planDurations(source.length, sec, { bpm: song?.bpm, beatSync: sync, endHold: opts.endHold, overrides: source.map((s) => s.item?.sec) });
+  const clips: VideoClip[] = source.map(({ clip: c, item }, i) => {
+    // 對拍時，每張多留下一張轉場重疊的長度，下一張的起點才會剛好落在拍點上
+    const nextOverlap = sync && i < source.length - 1 ? transitionFor(transitionKind, 1, overlap)?.duration ?? 0 : 0;
+    const style = item?.motion ?? motionStyle;
+    // 柔和色調只套在沒有濾鏡（或上次自動套的奶油色調）的照片；你自己設的濾鏡不蓋掉
+    const keepOwn = c.filter && c.filter.preset !== 'cream' && c.filter.preset !== 'none';
+    return {
+      ...c,
+      in: 0,
+      out: durs[i] + nextOverlap,
+      speed: 1,
+      motion: motionFor(style, i, c.motion),
+      transition: transitionFor(transitionKind, i, overlap, c.transition),
+      ...(keepOwn ? {} : opts.softFilter ? { filter: cream } : { filter: undefined }),
+    };
+  });
 
   let d: ProjectData = { ...input, clips };
   const total = mainDuration(clips);

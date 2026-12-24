@@ -1,10 +1,15 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Loader2, Scale, Volume2, VolumeX } from 'lucide-react';
 import type { AudioClip, MediaItem, ProjectData, TrackKey } from '../../lib/types';
-import { audioCategoryOf, DUCK_AMOUNT } from '../../lib/timeline';
+import { audioCategoryOf, DUCK_AMOUNT, mainDuration } from '../../lib/timeline';
+import { mixAudio } from '../../lib/offlineExport';
+import { integratedLoudness } from '../../lib/lufs';
+import { analyzeMixLoudness, applyMixGain } from '../../lib/mixLoudness';
+import { addScene, balanceAdvice, captureScene, cleanScenes, GROUP_LABEL, GROUPS as ALL_GROUPS, loudnessVerdict, LOUDNESS_TARGETS, muteSummary, previewRows, removeScene, restoreSolo, sceneToPreset, scaleGroup, soloData, type Group as LvGroup, type GroupLufs, type SavedScene } from '../../lib/soundLevels';
+import { uid } from '../../lib/format';
 import { applyLevelMatch, matchVoiceLevels } from '../../lib/levelMatch';
 import { Button, useToast } from '../../components/ui';
-import { applyMixPreset, MIX_PRESETS } from '../../lib/mixPresets';
+import { applyMixPreset, MIX_PRESETS, type MixPreset } from '../../lib/mixPresets';
 import { SEAM_MAX } from '../../lib/seam';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
@@ -106,6 +111,36 @@ export function SoundMixer() {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [leveling, setLeveling] = useState(false);
+  const [scenes, setScenes] = useState<SavedScene[]>(() => {
+    try {
+      return cleanScenes(JSON.parse(localStorage.getItem('pianke.mixScenes') ?? '[]'));
+    } catch {
+      return [];
+    }
+  });
+  const keepScenes = (next: SavedScene[]) => {
+    try {
+      localStorage.setItem('pianke.mixScenes', JSON.stringify(next));
+    } catch {
+      return toast('瀏覽器空間不足，場景沒有存成功', 'error');
+    }
+    setScenes(next);
+  };
+  const [sceneName, setSceneName] = useState('');
+  const [pending, setPending] = useState<MixPreset | null>(null);
+  const [target, setTarget] = useState<number>(() => {
+    const v = Number(localStorage.getItem('pianke.mixTarget'));
+    return (LOUDNESS_TARGETS as readonly number[]).includes(v) ? v : -14;
+  });
+  const [analysis, setAnalysis] = useState<{ base: ProjectData; overall: number | null; groups: GroupLufs } | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [solo, setSolo] = useState<{ group: LvGroup; saved: Record<string, number> } | null>(null);
+  const soloRef = useRef(solo);
+  soloRef.current = solo;
+  // 離開面板時結束獨奏，避免聲音一直被關著
+  useEffect(() => () => {
+    if (soloRef.current) useEditor.getState().live((d) => restoreSolo(d, soloRef.current!.saved));
+  }, []);
   // 記住靜音前的音量，取消靜音時還原
   const before = useRef(new Map<string, number>());
   const { checkpoint, live, select } = useEditor.getState();
@@ -156,6 +191,64 @@ export function SoundMixer() {
     } else setTrack(a.id, before.current.get(key) ?? 1);
   };
 
+  const catOf = (id: string) => audioCategoryOf(media.get(id));
+  const mutes = muteSummary(data, catOf);
+  const preview = pending ? previewRows(data, applyMixPreset(data, pending, catOf).data, catOf) : [];
+  const applyPending = () => {
+    if (!pending || !ensureUnlocked('main', 'audio-music', 'audio-voice', 'audio-sfx')) return;
+    const r = applyMixPreset(useEditor.getState().data, pending, catOf);
+    useEditor.getState().commit(() => r.data);
+    toast(`已套用「${pending.label}」。不滿意可以按復原`, 'success');
+    setPending(null);
+  };
+  const saveScene = () => {
+    const sc = captureScene(useEditor.getState().data, catOf, sceneName, uid(), DUCK_AMOUNT);
+    if (!sc) return;
+    keepScenes(addScene(scenes, sc));
+    setSceneName('');
+    toast(`已存成場景「${sc.name}」`, 'success');
+  };
+  const toggleSolo = (g: LvGroup) => {
+    const st = useEditor.getState();
+    if (solo) {
+      st.live((d) => restoreSolo(d, solo.saved));
+      const same = solo.group === g;
+      setSolo(null);
+      if (same) return;
+    }
+    if (!ensureUnlocked('main', 'overlay', 'audio-music', 'audio-voice', 'audio-sfx')) return;
+    const r = soloData(useEditor.getState().data, catOf, g);
+    st.checkpoint();
+    st.live(() => r.data);
+    setSolo({ group: g, saved: r.saved });
+  };
+  const analyze = async () => {
+    if (solo) return toast('請先結束「只聽」再分析', 'info');
+    const base = useEditor.getState().data;
+    const dur = mainDuration(base.clips);
+    if (dur < 0.5) return toast('時間軸太短，沒辦法分析', 'info');
+    setAnalyzing(true);
+    const ctl = new AbortController();
+    try {
+      const overall = await analyzeMixLoudness(base, dur, ctl.signal);
+      const groupsL: GroupLufs = {};
+      for (const g of ALL_GROUPS) {
+        const s = soloData(base, catOf, g);
+        // 單獨量這一組：關掉自動閃避，量的是它自己的大小（說話時配樂另外還會自動壓低）
+        const buf = await mixAudio({ ...s.data, duck: { ...(s.data.duck ?? {}), off: true } }, dur, ctl.signal);
+        groupsL[g] = integratedLoudness(Array.from({ length: buf.numberOfChannels }, (_, ch) => buf.getChannelData(ch)), buf.sampleRate);
+      }
+      setAnalysis({ base, overall: overall?.lufs ?? null, groups: groupsL });
+    } catch (e) {
+      toast((e as Error).message || '分析失敗', 'error');
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+  const stale = !!analysis && analysis.base !== data;
+  const advice = analysis ? balanceAdvice(analysis.groups) : null;
+  const verdict = analysis ? loudnessVerdict(analysis.overall, target) : null;
+
   if (!groups.length) return null;
 
   return (
@@ -171,17 +264,88 @@ export function SoundMixer() {
               title={p.hint}
               data-testid={`mix-preset-${p.id}`}
               className="rounded-lg border border-line px-2.5 py-1 text-xs font-semibold hover:border-brand"
-              onClick={() => {
-                if (!ensureUnlocked('main', 'audio-music', 'audio-voice', 'audio-sfx')) return;
-                const r = applyMixPreset(useEditor.getState().data, p, (id) => audioCategoryOf(media.get(id)));
-                useEditor.getState().commit(() => r.data);
-                toast(`已套用「${p.label}」：${p.hint}。不滿意可以按復原`, 'success');
-              }}
+              onClick={() => setPending(p)}
             >
               {p.label}
             </button>
           ))}
         </div>
+      </div>
+      {scenes.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5" data-testid="mix-scenes">
+          {scenes.map((x) => (
+            <span key={x.id} className="inline-flex items-center overflow-hidden rounded-lg bg-brand-soft text-xs font-bold text-brand">
+              <button type="button" data-testid={`scene-${x.name}`} className="px-2 py-1" onClick={() => setPending(sceneToPreset(x))}>{x.name}</button>
+              <button type="button" aria-label={`刪除場景 ${x.name}`} data-testid={`scene-del-${x.name}`} className="px-1.5 py-1 hover:bg-brand/20" onClick={() => keepScenes(removeScene(scenes, x.id))}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="mt-2 flex gap-1.5">
+        <input aria-label="場景名稱" data-testid="scene-name" maxLength={16} value={sceneName} onChange={(e) => setSceneName(e.target.value)} placeholder="把目前的音量存成我的場景" className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-xs" />
+        <Button size="sm" variant="secondary" data-testid="scene-save" onClick={saveScene}>存場景</Button>
+      </div>
+      {pending && (
+        <div className="mt-2 rounded-xl border border-brand/40 bg-brand-soft/20 p-3 text-xs" data-testid="scene-preview">
+          <div className="font-extrabold">套用「{pending.label}」會變成：</div>
+          <ul className="mt-1.5 space-y-0.5">
+            {preview.map((r) => (
+              <li key={r.group} className="flex justify-between tabular-nums" data-testid={`preview-${r.group}`}>
+                <span>{GROUP_LABEL[r.group]}</span>
+                <span className={r.changed ? 'font-bold text-brand' : 'text-ink-mute'}>{r.from == null ? '-' : pct(r.from)} → {r.to == null ? '-' : pct(r.to)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-[11px] text-ink-mute">{pending.hint}；說話時配樂{pending.duck.off ? '不' : ''}自動壓低。</p>
+          <div className="mt-2 flex gap-1.5">
+            <Button size="sm" data-testid="scene-apply" onClick={applyPending}>套用</Button>
+            <Button size="sm" variant="secondary" onClick={() => setPending(null)}>取消</Button>
+          </div>
+        </div>
+      )}
+      {mutes.text && (
+        <div className="mt-2 rounded-lg bg-amber-50 p-2 text-[11px] text-amber-800" data-testid="mute-summary">⚠ 目前有靜音：{mutes.text}。匯出前確認是你要的。</div>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="solo-bar">
+        <span className="text-[11px] font-bold text-ink-soft">只聽</span>
+        {groups.map((g) => (
+          <button key={g.id} type="button" aria-pressed={solo?.group === g.id} data-testid={`solo-${g.id}`} onClick={() => toggleSolo(g.id)} className={`rounded-lg px-2 py-1 text-[11px] font-bold ${solo?.group === g.id ? 'bg-brand text-white' : 'bg-sunken text-ink-soft hover:text-brand'}`}>{g.label}</button>
+        ))}
+      </div>
+      {solo && <p className="mt-1 text-[11px] font-bold text-brand" data-testid="solo-note">獨奏中：其他組暫時是 0。再按一次結束；匯出前請先結束。</p>}
+      <div className="mt-3 rounded-xl bg-sunken p-3" data-testid="level-check">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-extrabold text-ink-soft">響度檢查</div>
+          <label className="flex items-center gap-1 text-[11px] font-bold text-ink-soft">目標
+            <select data-testid="lufs-target" value={target} onChange={(e) => { setTarget(Number(e.target.value)); try { localStorage.setItem('pianke.mixTarget', e.target.value); } catch { /* 存不了就算了 */ } }} className="h-7 rounded-lg border border-line bg-surface px-1 text-xs font-normal">
+              {LOUDNESS_TARGETS.map((t) => <option key={t} value={t}>{t} LUFS</option>)}
+            </select>
+          </label>
+          <Button size="sm" variant="secondary" data-testid="level-run" disabled={analyzing} onClick={analyze}>{analyzing ? '分析中…' : '分析'}</Button>
+        </div>
+        {analysis && (
+          <div className="mt-2 space-y-1 text-[11px]" data-testid="level-result">
+            {stale && <div className="text-amber-700">分析之後專案有變動，數字可能過時，請重新分析。</div>}
+            <ul className="grid grid-cols-2 gap-x-3 tabular-nums">
+              {ALL_GROUPS.filter((g) => groups.some((x) => x.id === g)).map((g) => (
+                <li key={g} className="flex justify-between"><span>{GROUP_LABEL[g]}</span><span data-testid={`lufs-${g}`}>{analysis.groups[g] == null ? '量不出' : `${Math.round(analysis.groups[g]! * 10) / 10} LUFS`}</span></li>
+              ))}
+            </ul>
+            {advice && (
+              <div className={advice.kind === 'ok' ? 'text-mint' : 'text-amber-700'} data-testid="balance-advice">
+                {advice.kind === 'ok' ? '✓ ' : '⚠ '}{advice.text}
+                {advice.kind !== 'ok' && <button type="button" data-testid="balance-apply" className="ml-2 rounded bg-surface px-1.5 py-0.5 font-bold text-ink-soft hover:text-brand" onClick={() => { useEditor.getState().commit((d) => scaleGroup(d, catOf, 'music', advice.musicFactor)); toast('已調整配樂音量，可以再分析一次確認', 'success'); }}>照建議調配樂</button>}
+              </div>
+            )}
+            {verdict && (
+              <div className={verdict.kind === 'ok' ? 'text-mint' : 'text-amber-700'} data-testid="level-verdict">
+                {verdict.kind === 'ok' ? '✓ ' : verdict.kind === 'unknown' ? '' : '⚠ '}{verdict.text}
+                {(verdict.kind === 'loud' || verdict.kind === 'quiet') && <button type="button" data-testid="level-apply" className="ml-2 rounded bg-surface px-1.5 py-0.5 font-bold text-ink-soft hover:text-brand" onClick={() => { useEditor.getState().commit((d) => applyMixGain(d, verdict.gain)); toast(`已把整體音量乘上 ${verdict.gain}，可以再分析一次確認`, 'success'); }}>整體調到目標</button>}
+              </div>
+            )}
+            <p className="text-ink-mute">各組是單獨混出來量的；說話時配樂還會自動壓低。這是用數字量，不是聽得懂內容。</p>
+          </div>
+        )}
       </div>
       <div className="mt-3 space-y-4">
         {groups.map((g) => (

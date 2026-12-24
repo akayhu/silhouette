@@ -3,13 +3,15 @@ import type { Eq } from './eq.ts';
 import type { ProjectData } from './types.ts';
 
 export interface MixPreset {
-  id: 'talk' | 'mv' | 'vlog';
+  id: string;
   label: string;
   hint: string;
   musicVolume: number;
   sfxVolume: number;
   /** 影片原聲音量；沒有設定就不動 */
   videoVolume?: number;
+  /** 朗讀配音、錄音的音量；沒有設定就不動 */
+  voiceVolume?: number;
   duck: { off: boolean; amount: number };
   /** 人聲（影片原聲、朗讀、錄音）的壓縮強度；沒有設定就不動 */
   voiceComp?: number;
@@ -33,10 +35,11 @@ export function applyMixPreset(d: ProjectData, p: MixPreset, catOf: (mediaId: st
   let changed = 0;
   const audio = d.audio.map((a) => {
     const cat = catOf(a.mediaId);
-    if (cat === 'music') return changed++, { ...a, volume: p.musicVolume };
-    if (cat === 'sfx') return changed++, { ...a, volume: p.sfxVolume };
+    // 音量是負的 = 這個場景沒存這一組，不動
+    if (cat === 'music') return p.musicVolume < 0 ? a : (changed++, { ...a, volume: p.musicVolume });
+    if (cat === 'sfx') return p.sfxVolume < 0 ? a : (changed++, { ...a, volume: p.sfxVolume });
     changed++;
-    return { ...a, ...(p.voiceComp !== undefined ? { comp: p.voiceComp } : {}), ...(p.voiceEq ? { eq: p.voiceEq } : {}) };
+    return { ...a, ...(p.voiceVolume !== undefined ? { volume: p.voiceVolume } : {}), ...(p.voiceComp !== undefined ? { comp: p.voiceComp } : {}), ...(p.voiceEq ? { eq: p.voiceEq } : {}) };
   });
   const clips = d.clips.map((c) => {
     if (c.volume <= 0 && p.videoVolume === undefined) return c;

@@ -3,8 +3,6 @@ import { Activity, Check, Download, ExternalLink, Film, FolderPlus, Images, Load
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatTime } from '../../lib/format';
-import { checkOpeningHook, swapToOpening } from '../../lib/hookCheck';
-import { findSimilarAdjacentShots, type SimilarShotPair } from '../../lib/shotSimilarity';
 import { brollCandidates } from '../../lib/autoBroll';
 import { takeIntentTemplate } from '../../lib/autoPick';
 import { AUTO_STEPS } from '../../lib/autoProgress';
@@ -21,6 +19,7 @@ import { Button, ProBadge, useToast, useUpgrade } from '../../components/ui';
 import { useEditor } from '../store';
 import { ensureUnlocked } from '../locks';
 import { MyTemplates } from './MyTemplates';
+import { SuggestionList } from './SuggestionList';
 import { EditAssist } from './EditAssist';
 import { PanelNav, panelContentClass, PanelShell } from '../PanelNav';
 import { Slider } from '../Inspector';
@@ -102,8 +101,6 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
   const [flashSoft, setFlashSoft] = useState(true);
   const [flashMusic, setFlashMusic] = useState(true);
   const [flashDone, setFlashDone] = useState<{ photos: number; duration: number; music: string | null } | null>(null);
-  const [weakOpening, setWeakOpening] = useState<string | null>(null);
-  const [similarPairs, setSimilarPairs] = useState<SimilarShotPair[]>([]);
   const { status, progress: autoProgress, done, candidates, preview, parts, highlights, highlightSec, vertical, highlightBusy: hlBusy, highlightAbort, projects: madeProjects, files: madeFiles } = useSmart();
   const projectData = useEditor((s) => s.data);
   // 播放時 store 一直在變，只有專案內容或預覽換了才重算
@@ -117,33 +114,6 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
   useEffect(() => {
     api.music().then((r) => setLibrary(r.items)).catch(() => setLibrary([]));
   }, []);
-
-  // 開場強度檢查、連續鏡頭相似度檢查：都要逐格讀取畫面，只在主軌片段真的變動時才重新算一次
-  useEffect(() => {
-    setWeakOpening(null);
-    setSimilarPairs([]);
-    if (!clipsKey) return;
-    let cancelled = false;
-    const base = useEditor.getState().data;
-    checkOpeningHook(base).then((r) => {
-      if (!cancelled && useEditor.getState().data === base && r.weak && r.betterClipId) setWeakOpening(r.betterClipId);
-    });
-    const mediaById = new Map(base.media.map((m) => [m.id, m]));
-    findSimilarAdjacentShots(base.clips, mediaById).then((pairs) => {
-      if (!cancelled && useEditor.getState().data === base && pairs.length) setSimilarPairs(pairs);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [clipsKey]);
-
-  const applyBetterOpening = () => {
-    if (!weakOpening) return;
-    if (!ensureUnlocked('main')) return;
-    useEditor.getState().commit((d) => swapToOpening(d, weakOpening));
-    setWeakOpening(null);
-    toast('已把動態較大的片段換到開場', 'success');
-  };
 
   const makeProjects = () => makeHighlightProjects((n) => upgrade(`免費版每月最多建立 3 個專案${n ? `，已建立 ${n} 個` : ''}。升級專業版就不限專案數。`));
 
@@ -221,39 +191,7 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
       {section === 'suggest' && <>
       <h2 className="text-sm font-extrabold">智慧建議</h2>
       <p className="mt-1 text-xs leading-relaxed text-ink-mute">依畫面動態、字幕密度抓出開場強度、鏡頭相似度跟精彩片段，純訊號分析，不是真的能聽懂內容的 AI。</p>
-      {!weakOpening && !similarPairs.length && !hasClips && <p className="mt-3 rounded-xl bg-sunken p-3 text-xs text-ink-soft">主軌上還沒有影片，先加入影片再回來看建議。</p>}
-      {(weakOpening || similarPairs.length > 0) && (
-        <div className="mt-3 divide-y divide-line rounded-xl border border-line">
-          {weakOpening && (
-            <div className="flex items-start gap-2.5 p-3">
-              <Activity className="mt-0.5 size-4 shrink-0 text-brand" />
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-bold">開場有點靜</div>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-ink-soft">前幾秒畫面變化不大，容易被滑掉；後面有一段動態明顯更強。</p>
-                <Button size="sm" className="mt-2" onClick={applyBetterOpening}>
-                  換成開場
-                </Button>
-              </div>
-            </div>
-          )}
-          {similarPairs.length > 0 && (
-            <div className="flex items-start gap-2.5 p-3">
-              <Images className="mt-0.5 size-4 shrink-0 text-brand" />
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-bold">有 {similarPairs.length} 處銜接畫面很像</div>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-ink-soft">兩段接起來色調、畫面都很接近，可能看不太出來有剪接。</p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {similarPairs.map((p, i) => (
-                    <button key={p.nextId} className="rounded-lg border border-line px-2 py-1 text-[11px] font-bold text-ink-soft hover:border-brand/40 hover:text-brand" onClick={() => seek(p.at)}>
-                      接點 {i + 1}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+      <SuggestionList seek={seek} />
 
       {hasClips && (
         <div className="mt-3 rounded-xl border border-line p-3">

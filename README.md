@@ -169,6 +169,7 @@ npm run dev
 | 素材庫進階 | 卡片右鍵選單（`ContextMenu`）、鍵盤（方向鍵／Shift／Enter／Delete／Ctrl+A）、`content-visibility` 延遲繪製與縮圖延遲載入；重複偵測與合併（`findDuplicateGroups`／`mergeDuplicates`，引用改接到留下的那份）；快速集合（最近加入、常用、收藏、缺檔）；`defaultRange` 預設入出點（預覽「記住這段」，所有插入路徑都套用）；兩個素材並排同步比較（`CompareDialog`，勝者加星、另一個標「備用」）；CSV 清單匯出（BOM、跳脫、防公式注入）；缺檔提示與一鍵重新提供；移除後的提示附「復原」，移除也一併清掉背景與封面的引用（`removeMedia`）。程式在 `src/lib/libraryTools.ts` |
 | 我的常用進階 | 類型分頁與搜尋（名稱、別名、備註、原檔名）、釘選與前後排序（只在同一組內換）、別名與備註（不改原素材）、免放進專案的預覽、同一檔案（原檔名＋大小＋長度）只算一筆並更新資料、滿 60 個告知擠掉誰（釘選保護）、缺檔偵測（對照 IndexedDB）與一鍵清掉、清單匯出匯入（JSON，逐筆檢查，不含檔案本身）。程式在 `src/lib/commonMedia.ts` |
 | 套用模板進階 | 模板搜尋、8 個分類、收藏與最近用過（localStorage）；`tuneTemplate` 套用強度（輕／標準／重改 intensity、花字上限、貼紙、花字與貼紙音效）與花字數、配樂音量、換配樂＋試聽 8 秒；用專案字幕預覽字幕與花字（`makeFlowers` 從套用流程抽出共用）；比較候選顯示實際樣式；`applyTemplateToClips` 只對選取片段的時間範圍換字幕樣式、花字、濾鏡（不剪、不辨識、不動音訊）。程式在 `src/lib/templateTools.ts`、`src/lib/smartEdit.ts` |
+| 智慧建議進階 | `suggestions.ts`（字幕太長／太快、空檔、配樂音量與結尾、直式過長、敏感度三段、排序、忽略清單，純計算）；`hookCheck.ts`、`shotSimilarity.ts` 吃敏感度門檻並回傳判斷依據；`SuggestionList.tsx` 清單、一鍵處理（可復原）、忽略、分析中提示 |
 | 全消進階 | 限定出現時間、跟著物體移動、放大裁掉邊緣的框、套到其他素材、常用位置 |
 | 降噪 | 影片與人聲降噪：停頓壓低雜訊、取樣扣掉固定雜音、消哼聲與嘶聲、全部片段健檢、我的降噪、AI 降噪 |
 | 降噪進階 | 強度曲線（處理後與原聲漸變）、分段掃描、去回音、低頻切除、整段分小段健檢、嘶聲推薦、「我的雜音」樣本庫 |

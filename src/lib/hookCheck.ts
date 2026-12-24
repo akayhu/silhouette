@@ -1,5 +1,6 @@
 import { motionScoreAt } from './mixEdit';
 import { layoutMain } from './timeline';
+import { meaningfulCaption } from './suggestions';
 import type { ProjectData } from './types';
 
 /**
@@ -20,9 +21,12 @@ export interface HookCheckResult {
   /** 開場前幾秒畫面動態明顯偏低，且後面有更動態的片段可以換 */
   weak: boolean;
   betterClipId: string | null;
+  /** 判斷依據：開場與最佳候選的動態分數（沒有比較時為 0） */
+  openingScore?: number;
+  bestScore?: number;
 }
 
-export async function checkOpeningHook(d: Pick<ProjectData, 'clips' | 'captions' | 'media'>): Promise<HookCheckResult> {
+export async function checkOpeningHook(d: Pick<ProjectData, 'clips' | 'captions' | 'media'>, weakRatio = WEAK_RATIO): Promise<HookCheckResult> {
   const placed = layoutMain(d.clips);
   const first = placed[0];
   if (!first) return { weak: false, betterClipId: null };
@@ -30,7 +34,8 @@ export async function checkOpeningHook(d: Pick<ProjectData, 'clips' | 'captions'
   const firstMedia = mediaById.get(first.mediaId);
   if (!firstMedia || firstMedia.kind !== 'video') return { weak: false, betterClipId: null };
 
-  const hasEarlyCaption = d.captions.some((c) => !c.role && c.start < EARLY_CAPTION_SEC);
+  // 只有「嗯、那個」這種沒內容的字幕，不算抓得住人的開場
+  const hasEarlyCaption = d.captions.some((c) => !c.role && c.start < EARLY_CAPTION_SEC && meaningfulCaption(c.text));
   const openingScore = await motionScoreAt(firstMedia, first.in, Math.min(HOOK_WINDOW, first.out - first.in));
 
   let bestScore = openingScore;
@@ -39,12 +44,12 @@ export async function checkOpeningHook(d: Pick<ProjectData, 'clips' | 'captions'
     const media = mediaById.get(clip.mediaId);
     if (!media || media.kind !== 'video') continue;
     const score = await motionScoreAt(media, clip.in, Math.min(HOOK_WINDOW, clip.out - clip.in));
-    if (score > bestScore * WEAK_RATIO) {
+    if (score > bestScore * weakRatio) {
       bestScore = score;
       betterClipId = clip.id;
     }
   }
-  return hasEarlyCaption ? { weak: false, betterClipId: null } : { weak: betterClipId !== null, betterClipId };
+  return hasEarlyCaption ? { weak: false, betterClipId: null } : { weak: betterClipId !== null, betterClipId, openingScore, bestScore };
 }
 
 /** 把指定片段換到主軌最前面當開場，其他片段順序不變 */

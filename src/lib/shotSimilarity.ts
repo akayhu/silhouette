@@ -51,10 +51,14 @@ export interface SimilarShotPair {
   nextId: string;
   /** 兩段的接點時間（主軌時間軸秒數），方便跳過去看 */
   at: number;
+  /** 兩段的色彩差異（越小越像）與各自的素材，顯示判斷依據用 */
+  diff?: number;
+  prevMediaId?: string;
+  nextMediaId?: string;
 }
 
 /** 找出主軌上相鄰兩段畫面太像的地方；只看有縮圖的素材，同一支素材接續播放（分割片段）不算「兩段很像」 */
-export async function findSimilarAdjacentShots(clips: VideoClip[], mediaById: Map<string, MediaItem>): Promise<SimilarShotPair[]> {
+export async function findSimilarAdjacentShots(clips: VideoClip[], mediaById: Map<string, MediaItem>, threshold = SIMILAR_THRESHOLD): Promise<SimilarShotPair[]> {
   const placed = layoutMain(clips);
   const sigCache = new Map<string, Promise<number[] | null>>();
   const sigOf = (mediaId: string) => {
@@ -72,7 +76,8 @@ export async function findSimilarAdjacentShots(clips: VideoClip[], mediaById: Ma
     if (prev.mediaId === next.mediaId) continue;
     const [a, b] = await Promise.all([sigOf(prev.mediaId), sigOf(next.mediaId)]);
     if (!a || !b) continue;
-    if (distance(a, b) <= SIMILAR_THRESHOLD) pairs.push({ prevId: prev.id, nextId: next.id, at: next.start });
+    const diff = distance(a, b);
+    if (diff <= threshold) pairs.push({ prevId: prev.id, nextId: next.id, at: next.start, diff, prevMediaId: prev.mediaId, nextMediaId: next.mediaId });
   }
   return pairs;
 }

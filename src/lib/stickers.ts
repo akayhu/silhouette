@@ -125,6 +125,56 @@ const faces: StickerDef[] = [
       <path d="M78 136q10-14 26-6" fill="none" stroke="${INK}" stroke-width="7" stroke-linecap="round"/>
       <circle cx="150" cy="44" r="7" fill="${INK}"/><circle cx="166" cy="26" r="5" fill="${INK}"/><circle cx="176" cy="12" r="3" fill="${INK}"/>`),
   },
+  {
+    id: 'face-sweatsmile', name: '流汗笑', category: 'face',
+    svg: face(Y, `<circle cx="72" cy="88" r="9" fill="${INK}"/><circle cx="128" cy="88" r="9" fill="${INK}"/>
+      <path d="M66 122q34 28 68 0" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>
+      <path d="M158 40q14 20 0 32q-14-12 0-32z" fill="#7ad0ff" stroke="${INK}" stroke-width="5"/>`),
+  },
+  {
+    id: 'face-eyeroll', name: '翻白眼', category: 'face',
+    svg: face(Y, `<ellipse cx="68" cy="88" rx="17" ry="20" fill="#fff" stroke="${INK}" stroke-width="6"/><ellipse cx="132" cy="88" rx="17" ry="20" fill="#fff" stroke="${INK}" stroke-width="6"/>
+      <circle cx="72" cy="76" r="8" fill="${INK}"/><circle cx="136" cy="76" r="8" fill="${INK}"/>
+      <path d="M68 140q32-12 64 0" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>`),
+  },
+  {
+    id: 'face-snicker', name: '偷笑', category: 'face',
+    svg: face(Y, `${blush}<path d="M56 92q14-14 28 0M116 92q14-14 28 0" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>
+      <path d="M72 126q34 22 62-10" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>`),
+  },
+  {
+    id: 'face-scared', name: '嚇哭', category: 'face',
+    svg: face(Y, `<circle cx="70" cy="86" r="16" fill="#fff" stroke="${INK}" stroke-width="6"/><circle cx="130" cy="86" r="16" fill="#fff" stroke="${INK}" stroke-width="6"/>
+      <circle cx="70" cy="88" r="5" fill="${INK}"/><circle cx="130" cy="88" r="5" fill="${INK}"/>
+      <path d="M52 58l30 8M148 58l-30 8" fill="none" stroke="${INK}" stroke-width="7" stroke-linecap="round"/>
+      <path d="M66 142q8-10 17 0t17 0t17 0t17 0" fill="none" stroke="${INK}" stroke-width="7" stroke-linecap="round"/>
+      <path d="M46 108q-8 18 0 26q8-8 0-26zM154 108q-8 18 0 26q8-8 0-26z" fill="#7ad0ff" stroke="${INK}" stroke-width="4"/>`),
+  },
+  {
+    id: 'face-laughcry', name: '笑到流淚', category: 'face',
+    svg: face(Y, `<path d="M58 80l22 12-22 12M142 80l-22 12 22 12" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M56 106q-16 22-6 40q14-12 6-40zM144 106q16 22 6 40q-14-12-6-40z" fill="#7ad0ff" stroke="${INK}" stroke-width="4"/>
+      <path d="M62 120h76q-6 40-38 40t-38-40z" fill="${INK}"/><path d="M80 146q20-12 40 0q-8 10-20 10t-20-10z" fill="#ff7a7a"/>`),
+  },
+  {
+    id: 'face-hearts', name: '愛心圍繞', category: 'face',
+    svg: face(Y, `${blush}<path d="M62 92q12-14 24 0M114 92q12-14 24 0" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>
+      <path d="M66 122q34 30 68 0" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>
+      <path d="M0 -10c-18-10-16-24-8-26 4 0 7 2 8 6 1-4 4-6 8-6 8 2 10 16-8 26z" fill="#ff4d6d" stroke="${INK}" stroke-width="4" transform="translate(30 38) scale(1.3)"/>
+      <path d="M0 -10c-18-10-16-24-8-26 4 0 7 2 8 6 1-4 4-6 8-6 8 2 10 16-8 26z" fill="#ff4d6d" stroke="${INK}" stroke-width="4" transform="translate(172 52) scale(1)"/>`),
+  },
+  {
+    id: 'face-speechless', name: '無言', category: 'face',
+    svg: face(Y, `<circle cx="72" cy="92" r="9" fill="${INK}"/><circle cx="128" cy="92" r="9" fill="${INK}"/>
+      <path d="M72 138h56" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>
+      <circle cx="134" cy="44" r="5" fill="${INK}"/><circle cx="150" cy="44" r="5" fill="${INK}"/><circle cx="166" cy="44" r="5" fill="${INK}"/>`),
+  },
+  {
+    id: 'face-grumpy', name: '臭臉', category: 'face',
+    svg: face(Y, `<path d="M52 66l32 16M148 66l-32 16" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>
+      <circle cx="72" cy="98" r="9" fill="${INK}"/><circle cx="128" cy="98" r="9" fill="${INK}"/>
+      <path d="M68 144q32-26 64 0" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>`),
+  },
 ];
 
 // ---------- 標籤：有字的徽章 ----------

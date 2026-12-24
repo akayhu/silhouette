@@ -15,6 +15,8 @@ import { useEditor } from '../store';
 import { addSounds, BUILTIN_COMBOS, putCombo, putStickers, readSound, saveSound, stickerAt, type StickerSound } from './stickerActions';
 import { addOwn, listOwn, MAX_OWN, ownMedia, removeOwn, type OwnSticker } from './stickerLibrary';
 import { withMedia } from './transcriptActions';
+import { FaceList, FaceSettings, FACE_OPTS_KEY, readFaceOpts } from './FaceTools';
+import { faceOver, type FaceOpts } from '../../lib/stickerFace';
 
 const PREF_KEY = 'silhouette.stickerPrefs';
 const COMBO_KEY = 'silhouette.stickerCombos';
@@ -37,13 +39,17 @@ export function StickerPanel() {
   const [query, setQuery] = useState('');
   const [prefs, setPrefs] = useState<SoundPrefs>(() => parsePrefs(read(PREF_KEY)));
   const [sound, setSound] = useState<StickerSound>(readSound);
+  const [faceOpts, setFaceOpts] = useState<FaceOpts>(readFaceOpts);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const saveFaceOpts = (o: FaceOpts) => { setFaceOpts(o); write(FACE_OPTS_KEY, o); };
   const captions = useEditor((s) => s.data.captions);
   // 為你推薦：規則式比對字幕內容，不呼叫任何 AI API
   const recommended = useMemo(() => recommendStickers(captions), [captions]);
   const savePref = (next: SoundPrefs) => { setPrefs(next); write(PREF_KEY, next); };
 
   const add = (s: StickerDef) => {
-    const item = placeAtPlayhead(s.id);
+    const item = s.category === 'face' ? placeAtPlayhead(s.id, faceOver(faceOpts, useEditor.getState().time)) : placeAtPlayhead(s.id);
+    if (s.category === 'face') setPreviewId(s.id);
     if (!putStickers([item])) return;
     savePref(pushRecent(prefs, s.id));
     void addSounds([item.start], sound);
@@ -51,7 +57,7 @@ export function StickerPanel() {
   };
 
   const card = (s: StickerDef, title = s.name) => (
-    <div key={s.id} className="group relative">
+    <div key={s.id} className="group relative" onMouseEnter={() => s.category === 'face' && setPreviewId(s.id)}>
       <button onClick={() => add(s)} data-testid={`sticker-${s.id}`} className="flex w-full flex-col items-center rounded-2xl border border-line bg-surface p-2 transition hover:-translate-y-0.5 hover:border-brand/40 hover:shadow-card" title={title}>
         <img src={stickerUrl(s)} alt={s.name} className="size-14 transition group-hover:scale-110" draggable={false} />
         <span className="mt-1 w-full truncate text-center text-[11px] font-semibold text-ink-soft">{s.name}</span>
@@ -109,6 +115,7 @@ export function StickerPanel() {
             <p className="mt-1 text-xs text-ink-mute">原創設計，無版權問題，可用於個人與商業影片。點一下加入，會從播放頭開始顯示 3 秒。</p>
             <input aria-label="搜尋貼紙" data-testid="sticker-search" placeholder="搜尋貼紙，例如：好吃、箭頭" className="mt-2 w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-xs" value={query} onChange={(e) => setQuery(e.target.value)} />
             {soundPicker}
+            {cat === 'face' && !found && <FaceSettings opts={faceOpts} setOpts={saveFaceOpts} previewId={previewId} sound={sound} />}
             {found ? (
               found.length ? grid(`搜尋結果（${found.length}）`, found, 'sticker-results') : <p className="mt-4 text-xs text-ink-mute">找不到「{query.trim()}」。可以到「我的」上傳自己的圖片。</p>
             ) : (
@@ -124,6 +131,7 @@ export function StickerPanel() {
                 {grid(category?.label ?? '貼紙', STICKERS.filter((s) => s.category === cat))}
               </>
             )}
+            {cat === 'face' && !found && <FaceList />}
             <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">加入後可以在右側預覽畫面直接拖曳位置，或在中間的屬性區調整大小、角度和動畫。</p>
           </>
         )}

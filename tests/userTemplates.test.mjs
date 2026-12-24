@@ -7,7 +7,7 @@ const url = (code) => 'data:text/javascript;base64,' + Buffer.from(code).toStrin
 const format = url(await compile('format.ts'));
 const captions = url((await compile('captions.ts')).replace("from './format'", `from '${format}'`));
 const timeline = url((await compile('timeline.ts')).replace("from './format'", `from '${format}'`).replace("from './captions'", `from '${captions}'`));
-const { anchorOf, placeAt, captureTemplate, applyTemplate } = await import(url((await compile('userTemplates.ts')).replace("from './format'", `from '${format}'`).replace("from './timeline'", `from '${timeline}'`)));
+const { anchorOf, placeAt, captureTemplate, applyTemplate, templateImpact } = await import(url((await compile('userTemplates.ts')).replace("from './format'", `from '${format}'`).replace("from './timeline'", `from '${timeline}'`)));
 
 test('位置記成靠開頭、靠結尾或整支，套到不同長度也合理', () => {
   assert.deepEqual(anchorOf(1, 3, 30), { at: 'start', offset: 1, length: 2 });
@@ -51,4 +51,35 @@ test('鎖定的軌道和空專案不動；上傳的音樂不存進模板', () =>
   const empty = { media: [], clips: [], audio: [], captions: [], stickers: [], overlays: [] };
   assert.equal(applyTemplate(empty, t), empty);
   assert.equal(captureTemplate(project(5, { media: [{ ...track, origin: 'upload' }], audio: [{ id: 'a', mediaId: 'lib', start: 0, in: 0, out: 5, volume: 1 }] }), 'y').music, undefined);
+});
+
+const NONE = { caption: false, cards: false, stickers: false, music: false, filter: false, backdrop: false };
+const ALL = { caption: true, cards: true, stickers: true, music: true, filter: true, backdrop: true };
+
+test('存模板可以只存勾選的項目；套用也可以只套勾選的', () => {
+  const onlyCaption = captureTemplate(source, '只有字幕', { ...NONE, caption: true });
+  assert.equal(onlyCaption.captionStyle.color, 'red');
+  assert.deepEqual([onlyCaption.cards.length, onlyCaption.stickers.length, onlyCaption.music], [0, 0, undefined]);
+  assert.ok(onlyCaption.createdAt > 0);
+  const full = captureTemplate(source, '全部');
+  const target = project(40, { captions: [{ id: 'mine', start: 5, end: 6, text: '口白', style: { color: 'white' } }] });
+  const none = applyTemplate(target, full, NONE);
+  assert.deepEqual([none.captions, none.stickers, none.audio, none.clips], [target.captions, target.stickers, target.audio, target.clips]);
+  const stickersOnly = applyTemplate(target, full, { ...NONE, stickers: true });
+  assert.equal(stickersOnly.stickers.length, 1);
+  assert.equal(stickersOnly.captions.find((c) => c.id === 'mine').style.color, 'white');
+  assert.equal(stickersOnly.audio.length, 0);
+  assert.equal(applyTemplate(target, full, { ...NONE, music: true }).audio.length, 1);
+});
+
+test('套用前算出會改到什麼；鎖定的軌道不算，並列出來', () => {
+  const full = captureTemplate(source, '全部');
+  const target = project(40, { captions: [{ id: 'a', start: 1, end: 2, text: '一', style: {} }, { id: 'b', start: 3, end: 4, text: '二', style: {} }, { id: 'c', start: 5, end: 6, text: '花', role: 'flower', style: {} }] });
+  const i = templateImpact(target, full, ALL);
+  assert.deepEqual([i.captions, i.cards, i.stickers, i.music, i.clips, i.locked], [2, 1, 1, true, 0, []]); // 來源沒有設濾鏡，所以不會動到片段
+  const lockedTarget = { ...target, locks: { sticker: true } };
+  const j = templateImpact(lockedTarget, full, ALL);
+  assert.equal(j.stickers, 0);
+  assert.deepEqual(j.locked, ['貼紙']);
+  assert.equal(templateImpact(target, full, NONE).captions, 0);
 });

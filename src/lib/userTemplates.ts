@@ -19,7 +19,17 @@ export interface UserTemplate {
   music?: { media: Pick<MediaItem, 'name' | 'url' | 'duration' | 'peaks' | 'bpm'>; volume: number; fadeIn: number; fadeOut: number };
   backdrop?: Backdrop;
   filter?: ClipFilter;
+  /** 管理用的資料：建立、最近使用、次數、釘選（舊的模板沒有這些） */
+  createdAt?: number;
+  usedAt?: number;
+  uses?: number;
+  pinned?: boolean;
 }
+
+/** 存、套用時可以分開選的項目 */
+export type TemplatePart = 'caption' | 'cards' | 'stickers' | 'music' | 'filter' | 'backdrop';
+export const ALL_TEMPLATE_PARTS: Record<TemplatePart, boolean> = { caption: true, cards: true, stickers: true, music: true, filter: true, backdrop: true };
+export const PART_NAMES: Record<TemplatePart, string> = { caption: '字幕樣式', cards: '圖卡', stickers: '貼紙／圖形／特效', music: '配樂', filter: '濾鏡', backdrop: '背景' };
 
 export function anchorOf(start: number, end: number, duration: number): Anchor {
   if (duration > 0 && end - start >= duration * 0.8) return { at: 'full' };
@@ -38,13 +48,14 @@ export function placeAt(anchor: Anchor, duration: number): { start: number; end:
 
 const isLibrary = (m: MediaItem | undefined): m is MediaItem => !!m && m.origin === 'library' && audioCategoryOf(m) === 'music';
 
-export function captureTemplate(d: ProjectData, name: string): UserTemplate {
+export function captureTemplate(d: ProjectData, name: string, parts: Record<TemplatePart, boolean> = ALL_TEMPLATE_PARTS): UserTemplate {
   const duration = totalDuration(d);
   const speech = d.captions.find((c) => !c.role);
   const musicClip = d.audio.find((a) => isLibrary(d.media.find((m) => m.id === a.mediaId)));
   const media = d.media.find((m) => m.id === musicClip?.mediaId);
-  return {
+  const t: UserTemplate = {
     id: uid(),
+    createdAt: Date.now(),
     name: name.trim().slice(0, 30) || '我的模板',
     captionStyle: speech?.style,
     cards: d.captions
@@ -57,26 +68,34 @@ export function captureTemplate(d: ProjectData, name: string): UserTemplate {
     backdrop: d.backdrop,
     filter: d.clips[0]?.filter,
   };
+  // 沒勾的項目不存
+  if (!parts.caption) t.captionStyle = undefined;
+  if (!parts.cards) t.cards = [];
+  if (!parts.stickers) t.stickers = [];
+  if (!parts.music) t.music = undefined;
+  if (!parts.filter) t.filter = undefined;
+  if (!parts.backdrop) t.backdrop = undefined;
+  return t;
 }
 
 /** 這個模板上次套用加進來的東西（重套時先移除，不會越疊越多） */
 const MARK = 'tpl-';
 
-export function applyTemplate(d: ProjectData, t: UserTemplate): ProjectData {
+export function applyTemplate(d: ProjectData, t: UserTemplate, parts: Record<TemplatePart, boolean> = ALL_TEMPLATE_PARTS): ProjectData {
   const duration = totalDuration({ ...d, captions: d.captions.filter((c) => !c.id.startsWith(MARK)), audio: d.audio.filter((a) => !a.id.startsWith(MARK)), stickers: d.stickers.filter((s) => !s.id.startsWith(MARK)) });
   if (!duration) return d;
   let { captions, stickers, audio, media, clips } = d;
-  if (t.captionStyle && !isLocked(d, 'caption')) captions = captions.map((c) => (c.role ? c : { ...c, style: t.captionStyle! }));
-  if (!isLocked(d, 'caption')) {
+  if (parts.caption && t.captionStyle && !isLocked(d, 'caption')) captions = captions.map((c) => (c.role ? c : { ...c, style: t.captionStyle! }));
+  if (parts.cards && !isLocked(d, 'caption')) {
     captions = [
       ...captions.filter((c) => !c.id.startsWith(MARK)),
       ...t.cards.map(({ caption, anchor }) => ({ ...caption, id: MARK + uid(), ...placeAt(anchor, duration) })),
     ].sort((a, b) => a.start - b.start);
   }
-  if (!isLocked(d, 'sticker')) {
+  if (parts.stickers && !isLocked(d, 'sticker')) {
     stickers = [...stickers.filter((s) => !s.id.startsWith(MARK)), ...t.stickers.map(({ item, anchor }) => ({ ...item, id: MARK + uid(), ...placeAt(anchor, duration) }))];
   }
-  if (t.music && !isLocked(d, 'audio-music')) {
+  if (parts.music && t.music && !isLocked(d, 'audio-music')) {
     const existing = media.find((m) => m.url === t.music!.media.url);
     const item: MediaItem = existing ?? { id: uid(), kind: 'audio', origin: 'library', ...t.music.media };
     if (!existing) media = [...media, item];
@@ -85,8 +104,8 @@ export function applyTemplate(d: ProjectData, t: UserTemplate): ProjectData {
     // 換掉原本的背景音樂，免得兩首一起響
     audio = [...audio.filter((a) => !a.id.startsWith(MARK) && !isLibrary(media.find((m) => m.id === a.mediaId))), clip];
   }
-  if (t.filter && !isLocked(d, 'main')) clips = clips.map((c) => ({ ...c, filter: t.filter }));
-  return { ...d, captions, stickers, audio, media, clips, backdrop: t.backdrop ?? d.backdrop };
+  if (parts.filter && t.filter && !isLocked(d, 'main')) clips = clips.map((c) => ({ ...c, filter: t.filter }));
+  return { ...d, captions, stickers, audio, media, clips, backdrop: parts.backdrop ? t.backdrop ?? d.backdrop : d.backdrop };
 }
 
 const KEY = 'pianke.userTemplates';
@@ -109,4 +128,40 @@ export function saveTemplates(list: UserTemplate[]): boolean {
   } catch {
     return false;
   }
+}
+
+export interface TemplateImpact {
+  /** 字幕樣式會被換掉的句數 */
+  captions: number;
+  cards: number;
+  stickers: number;
+  music: boolean;
+  /** 濾鏡會被換掉的片段數 */
+  clips: number;
+  backdrop: boolean;
+  /** 因為軌道鎖定而不會動的項目 */
+  locked: string[];
+}
+/** 套用前先算會改到什麼（跟 applyTemplate 同一套判斷） */
+export function templateImpact(d: ProjectData, t: UserTemplate, parts: Record<TemplatePart, boolean>): TemplateImpact {
+  const locked: string[] = [];
+  const check = (track: 'caption' | 'sticker' | 'audio-music' | 'main', label: string) => {
+    if (!isLocked(d, track)) return true;
+    locked.push(label);
+    return false;
+  };
+  const cap = parts.caption && !!t.captionStyle && check('caption', '字幕樣式');
+  const cards = parts.cards && t.cards.length > 0 && check('caption', '圖卡');
+  const stk = parts.stickers && t.stickers.length > 0 && check('sticker', '貼紙');
+  const mus = parts.music && !!t.music && check('audio-music', '配樂');
+  const fil = parts.filter && !!t.filter && check('main', '濾鏡');
+  return {
+    captions: cap ? d.captions.filter((c) => !c.role).length : 0,
+    cards: cards ? t.cards.length : 0,
+    stickers: stk ? t.stickers.length : 0,
+    music: mus,
+    clips: fil ? d.clips.length : 0,
+    backdrop: parts.backdrop && !!t.backdrop,
+    locked,
+  };
 }

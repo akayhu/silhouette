@@ -59,30 +59,31 @@ export function faceSeries(count: number, o: { at: number; gap: number; total: n
 }
 
 /* ---------- 用量與清單 ---------- */
-export const isFace = (s: Pick<StickerItem, 'stickerId' | 'shape' | 'effect' | 'mediaId' | 'viz' | 'meter'>): boolean => s.stickerId.startsWith('face-') && !s.shape && !s.effect && !s.mediaId && !s.viz && !s.meter;
-export const faceList = (stickers: StickerItem[]): StickerItem[] => stickers.filter(isFace).sort((a, b) => a.start - b.start);
-export function faceCounts(stickers: StickerItem[]): Record<string, number> {
+export const isKind = (s: Pick<StickerItem, 'stickerId' | 'shape' | 'effect' | 'mediaId' | 'viz' | 'meter'>, prefix: string): boolean => s.stickerId.startsWith(prefix) && !s.shape && !s.effect && !s.mediaId && !s.viz && !s.meter;
+export const isFace = (s: Parameters<typeof isKind>[0]): boolean => isKind(s, 'face-');
+export const faceList = (stickers: StickerItem[], prefix = 'face-'): StickerItem[] => stickers.filter((s) => isKind(s, prefix)).sort((a, b) => a.start - b.start);
+export function faceCounts(stickers: StickerItem[], prefix = 'face-'): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const s of faceList(stickers)) out[s.stickerId] = (out[s.stickerId] ?? 0) + 1;
+  for (const s of faceList(stickers, prefix)) out[s.stickerId] = (out[s.stickerId] ?? 0) + 1;
   return out;
 }
 /** 同一款用 4 次以上、或任何 6 秒內同時有 4 個以上表情，就提醒（只是提醒，不會自動改） */
-export function faceWarnings(stickers: StickerItem[], nameOf: (id: string) => string): string[] {
-  const list = faceList(stickers);
+export function faceWarnings(stickers: StickerItem[], nameOf: (id: string) => string, prefix = 'face-', noun = '表情'): string[] {
+  const list = faceList(stickers, prefix);
   const out: string[] = [];
-  for (const [id, n] of Object.entries(faceCounts(stickers))) if (n >= 4) out.push(`「${nameOf(id)}」用了 ${n} 次，看起來會重複`);
+  for (const [id, n] of Object.entries(faceCounts(stickers, prefix))) if (n >= 4) out.push(`「${nameOf(id)}」用了 ${n} 次，看起來會重複`);
   for (let i = 0; i + 3 < list.length; i++) {
-    if (list[i + 3].start - list[i].start < 6) { out.push(`${list[i].start.toFixed(1)} 秒附近 6 秒內擠了 4 個以上表情`); break; }
+    if (list[i + 3].start - list[i].start < 6) { out.push(`${list[i].start.toFixed(1)} 秒附近 6 秒內擠了 4 個以上${noun}`); break; }
   }
   return out;
 }
-export const replaceFaces = (stickers: StickerItem[], ids: Set<string>, newStickerId: string): { stickers: StickerItem[]; changed: number } => {
+export const replaceFaces = (stickers: StickerItem[], ids: Set<string>, newStickerId: string, prefix = 'face-'): { stickers: StickerItem[]; changed: number } => {
   let changed = 0;
-  const next = stickers.map((s) => { if (!ids.has(s.id) || !isFace(s) || s.stickerId === newStickerId) return s; changed++; return { ...s, stickerId: newStickerId }; });
+  const next = stickers.map((s) => { if (!ids.has(s.id) || !isKind(s, prefix) || s.stickerId === newStickerId) return s; changed++; return { ...s, stickerId: newStickerId }; });
   return { stickers: changed ? next : stickers, changed };
 };
-export const removeFaces = (stickers: StickerItem[], ids: Set<string>): { stickers: StickerItem[]; removed: number } => {
-  const next = stickers.filter((s) => !(ids.has(s.id) && isFace(s)));
+export const removeFaces = (stickers: StickerItem[], ids: Set<string>, prefix = 'face-'): { stickers: StickerItem[]; removed: number } => {
+  const next = stickers.filter((s) => !(ids.has(s.id) && isKind(s, prefix)));
   return { stickers: next.length === stickers.length ? stickers : next, removed: stickers.length - next.length };
 };
 /** 貼紙在預覽畫面裡佔的寬度比例：scale 1 = 短邊的 30% */

@@ -56,6 +56,13 @@ export async function addOwn(file: File): Promise<OwnSticker> {
   return item;
 }
 
+/** 已經畫好的圖（例如自訂文字標籤）直接存進我的貼紙 */
+export async function addOwnBlob(blob: Blob, name: string, width: number, height: number): Promise<OwnSticker> {
+  const item: OwnSticker = { id: uid(), name: name.slice(0, 20) || '我的標籤', blob, width, height, at: Date.now() };
+  await run('readwrite', (s) => s.put(item));
+  return item;
+}
+
 /** 專案裡代表這張貼紙的素材（已經有就重複使用） */
 export async function ownMedia(own: OwnSticker): Promise<MediaItem> {
   const prefix = `stk-${own.id}-`;

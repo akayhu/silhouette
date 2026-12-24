@@ -251,6 +251,22 @@ const badges: StickerDef[] = [
   },
 ];
 
+const pillBadge = (id: string, name: string, fill: string, label: string, size: number): StickerDef => ({
+  id, name, category: 'badge',
+  svg: svg(`<rect x="14" y="58" width="172" height="84" rx="42" fill="${fill}" stroke="${INK}" stroke-width="8"/>${text(label, size, '#fff', 100 + size * 0.36)}`),
+});
+badges.push(
+  pillBadge('badge-bogo', '買一送一', '#e0338a', '買一送一', 38),
+  pillBadge('badge-newarrival', '新品上市', '#2f7bff', '新品上市', 38),
+  pillBadge('badge-limitedqty', '限量', '#7a4cf5', '限量', 54),
+  pillBadge('badge-no1', '第一名', '#f0a000', '第一名', 44),
+  pillBadge('badge-exclusive', '獨家', '#16a085', '獨家', 54),
+  pillBadge('badge-mustbuy', '必買', '#e53935', '必買', 54),
+  pillBadge('badge-unbox', '開箱', '#0f9d58', '開箱', 54),
+  pillBadge('badge-tutorial', '教學', '#3949ab', '教學', 54),
+);
+
+
 // ---------- 指示：箭頭、圈選、底線 ----------
 const pointers: StickerDef[] = [
   {

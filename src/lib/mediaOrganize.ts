@@ -147,3 +147,18 @@ export function sizeText(bytes: number): string {
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(bytes < 10 * 1024 ** 2 ? 1 : 0)} MB`;
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
+
+/** 從專案移除素材：連同用到它的片段、貼紙、場景，以及拿它當背景或封面的設定一起清掉 */
+export function removeMedia<T extends { media: MediaItem[]; clips: { mediaId: string }[]; audio: { mediaId: string }[]; overlays: { mediaId: string }[]; stickers: { mediaId?: string }[]; scenes?: { of: string }[]; backdrop?: { mediaId?: string }; cover?: { mediaId?: string } }>(d: T, ids: Set<string>): T {
+  return {
+    ...d,
+    media: d.media.filter((x) => !ids.has(x.id)),
+    clips: d.clips.filter((c) => !ids.has(c.mediaId)),
+    audio: d.audio.filter((a) => !ids.has(a.mediaId)),
+    overlays: d.overlays.filter((o) => !ids.has(o.mediaId)),
+    stickers: d.stickers.filter((k) => !k.mediaId || !ids.has(k.mediaId)),
+    scenes: d.scenes?.filter((s) => !ids.has(s.of)),
+    backdrop: d.backdrop?.mediaId && ids.has(d.backdrop.mediaId) ? undefined : d.backdrop,
+    cover: d.cover?.mediaId && ids.has(d.cover.mediaId) ? undefined : d.cover,
+  };
+}

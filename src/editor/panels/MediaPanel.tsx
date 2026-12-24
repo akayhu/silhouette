@@ -7,6 +7,8 @@ import { getFolderMode, importBatch, setFolderMode, withBusy } from '../mediaImp
 import { FOLDER_MODES, bytesText, type FolderMode } from '../../lib/importPlan';
 import { probeHealth } from '../../lib/healthProbe';
 import { ImportReview } from '../ImportReview';
+import { PicturesPanel } from './PicturesPanel';
+import { clampPreset, effectivePreset, placeImage, presetSpan, type PicPreset } from '../../lib/picPresets';
 import { FreeSpaceDialog } from './FreeSpaceDialog';
 import { builtinOf } from '../../lib/builtinMedia';
 import { isMissing, isOnServer, moveToDevice, relinkFiles, saveLocalFile, storageUsage } from '../../lib/localMedia';
@@ -58,8 +60,13 @@ export function addToTimeline(m: MediaItem, at?: number, range?: { in: number; o
   }
 }
 
-function overlayItem(data: ProjectData, m: MediaItem, time: number, range?: { in: number; out: number }) {
-  const len = m.kind === 'image' ? 3 : range ? range.out - range.in : m.duration;
+function overlayItem(data: ProjectData, m: MediaItem, at: number, range?: { in: number; out: number }, override?: Partial<PicPreset>) {
+  // 常用圖片：有預設（自己設的或分組慣例）就照預設的位置、大小、透明度、長度；沒有就維持原本的疊加方式
+  const base = m.kind === 'image' ? effectivePreset(m) : null;
+  const preset = m.kind === 'image' && (base || override) ? clampPreset({ pos: 'tr', scale: 0.5, ...base, ...override }) : null;
+  const span = preset ? presetSpan(preset, at, data.duration) : null;
+  const time = span?.start ?? at;
+  const len = span ? span.len : m.kind === 'image' ? 3 : range ? range.out - range.in : m.duration;
   const lane = freeOverlayLane(data.overlays, time, time + len);
   // 每往上一層位置稍微錯開，疊起來看得出層次
   const offset = Math.min(lane, 3) * 0.06;
@@ -75,17 +82,19 @@ function overlayItem(data: ProjectData, m: MediaItem, time: number, range?: { in
     speed: 1,
     volume: 1,
     lane,
-    opacity: 1,
+    opacity: preset?.opacity ?? 1,
     ...(fx?.blend ? { blend: fx.blend } : {}),
-    transform: full ? { x: 0, y: 0, scale: 1, rotation: 0, fit: 'cover' as const } : { ...DEFAULT_OVERLAY_TRANSFORM, x: 0.18 - offset, y: -0.22 + offset },
+    transform: preset
+      ? { ...DEFAULT_OVERLAY_TRANSFORM, ...placeImage(preset.pos, preset.scale, m.width ?? 1, m.height ?? 1, data.aspect), rotation: 0, fit: m.picGroup === 'bg' ? ('cover' as const) : ('contain' as const) }
+      : full ? { x: 0, y: 0, scale: 1, rotation: 0, fit: 'cover' as const } : { ...DEFAULT_OVERLAY_TRANSFORM, x: 0.18 - offset, y: -0.22 + offset },
   };
 }
 
 /** 疊加到主軌上方：從播放頭開始，找沒被佔用的最低層；佔滿就往上疊一層 */
-export function addToOverlay(m: MediaItem, at?: number, range?: { in: number; out: number }) {
+export function addToOverlay(m: MediaItem, at?: number, range?: { in: number; out: number }, override?: Partial<PicPreset>) {
   if (!ensureUnlocked('overlay')) return;
   const { commit, time: playhead, select, data } = useEditor.getState();
-  const item = overlayItem(data, m, at ?? playhead, range);
+  const item = overlayItem(data, m, at ?? playhead, range, override);
   commit((d) => ({ ...d, overlays: [...d.overlays, item] }));
   select({ type: 'overlay', id: item.id });
 }
@@ -471,32 +480,7 @@ export function MediaPanel() {
       <input ref={input} type="file" multiple accept="video/*,image/*,audio/*" className="hidden" onChange={(e) => (e.target.files && upload(e.target.files), (e.target.value = ''))} />
       </>}
 
-      {section === 'images' && <>
-      <h2 className="text-sm font-extrabold">常用疊加圖片</h2>
-      {images.length === 0 ? (
-        <p className="mt-3 py-6 text-center text-xs text-ink-mute">素材庫裡還沒有圖片，加進來的圖片會自動列在這裡</p>
-      ) : (
-        <div className="mt-3">
-          <div className="grid grid-cols-5 gap-1.5">
-            {images.map((m) => (
-              <button
-                key={m.id}
-                onClick={() => addToOverlay(m)}
-                className="group relative aspect-square overflow-hidden rounded-lg border border-line bg-sunken hover:border-brand/50"
-                aria-label={`疊加「${m.name}」到播放頭位置`}
-                title={`疊加「${m.name}」`}
-              >
-                {m.thumb ? <img src={m.thumb} alt="" className="h-full w-full object-cover" /> : <ImageIcon className="m-auto size-5 text-ink-mute" />}
-                <span className="absolute inset-0 hidden items-center justify-center bg-ink/55 group-hover:flex">
-                  <Layers className="size-4 text-white" />
-                </span>
-              </button>
-            ))}
-          </div>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-ink-mute">點一下直接疊加到播放頭位置，適合品牌圖卡、Logo 這類常重複用的圖片。</p>
-        </div>
-      )}
-      </>}
+      {section === 'images' && <PicturesPanel />}
 
       {section === 'library' && <MediaLibrary />}
       {section === 'common' && <CommonLibrary />}

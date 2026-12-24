@@ -7,6 +7,7 @@ import { planBroll } from './autoBroll';
 import { pickTemplate } from './autoPick';
 import { recommendMusic } from './musicRecommend';
 import { SMART_TEMPLATES, type SmartTemplate } from './templates';
+import { mergeRanges, styleCaptionsInRange } from './templateTools';
 import type { AudioClip, Caption, LibraryTrack, MediaItem, ProjectData } from './types';
 
 /**
@@ -33,6 +34,34 @@ function flowerText(text: string) {
   if (bang >= 0) t = t.slice(0, bang + 1);
   const chars = [...t];
   return chars.length > 9 ? chars.slice(0, 9).join('') : t;
+}
+
+/**
+ * 從字幕裡挑出重點句做花字：每支影片最多 tpl.flowerMax 個、彼此至少隔 tpl.flowerGap 秒。
+ * 只負責挑與排版，不動專案。
+ */
+export function makeFlowers(styled: Caption[], tpl: SmartTemplate, aspect: ProjectData['aspect']): Caption[] {
+  const flowers: Caption[] = [];
+  for (const [i, c] of styled.entries()) {
+    if (flowers.length >= tpl.flowerMax) break;
+    if (!isEmphasis(c.text)) continue;
+    if (flowers.some((f) => Math.abs(f.start - c.start) < tpl.flowerGap)) continue;
+    // 語音辨識常把「哇」單獨切成一句，太短就接上緊跟著的下一句
+    let source = c.text;
+    let end = c.end;
+    const next = styled[i + 1];
+    if ([...c.text.trim()].length <= 2 && next && next.start - c.end < 0.3) {
+      source = c.text.trim() + next.text;
+      end = next.end;
+    }
+    const text = flowerText(source);
+    if (!text) continue;
+    // 花字只排一行：太長就把字縮小到剛好放得下（字級以短邊 1080 為基準，可用寬度是畫面的 86%）
+    const fit = Math.floor(((aspect === '16:9' ? 1920 : 1080) * 0.86) / [...text].length);
+    const f = newCaption(c.start, Math.min(end + 0.4, c.start + 2.2), text, { ...tpl.flower, size: Math.min(tpl.flower.size, fit) });
+    flowers.push({ ...f, role: 'flower' });
+  }
+  return flowers;
 }
 
 /**
@@ -99,26 +128,7 @@ export async function runSmartEdit(
     const lines = d.captions.filter((c) => !c.role);
     const styled = parts.captionStyle ? lines.map((c) => ({ ...c, style: { ...tpl.caption, animation: c.style.animation } })) : lines;
     counts.captionStyled = parts.captionStyle ? styled.length : 0;
-    const flowers: Caption[] = [];
-    for (const [i, c] of styled.entries()) {
-      if (!parts.flowers || flowers.length >= tpl.flowerMax) break;
-      if (!isEmphasis(c.text)) continue;
-      if (flowers.some((f) => Math.abs(f.start - c.start) < tpl.flowerGap)) continue;
-      // 語音辨識常把「哇」單獨切成一句，太短就接上緊跟著的下一句
-      let source = c.text;
-      let end = c.end;
-      const next = styled[i + 1];
-      if ([...c.text.trim()].length <= 2 && next && next.start - c.end < 0.3) {
-        source = c.text.trim() + next.text;
-        end = next.end;
-      }
-      const text = flowerText(source);
-      if (!text) continue;
-      // 花字只排一行：太長就把字縮小到剛好放得下（字級以短邊 1080 為基準，可用寬度是畫面的 86%）
-      const fit = Math.floor(((d.aspect === '16:9' ? 1920 : 1080) * 0.86) / [...text].length);
-      const f = newCaption(c.start, Math.min(end + 0.4, c.start + 2.2), text, { ...tpl.flower, size: Math.min(tpl.flower.size, fit) });
-      flowers.push({ ...f, role: 'flower' });
-    }
+    const flowers: Caption[] = parts.flowers ? makeFlowers(styled, tpl, d.aspect) : [];
     counts.flowers = flowers.length;
     if (!parts.flowers) flowers.push(...d.captions.filter((c) => c.role === 'flower'));
     // 花字在畫面上方，同時出現的貼紙移到花字下面，不要疊在一起
@@ -196,4 +206,35 @@ export async function runSmartEdit(
   }
 
   return { data: d, counts, template: tpl, matched };
+}
+
+export interface ScopedResult {
+  data: ProjectData;
+  counts: { captionStyled: number; flowers: number; filter: string | null };
+  /** 套用的時間範圍（秒） */
+  ranges: { start: number; end: number }[];
+}
+
+/**
+ * 只把模板的字幕樣式、花字、濾鏡套用到指定的主軌片段：不剪空拍、不加配樂音效、不辨識字幕，
+ * 所以一支影片前後半段想用不同風格時，可以分段套用。沒勾的項目照樣保持原狀；鎖定的軌道不動。
+ */
+export function applyTemplateToClips(input: ProjectData, tpl: SmartTemplate, clipIds: string[], parts: SmartParts = ALL_PARTS): ScopedResult {
+  const ids = new Set(clipIds);
+  const placed = layoutMain(input.clips).filter((c) => ids.has(c.id));
+  const ranges = mergeRanges(placed.map((c) => ({ start: c.start, end: c.end })));
+  const counts: ScopedResult['counts'] = { captionStyled: 0, flowers: 0, filter: null };
+  let d = input;
+  if (!ranges.length) return { data: d, counts, ranges };
+  if (!captionTrackKeys(d.captions).some((t) => isLocked(d, t)) && (parts.captionStyle || parts.flowers)) {
+    const r = styleCaptionsInRange(d.captions, tpl, ranges, parts.captionStyle, parts.flowers ? (lines) => makeFlowers(lines, tpl, d.aspect) : null);
+    counts.captionStyled = r.styled;
+    counts.flowers = r.flowers;
+    d = { ...d, captions: r.captions };
+  }
+  if (parts.filter && tpl.filter && !isLocked(d, 'main')) {
+    d = { ...d, clips: d.clips.map((c) => (ids.has(c.id) ? { ...c, filter: { ...DEFAULT_CLIP_FILTER, preset: tpl.filter!, intensity: 1 } } : c)) };
+    counts.filter = FILTER_PRESETS.find((p) => p.id === tpl.filter)?.name ?? null;
+  }
+  return { data: d, counts, ranges };
 }

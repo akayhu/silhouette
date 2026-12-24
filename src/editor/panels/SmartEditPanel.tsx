@@ -8,7 +8,9 @@ import { findSimilarAdjacentShots, type SimilarShotPair } from '../../lib/shotSi
 import { brollCandidates } from '../../lib/autoBroll';
 import { takeIntentTemplate } from '../../lib/autoPick';
 import { AUTO_STEPS } from '../../lib/autoProgress';
-import type { SmartEditResult } from '../../lib/smartEdit';
+import { applyTemplateToClips, makeFlowers, type SmartEditResult } from '../../lib/smartEdit';
+import { NO_TEMPLATE_FILTER, NO_TUNE, cleanIds, filterTemplates, pushRecent, toggleFav, tuneTemplate, type TemplateFilter, type Tune } from '../../lib/templateTools';
+import { FavStar, SampleLook, TemplateFinder, TuneBox, loadIds, saveIds } from './TemplateExtras';
 import { cutKey } from '../../lib/aiTools';
 import { editKey, PART_LABELS, type SmartPart } from '../../lib/smartParts';
 import { applyCandidate, cancelSmart, exportHighlights, findHighlightClips, highlightKey, makeHighlightProjects, previewCuts, runAuto, runTemplates, toggleCut, togglePart, useSmart } from './smartJob';
@@ -34,6 +36,18 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: 'photo', label: '照片' },
   { id: 'mine', label: '我的' },
 ];
+
+/** 比較候選時：用跑出來的結果顯示第一句字幕與第一個花字的樣子 */
+function CandidateLook({ tpl, captions }: { tpl: SmartTemplate; captions: SmartEditResult['data']['captions'] }) {
+  const line = captions.find((c) => !c.role);
+  const flower = captions.find((c) => c.role === 'flower');
+  return (
+    <div className="mt-1.5 grid place-items-center gap-1 rounded-xl p-2" style={{ background: tpl.swatch }} data-testid="candidate-look">
+      {flower && <StylePreview style={tpl.flower} text={flower.text} size={15} />}
+      <StylePreview style={tpl.caption} text={line?.text.slice(0, 14) ?? '字幕長這樣'} size={11} />
+    </div>
+  );
+}
 
 function summaryLines(c: SmartEditResult['counts']) {
   return [
@@ -65,6 +79,17 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
   const [intent] = useState(() => takeIntentTemplate(SMART_TEMPLATES));
   const [selected, setSelected] = useState<SmartTemplate[]>([intent ?? SMART_TEMPLATES[0]]);
   const [regen, setRegen] = useState(false);
+  // 模板搜尋、收藏、最近用過；套用強度；套用範圍
+  const [tf, setTf] = useState<TemplateFilter>(NO_TEMPLATE_FILTER);
+  const validIds = useMemo(() => new Set(SMART_TEMPLATES.map((t) => t.id)), []);
+  const [fav, setFav] = useState<string[]>(() => cleanIds(loadIds('fav'), validIds));
+  const [recent, setRecent] = useState<string[]>(() => cleanIds(loadIds('recent'), validIds, 6));
+  const [tune, setTune] = useState<Tune>(NO_TUNE);
+  const [scope, setScope] = useState<'all' | 'clips'>('all');
+  const selItems = useEditor((s) => s.selected);
+  const clipSel = useMemo(() => selItems.filter((x) => x.type === 'clip').map((x) => x.id), [selItems]);
+  const shownTemplates = useMemo(() => filterTemplates(SMART_TEMPLATES, tf, fav, recent), [tf, fav, recent]);
+  const captionsAll = useEditor((s) => s.data.captions);
   const brollPool = useEditor((s) => brollCandidates(s.data).length);
   const [withBroll, setWithBroll] = useState(true);
   // 照片快閃：用照片做的短影音
@@ -139,8 +164,33 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
 
   const run = () => {
     if (!isPro) return upgrade('智能剪輯是專業版功能，一鍵完成剪輯、字幕、花字、配樂和音效。');
-    void runTemplates(selected, library, regen);
+    const next = pushRecent(recent, selected.map((t) => t.id));
+    setRecent(next);
+    saveIds('recent', next);
+    const tuned = selected.map((t) => tuneTemplate(t, tune));
+    if (scope === 'clips' && clipSel.length) {
+      const base = useEditor.getState().data;
+      const r = applyTemplateToClips(base, tuned[0], clipSel, parts);
+      if (r.data === base) return toast('沒有東西需要套用：選取範圍內沒有字幕可換樣式，也沒有勾選濾鏡', 'info');
+      useEditor.getState().commit(() => r.data);
+      const bits = [r.counts.captionStyled > 0 && `${r.counts.captionStyled} 句字幕換樣式`, r.counts.flowers > 0 && `花字 ${r.counts.flowers} 個`, r.counts.filter && `濾鏡「${r.counts.filter}」`].filter(Boolean);
+      toast(`已把「${tuned[0].name}」套用到選取的 ${clipSel.length} 個片段：${bits.join('、') || '沒有可變動的項目'}`, 'success', { label: '復原', run: () => useEditor.getState().undo() });
+      return;
+    }
+    void runTemplates(tuned, library, regen);
   };
+  const toggleFavorite = (id: string) => {
+    const next = toggleFav(fav, id);
+    setFav(next);
+    saveIds('fav', next);
+  };
+  const sampleTpl = selected[0] ? tuneTemplate(selected[0], tune) : null;
+  const sample = useMemo(() => {
+    if (!sampleTpl) return null;
+    const lines = captionsAll.filter((c) => !c.role);
+    const flower = makeFlowers(lines.slice(0, 80), sampleTpl, aspect)[0]?.text;
+    return { caption: lines[0]?.text.slice(0, 14) || '字幕長這樣', flower: flower || '重點花字', real: lines.length > 0 };
+  }, [sampleTpl, captionsAll, aspect]);
 
   const showCuts = () => {
     if (!isPro) return upgrade('智能剪輯是專業版功能，一鍵完成剪輯、字幕、花字、配樂和音效。');
@@ -455,16 +505,19 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
       <p className="mt-4 text-xs leading-relaxed text-ink-mute">
         想自己挑風格？選 1 個模板直接套用，或選 2-3 個先比較結果再決定。完成後每一項都能再調整，也能一鍵復原。
       </p>
-      <div className="mt-4 grid grid-cols-3 gap-2" role="group" aria-label="模板（可多選比較）">
-        {SMART_TEMPLATES.map((t) => {
+      <TemplateFinder value={tf} onChange={setTf} favCount={fav.length} recentCount={recent.length} />
+      <div className="mt-3 grid grid-cols-3 gap-2" role="group" aria-label="模板（可多選比較）">
+        {shownTemplates.map((t) => {
           const on = selected.some((x) => x.id === t.id);
           const song = library.find((s) => s.id === t.music);
           return (
+            <div key={t.id} className="relative">
+            <FavStar on={fav.includes(t.id)} name={t.name} onToggle={() => toggleFavorite(t.id)} />
             <button
-              key={t.id}
+              data-testid={`template-${t.id}`}
               aria-pressed={on}
               onClick={() => toggle(t)}
-              className={`relative overflow-hidden rounded-2xl border-2 text-left transition ${on ? 'border-brand' : 'border-line hover:border-ink-mute/40'}`}
+              className={`relative w-full overflow-hidden rounded-2xl border-2 text-left transition ${on ? 'border-brand' : 'border-line hover:border-ink-mute/40'}`}
             >
               {on && (
                 <span className="absolute top-1.5 right-1.5 z-10 grid size-5 place-items-center rounded-full bg-brand text-[10px] font-bold text-white">
@@ -482,19 +535,38 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
                 </div>
               </div>
             </button>
+            </div>
           );
         })}
       </div>
+      {shownTemplates.length === 0 && <p className="mt-3 text-center text-xs text-ink-mute" data-testid="template-none">沒有符合的模板{tf.category === 'fav' ? '，點模板左上角的星號就能收藏' : tf.category === 'recent' ? '，套用過的模板會出現在這裡' : ''}</p>}
       <p className="mt-3 text-xs leading-relaxed text-ink-soft">
         {selected.length === 1 ? selected[0].desc : selected.length > 1 ? `已選 ${selected.length} 個模板，跑完後可以比較實際結果再選一個套用。` : '請選至少 1 個模板。'}
       </p>
 
+      {sampleTpl && sample && (
+        <>
+          <SampleLook tpl={sampleTpl} caption={sample.caption} flower={sample.flower} />
+          <p className="mt-1 text-[11px] text-ink-mute">{sample.real ? '字幕文字取自你專案裡第一句字幕；花字是挑到的第一個重點句。' : '專案還沒有字幕，這裡先用範例文字。'}只是預覽，不會改到專案。</p>
+        </>
+      )}
+      <TuneBox tune={tune} onChange={setTune} library={library} defaultMusic={selected[0]?.music} />
+      {clipSel.length > 0 && (
+        <div className="mt-3 rounded-xl border border-line p-3" data-testid="scope-box">
+          <div className="text-xs font-bold">套用範圍</div>
+          <div className="mt-1.5 flex overflow-hidden rounded-lg bg-sunken" role="group" aria-label="套用範圍">
+            <button type="button" aria-pressed={scope === 'all'} data-testid="scope-all" onClick={() => setScope('all')} className={`flex-1 py-1.5 text-xs font-bold ${scope === 'all' ? 'bg-brand text-white' : 'text-ink-soft'}`}>整支影片</button>
+            <button type="button" aria-pressed={scope === 'clips'} data-testid="scope-clips" onClick={() => setScope('clips')} className={`flex-1 py-1.5 text-xs font-bold ${scope === 'clips' ? 'bg-brand text-white' : 'text-ink-soft'}`}>只套用到選取的 {clipSel.length} 個片段</button>
+          </div>
+          {scope === 'clips' && <p className="mt-1.5 text-[11px] leading-relaxed text-ink-mute">只換這些片段範圍內的字幕樣式、花字和濾鏡（要勾選才會動）。不剪空拍、不辨識字幕、不加配樂和音效{selected.length > 1 ? '；選了多個模板時只用第一個' : ''}。</p>}
+        </div>
+      )}
       {captionCount > 0 && (
         <label className="mt-3 flex items-start gap-2 text-xs">
           <input type="checkbox" className="mt-0.5 accent-brand" checked={regen} onChange={(e) => setRegen(e.target.checked)} />
           <span>
             重新辨識字幕
-            <span className="block text-[11px] text-ink-mute">不勾選就沿用目前的 {captionCount} 句字幕，只換樣式</span>
+            <span className="block text-[11px] text-ink-soft" data-testid="regen-hint">{regen ? `會重新辨識，目前的 ${captionCount} 句字幕（含你改過的字）會被換掉` : `沒勾選：沿用目前的 ${captionCount} 句字幕，只換樣式，不會重新辨識`}</span>
           </span>
         </label>
       )}
@@ -504,6 +576,7 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
           {candidates.map(({ tpl, result }, i) => (
             <div key={tpl.id} className="rounded-2xl border border-line bg-surface p-3">
               <div className="text-sm font-extrabold">{tpl.name}</div>
+              <CandidateLook tpl={tpl} captions={result.data.captions} />
               <ul className="mt-1.5 space-y-0.5 text-xs text-ink-soft">
                 {summaryLines(result.counts).map((l) => (
                   <li key={l}>・{l}</li>
@@ -539,7 +612,7 @@ export function SmartEditPanel({ seek }: { seek: (t: number) => void }) {
       ) : (
         <Button className="mt-4 w-full" onClick={run} disabled={!!status || !hasClips || selected.length === 0 || !anyPart}>
           {status ? <Loader2 className="size-4 animate-spin" /> : <WandSparkles className="size-4" />}
-          {status ?? (!hasClips ? '先把影片加到主軌' : selected.length > 1 ? `比較這 ${selected.length} 個模板` : '一鍵智能剪輯')}
+          {status ?? (!hasClips ? '先把影片加到主軌' : scope === 'clips' && clipSel.length ? `套用到選取的 ${clipSel.length} 個片段` : selected.length > 1 ? `比較這 ${selected.length} 個模板` : '一鍵智能剪輯')}
         </Button>
       )}
       <p className="mt-3 text-[11px] leading-relaxed text-ink-mute">再套用一次會換掉上一次的花字、模板配樂和音效；你自己上傳的音樂不會被動到。之後會陸續新增模板。</p>

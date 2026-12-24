@@ -14,6 +14,7 @@ const chip = (on: boolean) => `rounded-lg px-2 py-1 text-[11px] font-bold ${on ?
 export const FACE_OPTS_KEY = 'silhouette.faceOpts';
 export const BADGE_OPTS_KEY = 'silhouette.badgeOpts';
 export const POINTER_OPTS_KEY = 'silhouette.pointerOpts';
+export const DECO_OPTS_KEY = 'silhouette.decoOpts';
 export const readFaceOpts = (key = FACE_OPTS_KEY): FaceOpts => { try { return { ...DEFAULT_FACE_OPTS, ...JSON.parse(localStorage.getItem(key) ?? '{}') }; } catch { return DEFAULT_FACE_OPTS; } };
 
 /** 表情設定：大小、時長、位置、動畫、臉色，真實比例預覽，一次加一排 */
@@ -89,7 +90,7 @@ export function FaceList({ prefix = 'face-', noun = '表情', tid = 'face', cate
   const list = useMemo(() => faceList(stickers, prefix), [stickers, prefix]);
   const warnings = useMemo(() => faceWarnings(stickers, (id) => stickerDef(id)?.name ?? id, prefix, noun), [stickers, prefix, noun]);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
-  const [target, setTarget] = useState(category === 'face' ? 'face-smile' : category === 'badge' ? 'badge-new' : 'arrow-right');
+  const [target, setTarget] = useState(category === 'face' ? 'face-smile' : category === 'badge' ? 'badge-new' : category === 'deco' ? 'heart' : 'arrow-right');
   const ids = new Set([...picked].filter((id) => list.some((s) => s.id === id)));
   const faces = STICKERS.filter((s) => s.category === category);
   const counts = list.reduce<Record<string, number>>((m, s) => ({ ...m, [s.stickerId]: (m[s.stickerId] ?? 0) + 1 }), {});

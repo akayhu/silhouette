@@ -449,6 +449,43 @@ const decos: StickerDef[] = [
   },
 ];
 
+decos.push(
+  {
+    id: 'snowflake', name: '雪花', category: 'deco',
+    svg: svg([0, 60, 120].map((a) => `<g transform="rotate(${a} 100 100)"><path d="M100 22v156M100 52l-18-16M100 52l18-16M100 148l-18 16M100 148l18 16" fill="none" stroke="${INK}" stroke-width="22" stroke-linecap="round"/><path d="M100 22v156M100 52l-18-16M100 52l18-16M100 148l-18 16M100 148l18 16" fill="none" stroke="#8fe0ff" stroke-width="10" stroke-linecap="round"/></g>`).join('')),
+  },
+  {
+    id: 'flower', name: '花朵', category: 'deco',
+    svg: svg(`${[0, 72, 144, 216, 288].map((a) => `<ellipse cx="100" cy="50" rx="24" ry="38" fill="#ff8fb8" stroke="${INK}" stroke-width="7" transform="rotate(${a} 100 100)"/>`).join('')}<circle cx="100" cy="100" r="26" fill="#ffd54a" stroke="${INK}" stroke-width="7"/>`),
+  },
+  {
+    id: 'moon', name: '月亮', category: 'deco',
+    svg: svg(`<path d="M128 22a80 80 0 1 0 50 130A64 64 0 0 1 128 22z" fill="#ffd54a" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/><circle cx="62" cy="108" r="9" fill="#f0b82a"/><circle cx="84" cy="146" r="6" fill="#f0b82a"/>`),
+  },
+  {
+    id: 'sun', name: '太陽', category: 'deco',
+    svg: svg(`${[0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<path d="M100 14v26" stroke="${INK}" stroke-width="20" stroke-linecap="round" transform="rotate(${a} 100 100)"/><path d="M100 14v26" stroke="#ff9f1c" stroke-width="9" stroke-linecap="round" transform="rotate(${a} 100 100)"/>`).join('')}<circle cx="100" cy="100" r="46" fill="#ffd54a" stroke="${INK}" stroke-width="8"/>`),
+  },
+  {
+    id: 'cloud', name: '雲朵', category: 'deco',
+    svg: svg(`<path d="M56 148a32 32 0 0 1 2-62a44 44 0 0 1 84-6a36 36 0 0 1 4 68z" fill="#fff" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/><path d="M70 120q10-12 24-8" fill="none" stroke="#cfe8ff" stroke-width="7" stroke-linecap="round"/>`),
+  },
+  {
+    id: 'banknote', name: '鈔票', category: 'deco',
+    svg: svg(`<rect x="16" y="56" width="168" height="90" rx="10" fill="#7ed37e" stroke="${INK}" stroke-width="8" transform="rotate(-6 100 100)"/><circle cx="100" cy="101" r="26" fill="#c8f2c8" stroke="${INK}" stroke-width="6" transform="rotate(-6 100 100)"/>${text('$', 40, '#1f7a3a', 116, '#fff').replace('x="100"', 'x="99"')}`),
+  },
+  {
+    id: 'diamond', name: '鑽石', category: 'deco',
+    svg: svg(`<path d="M52 40h96l36 44-84 98L16 84z" fill="#5ad1ff" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/><path d="M16 84h168M72 40l-20 44 48 98M128 40l20 44-48 98" fill="none" stroke="${INK}" stroke-width="5" stroke-linejoin="round"/><path d="M60 58l14-10" stroke="#fff" stroke-width="7" stroke-linecap="round"/>`),
+  },
+  {
+    id: 'heart-bubble', name: '愛心氣泡', category: 'deco',
+    svg: svg(`<circle cx="100" cy="100" r="82" fill="rgba(255,255,255,.55)" stroke="${INK}" stroke-width="8"/><ellipse cx="68" cy="62" rx="16" ry="9" fill="#fff" transform="rotate(-35 68 62)"/>
+      <path d="M100 150c-44-26-40-62-18-64 8-1 14 4 18 12 4-8 10-13 18-12 22 2 26 38-18 64z" fill="#ff4d6d" stroke="${INK}" stroke-width="6"/>`),
+  },
+);
+
+
 export const STICKERS: StickerDef[] = [...faces, ...badges, ...pointers, ...decos];
 const byId = new Map(STICKERS.map((s) => [s.id, s]));
 export const stickerDef = (id: string) => byId.get(id);

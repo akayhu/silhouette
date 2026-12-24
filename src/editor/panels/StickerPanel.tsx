@@ -15,9 +15,10 @@ import { useEditor } from '../store';
 import { addSounds, BUILTIN_COMBOS, putCombo, putStickers, readSound, saveSound, stickerAt, type StickerSound } from './stickerActions';
 import { addOwn, listOwn, MAX_OWN, ownMedia, removeOwn, type OwnSticker } from './stickerLibrary';
 import { withMedia } from './transcriptActions';
-import { BADGE_OPTS_KEY, POINTER_OPTS_KEY, FaceList, FaceSettings, FACE_OPTS_KEY, readFaceOpts } from './FaceTools';
+import { BADGE_OPTS_KEY, DECO_OPTS_KEY, POINTER_OPTS_KEY, FaceList, FaceSettings, FACE_OPTS_KEY, readFaceOpts } from './FaceTools';
 import { LabelMaker } from './LabelMaker';
 import { PointerAim } from './PointerAim';
+import { DecoScatter } from './DecoScatter';
 import { faceOver, type FaceOpts } from '../../lib/stickerFace';
 
 const PREF_KEY = 'silhouette.stickerPrefs';
@@ -25,6 +26,7 @@ const COMBO_KEY = 'silhouette.stickerCombos';
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* 存不了就只在這次有效 */ } };
 
+const isDecoId = (id: string) => stickerDef(id)?.category === 'deco';
 const isPointerId = (id: string) => stickerDef(id)?.category === 'pointer';
 type Section = StickerCategory | 'shape' | 'effect' | 'mine' | 'auto';
 const SECTIONS: { id: Section; label: string }[] = [...STICKER_CATEGORIES, { id: 'shape', label: '圖形' }, { id: 'effect', label: '特效' }, { id: 'mine', label: '我的' }, { id: 'auto', label: '自動' }];
@@ -46,6 +48,8 @@ export function StickerPanel() {
   const [badgeOpts, setBadgeOpts] = useState<FaceOpts>(() => readFaceOpts(BADGE_OPTS_KEY));
   const [pointerOpts, setPointerOpts] = useState<FaceOpts>(() => readFaceOpts(POINTER_OPTS_KEY));
   const savePointerOpts = (o: FaceOpts) => { setPointerOpts(o); write(POINTER_OPTS_KEY, o); };
+  const [decoOpts, setDecoOpts] = useState<FaceOpts>(() => readFaceOpts(DECO_OPTS_KEY));
+  const saveDecoOpts = (o: FaceOpts) => { setDecoOpts(o); write(DECO_OPTS_KEY, o); };
   const [previewId, setPreviewId] = useState<string | null>(null);
   const saveBadgeOpts = (o: FaceOpts) => { setBadgeOpts(o); write(BADGE_OPTS_KEY, o); };
   const saveFaceOpts = (o: FaceOpts) => { setFaceOpts(o); write(FACE_OPTS_KEY, o); };
@@ -55,7 +59,7 @@ export function StickerPanel() {
   const savePref = (next: SoundPrefs) => { setPrefs(next); write(PREF_KEY, next); };
 
   const add = (s: StickerDef) => {
-    const set = s.category === 'face' ? faceOpts : s.category === 'badge' ? badgeOpts : s.category === 'pointer' ? pointerOpts : null;
+    const set = s.category === 'face' ? faceOpts : s.category === 'badge' ? badgeOpts : s.category === 'pointer' ? pointerOpts : s.category === 'deco' ? decoOpts : null;
     const item = set ? placeAtPlayhead(s.id, faceOver(set, useEditor.getState().time)) : placeAtPlayhead(s.id);
     if (set) setPreviewId(s.id);
     if (!putStickers([item])) return;
@@ -65,7 +69,7 @@ export function StickerPanel() {
   };
 
   const card = (s: StickerDef, title = s.name) => (
-    <div key={s.id} className="group relative" onMouseEnter={() => (s.category === 'face' || s.category === 'badge' || s.category === 'pointer') && setPreviewId(s.id)}>
+    <div key={s.id} className="group relative" onMouseEnter={() => (s.category === 'face' || s.category === 'badge' || s.category === 'pointer' || s.category === 'deco') && setPreviewId(s.id)}>
       <button onClick={() => add(s)} data-testid={`sticker-${s.id}`} className="flex w-full flex-col items-center rounded-2xl border border-line bg-surface p-2 transition hover:-translate-y-0.5 hover:border-brand/40 hover:shadow-card" title={title}>
         <img src={stickerUrl(s)} alt={s.name} className="size-14 transition group-hover:scale-110" draggable={false} />
         <span className="mt-1 w-full truncate text-center text-[11px] font-semibold text-ink-soft">{s.name}</span>
@@ -136,6 +140,12 @@ export function StickerPanel() {
                 <PointerAim opts={pointerOpts} previewId={previewId} sound={sound} />
               </>
             )}
+            {cat === 'deco' && !found && (
+              <>
+                <FaceSettings opts={decoOpts} setOpts={saveDecoOpts} previewId={previewId} sound={sound} noun="裝飾" toneLabel="顏色" toneNote="整張色相轉換，黑色外框不變" tid="deco" />
+                <DecoScatter opts={decoOpts} previewId={previewId} sound={sound} />
+              </>
+            )}
             {found ? (
               found.length ? grid(`搜尋結果（${found.length}）`, found, 'sticker-results') : <p className="mt-4 text-xs text-ink-mute">找不到「{query.trim()}」。可以到「我的」上傳自己的圖片。</p>
             ) : (
@@ -153,6 +163,7 @@ export function StickerPanel() {
             )}
             {cat === 'face' && !found && <FaceList />}
             {cat === 'badge' && !found && <FaceList prefix="badge-" noun="標籤" tid="badge" category="badge" />}
+            {cat === 'deco' && !found && <FaceList prefix={isDecoId} noun="裝飾" tid="deco" category="deco" />}
             {cat === 'pointer' && !found && <FaceList prefix={isPointerId} noun="指示" tid="pointer" category="pointer" />}
             <p className="mt-4 text-[11px] leading-relaxed text-ink-mute">加入後可以在右側預覽畫面直接拖曳位置，或在中間的屬性區調整大小、角度和動畫。</p>
           </>

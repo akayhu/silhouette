@@ -19,6 +19,7 @@ import { uid } from '../../lib/format';
 import { CaptionCheck } from './CaptionCheck';
 import { CaptionTools } from './CaptionTools';
 import { CaptionDict } from './CaptionDict';
+import { CaptionStyles } from './CaptionStyles';
 
 const presets: { name: string; style: Partial<CaptionStyle>; preview: React.CSSProperties }[] = [
   { name: '經典白字', style: {}, preview: { color: '#fff', WebkitTextStroke: '5px #1f1d2b', paintOrder: 'stroke' } },
@@ -364,13 +365,7 @@ export function TextPanel({ seek, onOpenVoice }: { seek: (t: number) => void; on
         {filtered.length > PAGE && pagination}
       </>}
       {section === 'dict' && <CaptionDict locked={locked} targetIds={targetIds} scopeCount={targets.length} />}
-      {section === 'style' && <>
-        <h2 className="text-sm font-extrabold">以樣式新增字幕</h2>
-        <p className="mt-2 text-[11px] text-ink-soft">點一款直接新增一句使用該樣式的字幕。</p>
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          {presets.map((p) => <button key={p.name} disabled={locked} onClick={() => add(p.style)} className="grid h-16 place-items-center rounded-xl bg-[linear-gradient(140deg,#c9d4ff,#ffd9cb)] disabled:opacity-40"><span className="text-sm font-black" style={p.preview}>{p.name}</span></button>)}
-        </div>
-      </>}
+      {section === 'style' && <CaptionStyles presets={presets} locked={locked} />}
       {section === 'tools' && <CaptionTools seek={seek} />}
       {section === 'card' && <>
         <h2 className="text-sm font-extrabold">圖卡</h2>

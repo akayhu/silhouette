@@ -70,6 +70,8 @@ export interface MediaItem {
   bpm?: number;
   /** 整首的響度（LUFS），加入配樂時用來決定音量 */
   lufs?: number;
+  /** 我的音樂：加入音軌時只用這一段（起點、終點秒數）；沒設定 = 整首 */
+  useRange?: [number, number];
   /** 偵測到的節拍：速度和第一拍的位置（秒） */
   beat?: { bpm: number; offset: number };
   /** 本機素材：檔案只存在使用者的裝置，帳戶裡只記檔名與大小（換裝置時用來配對重新提供的檔案） */

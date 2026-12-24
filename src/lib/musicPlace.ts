@@ -24,6 +24,8 @@ export interface MusicSpec {
   to: number;
   /** 第一輪從歌的哪裡開始（對齊重點特寫時不是 0）；之後重複的輪次從頭開始 */
   inOffset: number;
+  /** 重複時每一輪從哪裡開始（只用歌的一段時是那一段的起點）；預設從頭 */
+  loopFrom?: number;
   volume: number;
   fadeIn?: number;
   fadeOut?: number;
@@ -40,7 +42,7 @@ export function musicClips(s: MusicSpec): AudioClip[] {
     const take = Math.min(s.mediaDuration - src, s.to - at);
     out.push({ id: s.id(), mediaId: s.mediaId, start: at, in: src, out: src + take, volume: s.volume, fadeIn: 0, fadeOut: 0, ...(s.speed && s.speed !== 1 ? { speed: s.speed } : {}) });
     at += take;
-    src = 0;
+    src = s.loopFrom ?? 0;
   }
   const last = out[out.length - 1];
   out[0].fadeIn = s.fadeIn ?? 0.5;

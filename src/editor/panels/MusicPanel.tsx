@@ -14,6 +14,7 @@ import { unreadableHint } from '../../lib/mediaFiles';
 import { importOrReuse } from '../mediaImport';
 import { alignedTrackOffset } from '../../lib/musicAlign';
 import { recommendMusic } from '../../lib/musicRecommend';
+import { arrangeMine, cleanUseRange, effectiveRange, loudnessLabel, noteMine, normalizeMine, removeMine as removeMineData, renameMine, setUseRange, usageCount, type MineBand, type MineSort } from '../../lib/myMusic';
 import { addVolume, chorusStart, cleanAddOpts, cleanPreviewVolume, loopInfo, type AddOpts } from '../../lib/musicPicks';
 import { mainDuration } from '../../lib/timeline';
 import type { AudioClip, LibraryTrack, MediaItem } from '../../lib/types';
@@ -158,11 +159,13 @@ async function placeAudio(media: MediaItem, isMusic: boolean, o: PlaceOpts): Pro
   const sel = st.selection?.type === 'clip' ? layoutMain(data.clips).find((c) => c.id === st.selection!.id) : undefined;
   const [from, to] = placementRange(o.where, { time, total, selected: sel ? [sel.start, sel.end] : null, trackLen: m.duration });
   // 配樂有波形資料時，讓配樂的高潮對齊影片下一個智能剪輯標記的重點特寫；沒有重點特寫可以對齊時是 0
-  const inOffset = m.peaks ? alignedTrackOffset({ peaks: m.peaks, duration: m.duration }, data.clips, from) : 0;
+  // 「我的音樂」設了只用一段：從那一段的起點放，重複時也回到那一段的起點
+  const part = m.useRange ? effectiveRange(m) : null;
+  const inOffset = part ? part[0] : m.peaks ? alignedTrackOffset({ peaks: m.peaks, duration: m.duration }, data.clips, from) : 0;
   // 影片有人講話（有字幕或朗讀配音）時，自動音量再小聲一點
   const hasSpeech = data.captions.some((c) => !c.role && c.text.trim()) || data.audio.some((a) => a.dub);
   const volume = addVolume(o.add, lufs, hasSpeech);
-  const clips = musicClips({ id: uid, mediaId: m.id, mediaDuration: m.duration, from, to, inOffset, volume, fadeIn: o.add.fadeIn, fadeOut: o.add.fadeOut });
+  const clips = musicClips({ id: uid, mediaId: m.id, mediaDuration: part ? part[1] : m.duration, loopFrom: part ? part[0] : undefined, from, to, inOffset, volume, fadeIn: o.add.fadeIn, fadeOut: o.add.fadeOut });
   if (!clips.length) return false;
   const isMus = (a: AudioClip) => !a.dub && audioCategoryOf(data.media.find((x) => x.id === a.mediaId)) === 'music';
   const gone = o.overlap === 'replace' ? new Set(overlappingIds(data.audio, isMus, from, to)) : new Set<string>();
@@ -199,6 +202,11 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
   };
   const [prevVol, setPrevVol] = useState(loadPrev);
   const [ab, setAb] = useState<{ a: string | null; b: string | null }>({ a: null, b: null });
+  const [mineQuery, setMineQuery] = useState('');
+  const [mineBand, setMineBand] = useState<MineBand>('all');
+  const [mineSort, setMineSort] = useState<MineSort>('recent');
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [recN, setRecN] = useState(3);
   const [recSkip, setRecSkip] = useState(0);
   const startedVideo = useRef(false);
@@ -397,8 +405,47 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
   };
   const removeMine = (m: MediaItem) => {
     if (playing === m.id) (audio.current?.pause(), setPlaying(null));
-    useEditor.getState().commit((d) => ({ ...d, media: d.media.filter((x) => x.id !== m.id), audio: d.audio.filter((a) => a.mediaId !== m.id) }));
+    setConfirmDel(null);
+    const n = usageCount(useEditor.getState().data.audio, m.id);
+    useEditor.getState().commit((d) => removeMineData(d, m.id));
+    toast(`已刪除「${m.name}」${n ? `，音訊軌上 ${n} 處也一併移除` : ''}`, 'info', { label: '復原', run: () => useEditor.getState().undo() });
   };
+  const arranged = useMemo(() => arrangeMine(mine, { query: mineQuery, band: mineBand, sort: mineSort }), [mine, mineQuery, mineBand, mineSort]);
+  const normalizeMineVolumes = () => {
+    const r = normalizeMine(useEditor.getState().data, new Set(mine.map((x) => x.id)));
+    if (!r.changed) return toast('軌道上我的音樂的音量都已經是依響度算的建議值', 'info');
+    useEditor.getState().commit(() => r.data);
+    toast(`已統一 ${r.changed} 段的音量，不滿意可以復原`, 'success');
+  };
+
+  const addOptsEl = (
+            <details className="mt-3 rounded-xl bg-sunken p-3" data-testid="music-add-opts">
+              <summary className="cursor-pointer text-xs font-extrabold text-ink-soft">加入設定（音量、淡入、淡出）</summary>
+              <div className="mt-2 space-y-2 text-[11px] font-bold text-ink-soft">
+                <label className="flex items-center gap-2">音量
+                  <select data-testid="add-volmode" value={addOpts.volMode} onChange={(e) => patchAdd({ volMode: e.target.value as AddOpts['volMode'] })} className="h-7 rounded-lg border border-line bg-surface px-1.5 text-xs font-normal">
+                    <option value="auto">自動（依響度，有講話再小聲）</option>
+                    <option value="custom">我自己決定</option>
+                  </select>
+                </label>
+                {addOpts.volMode === 'custom' && (
+                  <label className="flex items-center gap-2">　
+                    <input type="range" min={5} max={100} data-testid="add-vol" value={Math.round(addOpts.volume * 100)} onChange={(e) => patchAdd({ volume: Number(e.target.value) / 100 })} className="flex-1 accent-brand" />
+                    <span className="w-9 text-right tabular-nums">{Math.round(addOpts.volume * 100)}%</span>
+                  </label>
+                )}
+                <label className="flex items-center gap-2">淡入
+                  <input type="range" min={0} max={5} step={0.5} data-testid="add-fadein" value={addOpts.fadeIn} onChange={(e) => patchAdd({ fadeIn: Number(e.target.value) })} className="flex-1 accent-brand" />
+                  <span className="w-9 text-right tabular-nums">{addOpts.fadeIn} 秒</span>
+                </label>
+                <label className="flex items-center gap-2">淡出
+                  <input type="range" min={0} max={8} step={0.5} data-testid="add-fadeout" value={addOpts.fadeOut} onChange={(e) => patchAdd({ fadeOut: Number(e.target.value) })} className="flex-1 accent-brand" />
+                  <span className="w-9 text-right tabular-nums">{addOpts.fadeOut} 秒</span>
+                </label>
+                <p className="font-normal text-ink-mute">講話或朗讀配音的時候，配樂會自動降低音量（可在「聲音大小」調整）；這裡的設定會記住，下次還是一樣。</p>
+              </div>
+            </details>
+  );
 
   return (
     <PanelShell>
@@ -458,6 +505,28 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
           </button>
           <input ref={fileInput} type="file" multiple accept="audio/*,video/mp4,video/quicktime,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.aiff,.mov,.mp4" className="hidden" onChange={(e) => (e.target.files && upload(e.target.files), (e.target.value = ''))} />
 
+          {mine.length > 1 && (
+            <div className="mt-3 space-y-2" data-testid="mine-tools">
+              <input aria-label="搜尋我的音樂" data-testid="mine-search" value={mineQuery} onChange={(e) => setMineQuery(e.target.value)} placeholder="搜尋名稱或備註" className="h-8 w-full rounded-lg border border-line bg-surface px-2 text-xs" />
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-[11px] font-extrabold text-ink-soft">排序
+                  <select data-testid="mine-sort" value={mineSort} onChange={(e) => setMineSort(e.target.value as MineSort)} className="mt-1 h-8 w-full rounded-lg border border-line bg-surface px-2 text-xs font-normal">
+                    <option value="recent">最近上傳</option><option value="bpmAsc">BPM 由慢到快</option><option value="bpmDesc">BPM 由快到慢</option><option value="length">長度</option><option value="name">名稱</option>
+                  </select>
+                </label>
+                <label className="text-[11px] font-extrabold text-ink-soft">節奏
+                  <select data-testid="mine-band" value={mineBand} onChange={(e) => setMineBand(e.target.value as MineBand)} className="mt-1 h-8 w-full rounded-lg border border-line bg-surface px-2 text-xs font-normal">
+                    <option value="all">全部</option><option value="slow">慢（&lt; 90）</option><option value="mid">中（90–120）</option><option value="fast">快（&gt; 120）</option>
+                  </select>
+                </label>
+              </div>
+              {arranged.length === 0 && <p className="py-2 text-center text-xs text-ink-mute">找不到符合的音樂</p>}
+            </div>
+          )}
+          {mine.length > 0 && (
+            <button type="button" data-testid="mine-normalize" onClick={normalizeMineVolumes} className="mt-3 rounded-lg bg-sunken px-2.5 py-1 text-[11px] font-bold text-ink-soft hover:bg-brand-soft hover:text-brand">把軌道上我的音樂音量統一（依響度）</button>
+          )}
+          <div className="mt-3">{addOptsEl}</div>
           <ul className="mt-4 space-y-2">
             {uploading.map((name) => (
               <li key={name} className="flex items-center gap-2 rounded-2xl border border-line bg-surface p-3 text-xs text-ink-soft">
@@ -470,8 +539,12 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
                 還沒有上傳的音樂
               </li>
             )}
-            {mine.map((m) => {
+            {arranged.map((m, mi) => {
               const active = playing === m.id;
+              const uses = usageCount(audioClips, m.id);
+              const loud = loudnessLabel(m.lufs);
+              const range = effectiveRange(m);
+              const chorus = chorusStart(m.peaks, m.duration);
               return (
                 <li key={m.id} className={`rounded-2xl border p-2.5 transition ${active ? 'border-brand/50 bg-brand-soft/30' : 'border-line bg-surface hover:border-brand/30'}`}>
                   <div className="flex items-center gap-2.5">
@@ -483,15 +556,22 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
                       {active ? <Pause className="size-4" fill="currentColor" /> : <Play className="ml-0.5 size-4" fill="currentColor" />}
                     </button>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-bold">{m.name}</div>
+                      {renaming === m.id ? (
+                        <input autoFocus aria-label="音樂名稱" data-testid={`mine-name-input-${mi}`} defaultValue={m.name} maxLength={40} className="h-7 w-full rounded border border-brand px-1.5 text-sm font-bold" onBlur={(e) => { useEditor.getState().commit((d) => renameMine(d, m.id, e.target.value)); setRenaming(null); }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setRenaming(null); }} />
+                      ) : (
+                        <button type="button" title="點一下改名" data-testid={`mine-name-${mi}`} onClick={() => setRenaming(m.id)} className="block max-w-full truncate text-left text-sm font-bold hover:text-brand">{m.name}</button>
+                      )}
                       <div className="text-[11px] text-ink-mute">
                         {formatTime(m.duration)}
                         {m.bpm ? ` · ${m.bpm} BPM` : ''}
-                        {usedAudio.has(m.id) && ' · 已在音訊軌'}
+                        {uses > 0 && ` · 已用在音訊軌 ${uses} 處`}
                       </div>
+                      {loud.text && <div className={`text-[10px] ${loud.kind === 'ok' ? 'text-mint' : 'text-ink-mute'}`} data-testid={`mine-loud-${mi}`}>{loud.text}</div>}
+                      {m.useRange && <div className="text-[10px] font-bold text-brand" data-testid={`mine-range-label-${mi}`}>只用 {formatTime(range[0])}–{formatTime(range[1])}</div>}
                     </div>
                     <button
-                      onClick={() => removeMine(m)}
+                      onClick={() => (uses > 0 ? setConfirmDel(m.id) : removeMine(m))}
+                      data-testid={`mine-del-${mi}`}
                       className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-mute transition hover:bg-red-50 hover:text-red-600"
                       aria-label={`刪除 ${m.name}`}
                       title="從專案移除"
@@ -506,7 +586,28 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
                       {added === m.id ? <Check className="size-4" /> : <Plus className="size-4" />}
                     </button>
                   </div>
+                  {confirmDel === m.id && (
+                    <div className="mt-2 flex items-center gap-2 rounded-lg bg-red-50 p-2 text-[11px] text-red-700" data-testid={`mine-confirm-${mi}`}>
+                      <span className="flex-1">「{m.name}」已用在音訊軌 {uses} 處，刪除會一併移除（可復原）。</span>
+                      <button type="button" data-testid={`mine-confirm-yes-${mi}`} className="rounded bg-red-600 px-2 py-1 font-bold text-white" onClick={() => removeMine(m)}>刪除</button>
+                      <button type="button" className="rounded px-2 py-1 font-bold" onClick={() => setConfirmDel(null)}>取消</button>
+                    </div>
+                  )}
                   {m.peaks && <Waveform peaks={m.peaks} progress={active ? progress : 0} onSeek={active ? seekPreview : undefined} />}
+                  <details className="mt-1.5" data-testid={`mine-more-${mi}`}>
+                    <summary className="cursor-pointer text-[11px] font-bold text-ink-soft">備註、只用一段</summary>
+                    <div className="mt-1.5 space-y-1.5 text-[11px] font-bold text-ink-soft">
+                      <input aria-label="備註" data-testid={`mine-note-${mi}`} defaultValue={m.note ?? ''} maxLength={60} placeholder="備註（例如：片頭用）" className="h-7 w-full rounded border border-line bg-surface px-1.5 text-xs font-normal" onBlur={(e) => { if (e.target.value.trim() !== (m.note ?? '')) useEditor.getState().commit((d) => noteMine(d, m.id, e.target.value)); }} />
+                      <div className="flex items-center gap-1.5">只用
+                        <input type="number" aria-label="起點秒數" data-testid={`mine-from-${mi}`} min={0} max={Math.floor(m.duration)} step={1} key={`f${range[0]}`} defaultValue={range[0]} className="h-7 w-16 rounded border border-line bg-surface px-1 text-xs font-normal" onBlur={(e) => useEditor.getState().commit((d) => setUseRange(d, m.id, [Number(e.target.value), range[1]]))} />
+                        到
+                        <input type="number" aria-label="終點秒數" data-testid={`mine-to-${mi}`} min={1} max={Math.ceil(m.duration)} step={1} key={`t${range[1]}`} defaultValue={range[1]} className="h-7 w-16 rounded border border-line bg-surface px-1 text-xs font-normal" onBlur={(e) => useEditor.getState().commit((d) => setUseRange(d, m.id, [range[0], Number(e.target.value)]))} />
+                        秒
+                        {chorus != null && <button type="button" data-testid={`mine-chorus-${mi}`} className="rounded bg-sunken px-1.5 py-1 hover:text-brand" onClick={() => useEditor.getState().commit((d) => setUseRange(d, m.id, [chorus, m.duration]))}>從副歌開始（{formatTime(chorus)}）</button>}
+                        {m.useRange && <button type="button" data-testid={`mine-whole-${mi}`} className="rounded px-1.5 py-1 text-ink-mute hover:text-brand" onClick={() => useEditor.getState().commit((d) => setUseRange(d, m.id, null))}>整首</button>}
+                      </div>
+                    </div>
+                  </details>
                 </li>
               );
             })}
@@ -563,34 +664,7 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
             </div>
           )}
           {tab === 'music' && items && <VisualRecommend items={items} add={add} />}
-          {tab === 'music' && (
-            <details className="mt-3 rounded-xl bg-sunken p-3" data-testid="music-add-opts">
-              <summary className="cursor-pointer text-xs font-extrabold text-ink-soft">加入設定（音量、淡入、淡出）</summary>
-              <div className="mt-2 space-y-2 text-[11px] font-bold text-ink-soft">
-                <label className="flex items-center gap-2">音量
-                  <select data-testid="add-volmode" value={addOpts.volMode} onChange={(e) => patchAdd({ volMode: e.target.value as AddOpts['volMode'] })} className="h-7 rounded-lg border border-line bg-surface px-1.5 text-xs font-normal">
-                    <option value="auto">自動（依響度，有講話再小聲）</option>
-                    <option value="custom">我自己決定</option>
-                  </select>
-                </label>
-                {addOpts.volMode === 'custom' && (
-                  <label className="flex items-center gap-2">　
-                    <input type="range" min={5} max={100} data-testid="add-vol" value={Math.round(addOpts.volume * 100)} onChange={(e) => patchAdd({ volume: Number(e.target.value) / 100 })} className="flex-1 accent-brand" />
-                    <span className="w-9 text-right tabular-nums">{Math.round(addOpts.volume * 100)}%</span>
-                  </label>
-                )}
-                <label className="flex items-center gap-2">淡入
-                  <input type="range" min={0} max={5} step={0.5} data-testid="add-fadein" value={addOpts.fadeIn} onChange={(e) => patchAdd({ fadeIn: Number(e.target.value) })} className="flex-1 accent-brand" />
-                  <span className="w-9 text-right tabular-nums">{addOpts.fadeIn} 秒</span>
-                </label>
-                <label className="flex items-center gap-2">淡出
-                  <input type="range" min={0} max={8} step={0.5} data-testid="add-fadeout" value={addOpts.fadeOut} onChange={(e) => patchAdd({ fadeOut: Number(e.target.value) })} className="flex-1 accent-brand" />
-                  <span className="w-9 text-right tabular-nums">{addOpts.fadeOut} 秒</span>
-                </label>
-                <p className="font-normal text-ink-mute">講話或朗讀配音的時候，配樂會自動降低音量（可在「聲音大小」調整）；這裡的設定會記住，下次還是一樣。</p>
-              </div>
-            </details>
-          )}
+          {tab === 'music' && addOptsEl}
           {tab === 'music' && (playing || ab.a || ab.b) && (
             <div className="mt-3 space-y-2 rounded-xl bg-sunken p-3" data-testid="music-audition">
               <label className="flex items-center gap-2 text-[11px] font-bold text-ink-soft">試聽音量

@@ -9,11 +9,12 @@ import { formatTime, uid } from '../../lib/format';
 import { audioPeaks, decodeAudio, probe } from '../../lib/media';
 import { integratedLoudness } from '../../lib/lufs';
 import { detectBeats } from '../../lib/beats';
-import { filterBpm, isAudioFile, musicClips, musicVolume, overlappingIds, placementRange, sortTracks, swapMusic, type BpmBand, type MusicWhere, type SortKey } from '../../lib/musicPlace';
+import { filterBpm, isAudioFile, musicClips, overlappingIds, placementRange, sortTracks, swapMusic, type BpmBand, type MusicWhere, type SortKey } from '../../lib/musicPlace';
 import { unreadableHint } from '../../lib/mediaFiles';
 import { importOrReuse } from '../mediaImport';
 import { alignedTrackOffset } from '../../lib/musicAlign';
 import { recommendMusic } from '../../lib/musicRecommend';
+import { addVolume, chorusStart, cleanAddOpts, cleanPreviewVolume, loopInfo, type AddOpts } from '../../lib/musicPicks';
 import { mainDuration } from '../../lib/timeline';
 import type { AudioClip, LibraryTrack, MediaItem } from '../../lib/types';
 import { useToast } from '../../components/ui';
@@ -53,7 +54,32 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'tools', label: '音訊工具' },
 ];
 
+const ADD_KEY = 'pianke.musicAdd';
+const PREV_KEY = 'pianke.musicPreview';
+const loadAdd = (): AddOpts => {
+  try {
+    return cleanAddOpts(JSON.parse(localStorage.getItem(ADD_KEY) ?? 'null'));
+  } catch {
+    return cleanAddOpts(null);
+  }
+};
+const loadPrev = (): number => {
+  try {
+    return cleanPreviewVolume(JSON.parse(localStorage.getItem(PREV_KEY) ?? 'null'));
+  } catch {
+    return cleanPreviewVolume(null);
+  }
+};
+const remember = (k: string, v: unknown) => {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch {
+    /* 存不了就算了 */
+  }
+};
+
 interface PlaceOpts {
+  add: AddOpts;
   where: MusicWhere;
   overlap: 'replace' | 'stack';
   /** 要換掉的音訊片段（換一首） */
@@ -121,8 +147,10 @@ async function placeAudio(media: MediaItem, isMusic: boolean, o: PlaceOpts): Pro
   const [from, to] = placementRange(o.where, { time, total, selected: sel ? [sel.start, sel.end] : null, trackLen: m.duration });
   // 配樂有波形資料時，讓配樂的高潮對齊影片下一個智能剪輯標記的重點特寫；沒有重點特寫可以對齊時是 0
   const inOffset = m.peaks ? alignedTrackOffset({ peaks: m.peaks, duration: m.duration }, data.clips, from) : 0;
-  const volume = musicVolume(lufs);
-  const clips = musicClips({ id: uid, mediaId: m.id, mediaDuration: m.duration, from, to, inOffset, volume });
+  // 影片有人講話（有字幕或朗讀配音）時，自動音量再小聲一點
+  const hasSpeech = data.captions.some((c) => !c.role && c.text.trim()) || data.audio.some((a) => a.dub);
+  const volume = addVolume(o.add, lufs, hasSpeech);
+  const clips = musicClips({ id: uid, mediaId: m.id, mediaDuration: m.duration, from, to, inOffset, volume, fadeIn: o.add.fadeIn, fadeOut: o.add.fadeOut });
   if (!clips.length) return false;
   const isMus = (a: AudioClip) => !a.dub && audioCategoryOf(data.media.find((x) => x.id === a.mediaId)) === 'music';
   const gone = o.overlap === 'replace' ? new Set(overlappingIds(data.audio, isMus, from, to)) : new Set<string>();
@@ -151,6 +179,16 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
   const [sort, setSort] = useState<SortKey>('default');
   const [band, setBand] = useState<BpmBand>('all');
   const [withVideo, setWithVideo] = useState(false);
+  const [addOpts, setAddOpts] = useState(loadAdd);
+  const patchAdd = (p: Partial<AddOpts>) => {
+    const next = cleanAddOpts({ ...addOpts, ...p });
+    setAddOpts(next);
+    remember(ADD_KEY, next);
+  };
+  const [prevVol, setPrevVol] = useState(loadPrev);
+  const [ab, setAb] = useState<{ a: string | null; b: string | null }>({ a: null, b: null });
+  const [recN, setRecN] = useState(3);
+  const [recSkip, setRecSkip] = useState(0);
   const startedVideo = useRef(false);
   const [prefs, setPrefs] = useState(() => loadPrefs());
   const updatePrefs = (next: typeof prefs) => {
@@ -166,7 +204,7 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
   const selAudio = useEditor((s) => (s.selection?.type === 'audio' ? s.data.audio.find((a) => a.id === s.selection!.id) : undefined));
   const selMedia = selAudio ? allMedia.find((m) => m.id === selAudio.mediaId) : undefined;
   const swapTarget = selAudio && selMedia && audioCategoryOf(selMedia) === 'music' && !selAudio.dub ? selAudio : undefined;
-  const placeOpts = (): PlaceOpts => ({ where, overlap, swapId: swap && swapTarget ? swapTarget.id : null });
+  const placeOpts = (): PlaceOpts => ({ add: addOpts, where, overlap, swapId: swap && swapTarget ? swapTarget.id : null });
   const videoSec = useMemo(() => mainDuration(videoClips), [videoClips]);
   const mine = useMemo(() => allMedia.filter((m) => m.kind === 'audio' && m.origin === 'upload'), [allMedia]);
   const usedAudio = useMemo(() => new Set(audioClips.map((a) => a.mediaId)), [audioClips]);
@@ -190,8 +228,8 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
 
   // 為你推薦：規則式比對字幕內容猜氣氛、用語速猜節奏，不呼叫任何 AI API，只在「配樂」分類顯示
   const recommended = useMemo(
-    () => (tab === 'music' ? recommendMusic({ captions, clips: videoClips }, items ?? []) : []),
-    [tab, captions, videoClips, items],
+    () => (tab === 'music' ? recommendMusic({ captions, clips: videoClips }, items ?? [], recN, recSkip) : []),
+    [tab, captions, videoClips, items, recN, recSkip],
   );
   const inTab = useMemo(() => (items ?? []).filter((t) => t.category === tab), [items, tab]);
   const usedUrls = useMemo(() => new Set(allMedia.filter((m) => usedAudio.has(m.id)).map((m) => m.url)), [allMedia, usedAudio]);
@@ -204,7 +242,7 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
     videoSec,
   );
 
-  const toggle = (t: { id: string; url: string; duration: number }) => {
+  const toggle = (t: { id: string; url: string; duration: number }, startAt = 0) => {
     const stopVideo = () => {
       if (startedVideo.current) useEditor.getState().setPlaying(false);
       startedVideo.current = false;
@@ -218,7 +256,8 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
     audio.current?.pause();
     stopVideo();
     const a = new Audio(t.url);
-    a.volume = 0.8;
+    a.volume = prevVol;
+    if (startAt > 0) a.addEventListener('loadedmetadata', () => { a.currentTime = Math.min(startAt, Math.max(0, (a.duration || t.duration) - 1)); }, { once: true });
     a.ontimeupdate = () => setProgress(a.currentTime / (a.duration || t.duration));
     a.onended = () => (stopVideo(), setPlaying(null));
     a.play().catch(() => setPlaying(null));
@@ -232,6 +271,21 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
     setPlaying(t.id);
   };
 
+  const changePrevVol = (v: number) => {
+    const c = cleanPreviewVolume(v);
+    setPrevVol(c);
+    remember(PREV_KEY, c);
+    if (audio.current) audio.current.volume = c;
+  };
+  const byId = (id: string | null) => (id ? (items ?? []).find((x) => x.id === id) : undefined);
+  // A/B：切到另一首時停在同一個位置，方便比較
+  const listenTo = (id: string | null) => {
+    const t = byId(id);
+    if (!t || playing === t.id) return;
+    toggle(t, audio.current?.currentTime ?? 0);
+  };
+  const playingTrack = byId(playing);
+  const playingChorus = playingTrack ? chorusStart(playingTrack.peaks, playingTrack.duration) : null;
   const seekPreview = (frac: number) => {
     const a = audio.current;
     if (a && Number.isFinite(a.duration)) a.currentTime = Math.max(0, Math.min(1, frac)) * a.duration;
@@ -439,7 +493,7 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
             <div className="mt-3">
               <div className="mb-2 text-xs font-extrabold text-ink-soft">為你推薦</div>
               <ul className="space-y-1.5">
-                {recommended.map(({ track: t, reason }) => {
+                {recommended.map(({ track: t, reason }, ri) => {
                   const active = playing === t.id;
                   return (
                     <li key={t.id} className="flex items-center gap-2.5 rounded-xl bg-surface p-2">
@@ -452,7 +506,8 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
                       </button>
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-bold">{t.title}</div>
-                        <div className="truncate text-[11px] text-ink-mute">{reason}</div>
+                        <div className="text-[11px] leading-snug text-ink-mute" data-testid={`rec-reason-${ri}`}>{reason}</div>
+                        {videoSec > 1 && loopInfo(t.duration, videoSec).text && <div className="text-[10px] text-ink-mute">{formatTime(t.duration)}・{loopInfo(t.duration, videoSec).text}</div>}
                       </div>
                       <button
                         onClick={() => add(t)}
@@ -465,9 +520,75 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
                   );
                 })}
               </ul>
+              <div className="mt-2 flex gap-1.5">
+                <button type="button" data-testid="rec-next" className="rounded-lg bg-sunken px-2.5 py-1 text-[11px] font-bold text-ink-soft hover:bg-brand-soft hover:text-brand" onClick={() => setRecSkip((s) => s + recN)}>換一批</button>
+                {recN < 6 ? (
+                  <button type="button" data-testid="rec-more" className="rounded-lg bg-sunken px-2.5 py-1 text-[11px] font-bold text-ink-soft hover:bg-brand-soft hover:text-brand" onClick={() => setRecN(6)}>看更多（6 首）</button>
+                ) : (
+                  <button type="button" data-testid="rec-less" className="rounded-lg bg-sunken px-2.5 py-1 text-[11px] font-bold text-ink-soft hover:bg-brand-soft hover:text-brand" onClick={() => setRecN(3)}>只看 3 首</button>
+                )}
+                {recSkip > 0 && <button type="button" data-testid="rec-reset" className="rounded-lg px-2.5 py-1 text-[11px] font-bold text-ink-mute hover:text-brand" onClick={() => setRecSkip(0)}>回到第一批</button>}
+              </div>
             </div>
           )}
           {tab === 'music' && items && <VisualRecommend items={items} add={add} />}
+          {tab === 'music' && (
+            <details className="mt-3 rounded-xl bg-sunken p-3" data-testid="music-add-opts">
+              <summary className="cursor-pointer text-xs font-extrabold text-ink-soft">加入設定（音量、淡入、淡出）</summary>
+              <div className="mt-2 space-y-2 text-[11px] font-bold text-ink-soft">
+                <label className="flex items-center gap-2">音量
+                  <select data-testid="add-volmode" value={addOpts.volMode} onChange={(e) => patchAdd({ volMode: e.target.value as AddOpts['volMode'] })} className="h-7 rounded-lg border border-line bg-surface px-1.5 text-xs font-normal">
+                    <option value="auto">自動（依響度，有講話再小聲）</option>
+                    <option value="custom">我自己決定</option>
+                  </select>
+                </label>
+                {addOpts.volMode === 'custom' && (
+                  <label className="flex items-center gap-2">　
+                    <input type="range" min={5} max={100} data-testid="add-vol" value={Math.round(addOpts.volume * 100)} onChange={(e) => patchAdd({ volume: Number(e.target.value) / 100 })} className="flex-1 accent-brand" />
+                    <span className="w-9 text-right tabular-nums">{Math.round(addOpts.volume * 100)}%</span>
+                  </label>
+                )}
+                <label className="flex items-center gap-2">淡入
+                  <input type="range" min={0} max={5} step={0.5} data-testid="add-fadein" value={addOpts.fadeIn} onChange={(e) => patchAdd({ fadeIn: Number(e.target.value) })} className="flex-1 accent-brand" />
+                  <span className="w-9 text-right tabular-nums">{addOpts.fadeIn} 秒</span>
+                </label>
+                <label className="flex items-center gap-2">淡出
+                  <input type="range" min={0} max={8} step={0.5} data-testid="add-fadeout" value={addOpts.fadeOut} onChange={(e) => patchAdd({ fadeOut: Number(e.target.value) })} className="flex-1 accent-brand" />
+                  <span className="w-9 text-right tabular-nums">{addOpts.fadeOut} 秒</span>
+                </label>
+                <p className="font-normal text-ink-mute">講話或朗讀配音的時候，配樂會自動降低音量（可在「聲音大小」調整）；這裡的設定會記住，下次還是一樣。</p>
+              </div>
+            </details>
+          )}
+          {tab === 'music' && (playing || ab.a || ab.b) && (
+            <div className="mt-3 space-y-2 rounded-xl bg-sunken p-3" data-testid="music-audition">
+              <label className="flex items-center gap-2 text-[11px] font-bold text-ink-soft">試聽音量
+                <input type="range" min={10} max={100} data-testid="preview-vol" value={Math.round(prevVol * 100)} onChange={(e) => changePrevVol(Number(e.target.value) / 100)} className="flex-1 accent-brand" />
+                <span className="w-9 text-right tabular-nums">{Math.round(prevVol * 100)}%</span>
+              </label>
+              {playingTrack && (
+                <div className="flex flex-wrap gap-1.5">
+                  {playingChorus != null && <button type="button" data-testid="preview-chorus" className="rounded-lg bg-surface px-2 py-1 text-[11px] font-bold text-ink-soft hover:text-brand" onClick={() => seekPreview(playingChorus / (audio.current?.duration || playingTrack.duration))}>跳到副歌（{formatTime(playingChorus)}）</button>}
+                  <button type="button" data-testid="pin-a" aria-pressed={ab.a === playingTrack.id} className="rounded-lg bg-surface px-2 py-1 text-[11px] font-bold text-ink-soft hover:text-brand" onClick={() => setAb((x) => ({ ...x, a: playingTrack.id }))}>釘成 A</button>
+                  <button type="button" data-testid="pin-b" aria-pressed={ab.b === playingTrack.id} className="rounded-lg bg-surface px-2 py-1 text-[11px] font-bold text-ink-soft hover:text-brand" onClick={() => setAb((x) => ({ ...x, b: playingTrack.id }))}>釘成 B</button>
+                </div>
+              )}
+              {(ab.a || ab.b) && (
+                <div className="flex items-center gap-1.5 text-[11px]" data-testid="music-ab">
+                  {(['a', 'b'] as const).map((k) => {
+                    const t = byId(ab[k]);
+                    return (
+                      <button key={k} type="button" disabled={!t} data-testid={`listen-${k}`} aria-pressed={!!t && playing === t.id} onClick={() => listenTo(ab[k])} className={`min-w-0 flex-1 truncate rounded-lg px-2 py-1 font-bold ${t && playing === t.id ? 'bg-brand text-white' : 'bg-surface text-ink-soft disabled:opacity-50'}`}>
+                        {k.toUpperCase()}：{t?.title ?? '還沒釘'}
+                      </button>
+                    );
+                  })}
+                  <button type="button" aria-label="清除 A/B" data-testid="ab-clear" className="px-1 text-ink-mute hover:text-brand" onClick={() => setAb({ a: null, b: null })}>×</button>
+                </div>
+              )}
+              {(ab.a || ab.b) && <p className="text-[10px] text-ink-mute">按 A 或 B 會從同一個位置接著聽，方便比較。</p>}
+            </div>
+          )}
           {tab === 'sfx' && (
             <div className="mt-3 rounded-xl bg-sunken p-3" data-testid="auto-sfx">
               <div className="text-xs font-extrabold text-ink-soft">一鍵配音效</div>
@@ -587,6 +708,10 @@ export function MusicPanel({ seek }: { seek: (t: number) => void }) {
                         {t.mood}
                         {t.bpm ? ` · ${t.bpm} BPM` : ''} · {formatTime(t.duration)}
                       </div>
+                      {tab === 'music' && videoSec > 1 && (() => {
+                        const li = loopInfo(t.duration, videoSec);
+                        return li.text ? <div className={`truncate text-[10px] ${li.kind === 'fit' ? 'text-mint' : 'text-ink-mute'}`} data-testid={`loop-${t.id}`}>{li.text}</div> : null;
+                      })()}
                     </div>
                     <button
                       onClick={() => add(t)}

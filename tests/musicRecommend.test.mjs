@@ -64,3 +64,25 @@ test('只回傳配樂（music），不會混入音效（sfx）；最多回傳指
   assert.equal(result.length, 2);
   assert.ok(result.every((r) => r.track.category === 'music'));
 });
+
+test('推薦：說得出比對到哪些字幕關鍵字、可以換下一批', () => {
+  const lib = [
+    { id: 'a', title: 'A', category: 'music', mood: '輕快', bpm: 110, desc: '', duration: 100, url: 'a', peaks: [] },
+    { id: 'b', title: 'B', category: 'music', mood: '動感', bpm: 150, desc: '', duration: 100, url: 'b', peaks: [] },
+    { id: 'c', title: 'C', category: 'music', mood: '爵士', bpm: 90, desc: '', duration: 100, url: 'c', peaks: [] },
+    { id: 'd', title: 'D', category: 'music', mood: 'Lo-fi', bpm: null, desc: '', duration: 100, url: 'd', peaks: [] },
+  ];
+  const caps = [{ id: '1', start: 0, end: 4, text: '今天去海邊旅行，天氣好陽光', style: {} }];
+  const data = { captions: caps, clips: [] };
+  const r = recommendMusic(data, lib, 2);
+  assert.equal(r[0].track.id, 'a');
+  assert.deepEqual(r[0].words.sort(), ['海邊', '旅行', '陽光'].sort());
+  assert.match(r[0].reason, /海邊|旅行|陽光/);
+  assert.match(r[0].reason, /BPM/);
+  const next = recommendMusic(data, lib, 2, 2);
+  assert.equal(next.length, 2);
+  assert.ok(!next.some((x) => r.some((y) => y.track.id === x.track.id)));
+  const none = recommendMusic({ captions: [], clips: [] }, lib, 4).find((x) => x.track.id === 'd');
+  assert.equal(none.bpmFit, null);
+  assert.match(none.reason, /沒有比對到/);
+});

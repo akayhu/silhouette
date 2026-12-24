@@ -29,6 +29,8 @@ function scoreMoods(text: string): Map<string, number> {
   }
   return scores;
 }
+/** 字幕裡實際比對到的關鍵字（讓推薦說得出依據） */
+const hitWords = (text: string, mood: string): string[] => (MOOD_KEYWORDS[mood] ?? []).filter((w) => text.includes(w));
 
 /** 從字幕的語速猜合適的配樂節奏：講得快、句子密 → 配快一點的 bpm；講得慢、留白多 → 配慢一點的 bpm */
 function preferredBpmRange(captions: Caption[], totalDuration: number): [number, number] {
@@ -45,10 +47,14 @@ function preferredBpmRange(captions: Caption[], totalDuration: number): [number,
 export interface MusicRecommendation {
   track: LibraryTrack;
   reason: string;
+  /** 比對到的字幕關鍵字 */
+  words: string[];
+  /** 這首的 BPM 落在影片適合的節奏範圍內（沒有 BPM 的是 null） */
+  bpmFit: boolean | null;
 }
 
 /** 推薦最適合這支影片的配樂：先用字幕內容猜氣氛，再用語速猜節奏；規則式比對，不呼叫任何 AI API */
-export function recommendMusic(data: Pick<ProjectData, 'captions' | 'clips'>, library: LibraryTrack[], count = 3): MusicRecommendation[] {
+export function recommendMusic(data: Pick<ProjectData, 'captions' | 'clips'>, library: LibraryTrack[], count = 3, skip = 0): MusicRecommendation[] {
   const tracks = library.filter((t) => t.category === 'music');
   if (!tracks.length) return [];
   const text = data.captions.filter((c) => !c.role).map((c) => c.text).join('');
@@ -63,8 +69,15 @@ export function recommendMusic(data: Pick<ProjectData, 'captions' | 'clips'>, li
     return { track: t, score: moodScore * 3 + bpmScore, matchedMood: moodScore > 0 };
   });
   scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, count).map(({ track, matchedMood }) => ({
-    track,
-    reason: matchedMood ? `內容偏「${track.mood}」風格` : '節奏跟口白速度搭',
-  }));
+  return scored.slice(skip, skip + count).map(({ track, matchedMood }) => {
+    const words = matchedMood ? hitWords(text, track.mood) : [];
+    const bpmFit = track.bpm == null ? null : track.bpm >= bpmMin && track.bpm <= bpmMax;
+    const speed = `${track.bpm ?? '?'} BPM${bpmFit == null ? '' : bpmFit ? `，在口白適合的 ${bpmMin}–${bpmMax} 內` : `，口白適合 ${bpmMin}–${bpmMax}，稍微偏離`}`;
+    return {
+      track,
+      words,
+      bpmFit,
+      reason: matchedMood ? `字幕提到「${words.slice(0, 3).join('、')}」，偏「${track.mood}」風格；${speed}` : `沒有比對到關鍵字，改看節奏：${speed}`,
+    };
+  });
 }

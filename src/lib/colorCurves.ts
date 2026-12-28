@@ -5,6 +5,10 @@
 import { sampleLut, type Lut3D } from './lutCore.ts';
 import { adjustRgb, normalizeHsl, type HslBands } from './colorBands.ts';
 import { applyWheels, normalizeWheels, type ColorWheels } from './colorWheels.ts';
+import { dehazeRgb, vibranceRgb } from './adjustKit.ts';
+
+/** 烘進調色表的逐像素調整：自然飽和度、去霧（-1～1） */
+export interface PixelExtra { vibrance?: number; dehaze?: number }
 
 export interface CurvePt {
   x: number;
@@ -99,7 +103,7 @@ export const LUT_SIZE = 33;
  * 把曲線烘成 3D 查表。有匯入的調色檔就先套調色檔（強度 amount），再套曲線，兩個合成一張表。
  * 貼圖排法跟 lutCore 一樣：第 b 片藍色切片放在 x = b×N 起，列是綠色。
  */
-export function bakeCurves(curves: ColorCurves, base?: { lut: Lut3D; amount: number }, hsl?: HslBands, wheels?: ColorWheels): Lut3D {
+export function bakeCurves(curves: ColorCurves, base?: { lut: Lut3D; amount: number }, hsl?: HslBands, wheels?: ColorWheels, extra?: PixelExtra): Lut3D {
   const n = LUT_SIZE;
   const data = new Uint8Array(n * n * n * 4);
   const table = (id: CurveChannel) => {
@@ -121,6 +125,8 @@ export function bakeCurves(curves: ColorCurves, base?: { lut: Lut3D; amount: num
         }
         if (hsl) rgb = adjustRgb(rgb, hsl);
         if (wheels) rgb = applyWheels(rgb, wheels);
+        if (extra?.dehaze) rgb = dehazeRgb(rgb, extra.dehaze);
+        if (extra?.vibrance) rgb = vibranceRgb(rgb, extra.vibrance);
         const to = (g * n * n + b * n + r) * 4;
         for (let k = 0; k < 3; k++) data[to + k] = Math.round(look(chan[k], look(master, rgb[k])) * 255);
         data[to + 3] = 255;
@@ -135,12 +141,13 @@ const perCube = new WeakMap<Lut3D, Map<string, Lut3D>>();
  * 這個片段最後要套的那張查表；同樣的設定只烘一次。
  * 沒有曲線就直接用調色檔（原本的行為）。回傳 null 表示不用查表。
  */
-export function gradeLut(rawCurves: unknown, cube: Lut3D | undefined, amount: number, rawHsl?: unknown, rawWheels?: unknown): { lut: Lut3D; amount: number } | null {
+export function gradeLut(rawCurves: unknown, cube: Lut3D | undefined, amount: number, rawHsl?: unknown, rawWheels?: unknown, rawExtra?: PixelExtra): { lut: Lut3D; amount: number } | null {
   const curves = normalizeCurves(rawCurves);
   const hsl = normalizeHsl(rawHsl);
   const wheels = normalizeWheels(rawWheels);
-  if (!curves && !hsl && !wheels) return cube ? { lut: cube, amount } : null;
-  const key = JSON.stringify(curves ?? {}) + JSON.stringify(hsl ?? {}) + JSON.stringify(wheels ?? {}) + (cube ? `|${amount.toFixed(3)}` : '');
+  const extra: PixelExtra | undefined = rawExtra && (rawExtra.vibrance || rawExtra.dehaze) ? { vibrance: Math.max(-1, Math.min(1, Number(rawExtra.vibrance) || 0)), dehaze: Math.max(-1, Math.min(1, Number(rawExtra.dehaze) || 0)) } : undefined;
+  if (!curves && !hsl && !wheels && !extra) return cube ? { lut: cube, amount } : null;
+  const key = JSON.stringify(curves ?? {}) + JSON.stringify(hsl ?? {}) + JSON.stringify(wheels ?? {}) + JSON.stringify(extra ?? {}) + (cube ? `|${amount.toFixed(3)}` : '');
   let store = cache;
   if (cube) {
     store = perCube.get(cube) ?? new Map();
@@ -149,7 +156,7 @@ export function gradeLut(rawCurves: unknown, cube: Lut3D | undefined, amount: nu
   let lut = store.get(key);
   if (!lut) {
     if (store.size >= 24) store.clear();
-    lut = bakeCurves(curves ?? {}, cube ? { lut: cube, amount } : undefined, hsl, wheels);
+    lut = bakeCurves(curves ?? {}, cube ? { lut: cube, amount } : undefined, hsl, wheels, extra);
     store.set(key, lut);
   }
   return { lut, amount: 1 };

@@ -34,6 +34,7 @@ import { stickerImage, prepareStickers, customImage, prepareCustomStickers } fro
 import { gifBitmapAt, prepareGifs } from './gifFrames.ts';
 import { lookFilter } from './stickerExtra.ts';
 import { withTonal } from './filterExtra.ts';
+import { scaleAdjust } from './adjustKit.ts';
 import { denoiseEnv } from './noiseExtra.ts';
 import { envFactor, faceAt, faceEllipse, scaleBeauty } from './beautyExtra.ts';
 import { effectStrength, fitBox } from './stickerTools';
@@ -964,15 +965,18 @@ export class Engine {
 
   /** 套上匯入的調色檔（.cube）；調色檔還在載入就先用原畫面，載入完成會自動重畫 */
   private graded(el: CanvasImageSource, filter: ClipFilter | undefined, sw: number, sh: number, fullW: number, fullH: number): CanvasImageSource {
+    filter = scaleAdjust(filter);
     const sharpen = Math.min(1, Math.max(0, (filter?.sharpen ?? 0) / 100));
-    const curves = withTonal(filter?.curves, filter?.highlights, filter?.shadows);
-    if (!filter?.lut && !curves && !filter?.hsl && !filter?.wheels && !sharpen) return el;
+    const clarity = Math.min(1, Math.max(0, (filter?.clarity ?? 0) / 100));
+    const curves = withTonal(filter?.curves, filter?.highlights, filter?.shadows, filter);
+    const extra = { vibrance: (filter?.vibrance ?? 0) / 100, dehaze: (filter?.dehaze ?? 0) / 100 };
+    if (!filter?.lut && !curves && !filter?.hsl && !filter?.wheels && !sharpen && !clarity && !extra.vibrance && !extra.dehaze) return el;
     const cube = filter?.lut ? lutNow(filter.lut) : undefined;
     if (filter?.lut && !cube) return el;
-    const grade = gradeLut(curves, cube, filter?.lutAmount ?? 1, filter?.hsl, filter?.wheels);
-    if (!grade && !sharpen) return el;
+    const grade = gradeLut(curves, cube, filter?.lutAmount ?? 1, filter?.hsl, filter?.wheels, extra);
+    if (!grade && !sharpen && !clarity) return el;
     // 只銳化時用一張沒有效果的小查表墊著
-    return applyLut(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), grade?.lut ?? IDENTITY_LUT, grade?.amount ?? 0, sharpen);
+    return applyLut(el, Math.max(2, Math.round(Math.min(sw, fullW))), Math.max(2, Math.round(Math.min(sh, fullH))), grade?.lut ?? IDENTITY_LUT, grade?.amount ?? 0, sharpen, clarity);
   }
 
   private overlaySource(o: OverlayClip): { el: CanvasImageSource; size: [number, number] } | null {

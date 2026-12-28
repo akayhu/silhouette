@@ -18,6 +18,7 @@ import { KeepColor, LookTransfer } from './FilterExtras';
 import { hasLook, pickLook } from '../../lib/filterExtra';
 import { frameStats, recommendMulti } from '../../lib/filterKit';
 import { sampleFrame } from '../../lib/colorSample';
+import { AdjustStudio } from './AdjustStudio';
 import { AutoSegments, LookLayers, MatchAll, StrengthCheck } from './FilterStudio';
 import { ColorWheelsSection } from './ColorWheelsSection';
 import { AutoColorSection, type ColorSource } from './AutoColorSection';
@@ -35,21 +36,6 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: 'backdrop', label: '背景' },
 ];
 
-const ADJUSTMENTS: { key: keyof ClipFilter; label: string; min: number; max: number; format?: (v: number) => string }[] = [
-  { key: 'exposure', label: '曝光', min: -100, max: 100, format: (v) => (v === 0 ? '0' : `${v > 0 ? '+' : ''}${(v / 50).toFixed(1)} 級`) },
-  { key: 'highlights', label: '亮部', min: -100, max: 100 },
-  { key: 'shadows', label: '陰影', min: -100, max: 100 },
-  { key: 'tint', label: '色調', min: -50, max: 50, format: (v) => (v === 0 ? '0' : v > 0 ? `洋紅 ${v}` : `綠 ${-v}`) },
-  { key: 'brightness', label: '亮度', min: -50, max: 50 },
-  { key: 'contrast', label: '對比', min: -50, max: 50 },
-  { key: 'saturation', label: '飽和度', min: -50, max: 50 },
-  { key: 'temperature', label: '色溫', min: -50, max: 50, format: (v) => (v === 0 ? '0' : v > 0 ? `暖 ${v}` : `冷 ${-v}`) },
-  { key: 'vignette', label: '暗角', min: 0, max: 100 },
-  { key: 'vignetteSize', label: '暗角範圍', min: -50, max: 50, format: (v) => (v === 0 ? '預設' : v > 0 ? `縮小 ${v}` : `放大 ${-v}`) },
-  { key: 'grain', label: '顆粒', min: 0, max: 100 },
-  { key: 'grainSize', label: '顆粒粗細', min: 0, max: 100, format: (v) => (v === 0 ? '預設' : `${v}`) },
-  { key: 'sharpen', label: '銳化', min: 0, max: 100 },
-];
 
 /** 匯入的調色檔（.cube）：匯入、挑選、調強度。filter 是目前片段的濾鏡設定（沒選片段是 null） */
 function LutSection({ filter, onPick, onAmount, checkpoint }: { filter: ClipFilter | null; onPick: (id: string | undefined) => void; onAmount: (v: number) => void; checkpoint: () => void }) {
@@ -132,6 +118,7 @@ export function FilterPanel() {
   const { commit, live, checkpoint } = useEditor.getState();
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [recommended, setRecommended] = useState<FilterRecommendation[]>([]);
+  const [onlyPreset, setOnlyPreset] = useState(false);
 
   // 處理對象：選取中的疊加片段或主軌片段，否則是播放頭所在的主軌片段
   const placed = layoutMain(data.clips);
@@ -228,7 +215,6 @@ export function FilterPanel() {
   const overlayOpen = !data.locks?.overlay;
   const allCount = (mainOpen ? data.clips.length : 0) + (overlayOpen ? data.overlays.length : 0);
   const selectedIds = useEditor((s) => s.selected).filter((i) => i.type === 'clip' || i.type === 'overlay').map((i) => i.id);
-  const [onlyPreset, setOnlyPreset] = useState(false);
   const forOther = (c: { filter?: ClipFilter }): ClipFilter => (onlyPreset ? pickLook(filter, c.filter, new Set(['preset'])) : { ...filter });
   const applySelected = () => {
     const ids = new Set(selectedIds.filter((id) => id !== clip.id));
@@ -324,22 +310,7 @@ export function FilterPanel() {
       {section === 'bands' && <><ColorBandsSection filter={filter} set={set} checkpoint={checkpoint} /><KeepColor filter={filter} set={set} /></>}
       {section === 'wheels' && <ColorWheelsSection filter={filter} set={set} checkpoint={checkpoint} />}
 
-      {section === 'adjust' && (
-        <div className="mt-4 space-y-3">
-          {ADJUSTMENTS.map((a) => (
-            <Slider
-              key={a.key}
-              label={a.label}
-              value={(filter[a.key] as number | undefined) ?? 0}
-              min={a.min}
-              max={a.max}
-              format={a.format}
-              onStart={checkpoint}
-              onChange={(v) => set({ [a.key]: v }, false)}
-            />
-          ))}
-        </div>
-      )}
+      {section === 'adjust' && <AdjustStudio clipId={clip.id} media={media} clip={clip} filter={filter} set={set} checkpoint={checkpoint} />}
       {section === 'adjust' && <ColorFixSection clipId={clip.id} />}
       {section === 'adjust' && <LookTransfer filter={filter} clipId={clip.id} />}
 

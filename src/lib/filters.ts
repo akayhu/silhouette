@@ -1,4 +1,5 @@
 import { exposureFactor, grainScale, tintValue, vignetteInner } from './filterExtra.ts';
+import { scaleAdjust } from './adjustKit.ts';
 /**
  * 濾鏡：全部是自訂的色彩參數組合（亮度、對比、飽和、色溫、暗角、顆粒…），
  * 不使用任何第三方圖片或 LUT，沒有版權問題。
@@ -69,6 +70,16 @@ export interface ClipFilter {
   /** 第二層濾鏡與強度 0～1（疊在主濾鏡上）；沒有 = 不疊 */
   preset2?: FilterId;
   intensity2?: number;
+  /** 調整分頁新增：色相 -45～45（度）、霧面 0～100、黑點／白點 -100～100、去霧／自然飽和度 -100～100、清晰度 0～100 */
+  hueShift?: number;
+  fadeAdj?: number;
+  blackPoint?: number;
+  whitePoint?: number;
+  dehaze?: number;
+  vibrance?: number;
+  clarity?: number;
+  /** 所有調整滑桿的整體倍率 0～200（預設 100） */
+  adjustScale?: number;
 }
 
 export const DEFAULT_CLIP_FILTER: ClipFilter = {
@@ -132,8 +143,9 @@ export const FILTER_PRESETS: { id: FilterId; name: string; params: Partial<Filte
 const presetById = new Map(FILTER_PRESETS.map((p) => [p.id, p]));
 
 /** 把預設濾鏡（依強度內插）和手動微調合併成最終參數 */
-export function resolveFilter(f: ClipFilter | undefined): FilterParams | null {
-  if (!f) return null;
+export function resolveFilter(raw: ClipFilter | undefined): FilterParams | null {
+  if (!raw) return null;
+  const f = scaleAdjust(raw);
   const preset = { ...NEUTRAL, ...(presetById.get(f.preset)?.params ?? {}) };
   const k = f.intensity;
   const tk = Math.min(1, Math.max(0, (f.texture ?? 100) / 100));
@@ -152,13 +164,13 @@ export function resolveFilter(f: ClipFilter | undefined): FilterParams | null {
   const p: FilterParams = {
     brightness: lerp('brightness') * (1 + f.brightness / 100) * exposureFactor(f.exposure),
     contrast: lerp('contrast') * (1 + f.contrast / 100),
-    saturate: lerp('saturate') * (1 + f.saturation / 100),
+    saturate: lerp('saturate') * (1 + f.saturation / 100) * (1 + Math.max(-1, Math.min(1, (f.dehaze ?? 0) / 100)) * 0.12),
     sepia: lerp('sepia'),
     grayscale: lerp('grayscale'),
-    hue: lerp('hue'),
+    hue: lerp('hue') + Math.max(-45, Math.min(45, f.hueShift ?? 0)),
     temperature: lerp('temperature') + f.temperature,
     tint: lerp('tint') + tintValue(f.tint),
-    fade: lerp('fade'),
+    fade: Math.min(1, lerp('fade') + Math.max(0, Math.min(100, f.fadeAdj ?? 0)) / 200),
     vignette: Math.min(1, lerp('vignette') + f.vignette / 100),
     grain: Math.min(1, lerp('grain') + f.grain / 100),
     vignetteSize: f.vignetteSize ?? 0,

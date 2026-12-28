@@ -8,7 +8,8 @@ const formatUrl = url(await compile('format.ts'));
 const captionsUrl = url((await compile('captions.ts')).replace("from './format'", `from '${formatUrl}'`));
 const timelineUrl = url((await compile('timeline.ts')).replace("from './format'", `from '${formatUrl}'`).replace("from './captions'", `from '${captionsUrl}'`));
 const filterExtraUrl = url(await compile('filterExtra.ts'));
-const filtersUrl = url((await compile('filters.ts')).replace("from './filterExtra.ts'", `from '${filterExtraUrl}'`));
+const adjustKitUrl = url(await compile('adjustKit.ts'));
+const filtersUrl = url((await compile('filters.ts')).replace("from './filterExtra.ts'", `from '${filterExtraUrl}'`).replace("from './adjustKit.ts'", `from '${adjustKitUrl}'`));
 const photoToolsUrl = url(await compile('photoTools.ts'));
 const { planPhotoFlash, planMixedPhotos, photoFlashPhotos, pickFlashMusic } = await import(
   url((await compile('photoFlash.ts')).replace("from './filters'", `from '${filtersUrl}'`).replace("from './photoTools'", `from '${photoToolsUrl}'`).replace("from './format'", `from '${formatUrl}'`).replace("from './timeline'", `from '${timelineUrl}'`))

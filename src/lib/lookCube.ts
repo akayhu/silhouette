@@ -2,6 +2,7 @@
 import { gradeLut } from './colorCurves';
 import { drawFilterOverlays, filterCss, resolveFilter, type ClipFilter } from './filters';
 import { withTonal } from './filterExtra.ts';
+import { scaleAdjust } from './adjustKit.ts';
 import { cubeText, identityPixels } from './lookTools';
 import { applyLut, loadLut, lutNow } from './luts';
 
@@ -16,7 +17,8 @@ export async function lookToCube(filter: ClipFilter, title: string): Promise<str
   if (filter.lut) await loadLut(filter.lut);
   const cube = filter.lut ? lutNow(filter.lut) : undefined;
   if (filter.lut && !cube) throw new Error('找不到匯入的調色檔');
-  const grade = gradeLut(withTonal(filter.curves, filter.highlights, filter.shadows), cube, filter.lutAmount ?? 1, filter.hsl, filter.wheels);
+  const sf = scaleAdjust(filter);
+  const grade = gradeLut(withTonal(sf.curves, sf.highlights, sf.shadows, sf), cube, sf.lutAmount ?? 1, sf.hsl, sf.wheels, { vibrance: (sf.vibrance ?? 0) / 100, dehaze: (sf.dehaze ?? 0) / 100 });
   if (grade) source = applyLut(input, N * N, N, grade.lut, grade.amount);
   const out = document.createElement('canvas');
   out.width = N * N;

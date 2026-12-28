@@ -37,14 +37,25 @@ const XS = [0, 0.12, 0.25, 0.4, 0.5, 0.6, 0.75, 0.88, 1];
  * 把亮部、陰影滑桿（-100～100）疊進亮度曲線：陰影＋提亮暗部、亮部－壓回過曝。
  * 沒有調整就原樣回傳 curves；兩端（純黑、純白）固定不動。
  */
-export function withTonal(curves: ColorCurves | undefined, highlights: number | undefined, shadows: number | undefined): ColorCurves | undefined {
+export function withTonal(curves: ColorCurves | undefined, highlights: number | undefined, shadows: number | undefined, extra?: { blackPoint?: number; whitePoint?: number; dehaze?: number }): ColorCurves | undefined {
   const h = clamp(highlights ?? 0, -100, 100) / 100;
   const s = clamp(shadows ?? 0, -100, 100) / 100;
-  if (!h && !s) return curves;
-  const pts: CurvePt[] = XS.map((x) => {
+  const bp = clamp(extra?.blackPoint ?? 0, -100, 100) / 100;
+  const wp = clamp(extra?.whitePoint ?? 0, -100, 100) / 100;
+  const dz = clamp(extra?.dehaze ?? 0, -100, 100) / 100;
+  if (!h && !s && !bp && !wp && !dz) return curves;
+  const ends = !!(bp || wp);
+  // 黑點／白點需要多一點靠近兩端的取樣點；曲線最多 10 個點
+  const xs = ends ? [0, 0.05, 0.14, 0.28, 0.42, 0.56, 0.7, 0.84, 0.94, 1] : XS;
+  // 黑點：正＝更多暗部壓成純黑；負＝黑色抬灰。白點：正＝更多亮部拉成純白；負＝白色壓灰
+  const lowIn = Math.max(0, bp) * 0.2, lowOut = Math.max(0, -bp) * 0.15;
+  const highIn = 1 - Math.max(0, wp) * 0.2, highOut = 1 - Math.max(0, -wp) * 0.15;
+  const pts: CurvePt[] = xs.map((x) => {
     const base = evalCurve(curves?.master, x);
-    const d = AMP * (h * bump(x, 0.78, 0.2) + s * bump(x, 0.22, 0.2));
-    return { x, y: x === 0 || x === 1 ? x : clamp(base + d, 0, 1) };
+    const d = AMP * (h * bump(x, 0.78, 0.2) + s * bump(x, 0.22, 0.2)) + dz * (-0.08 * bump(x, 0.25, 0.22) + 0.04 * bump(x, 0.8, 0.2));
+    let y = clamp(base + d, 0, 1);
+    if (ends) y = lowOut + clamp((y - lowIn) / Math.max(0.05, highIn - lowIn), 0, 1) * (highOut - lowOut);
+    return { x, y: !ends && (x === 0 || x === 1) ? x : clamp(y, 0, 1) };
   });
   return { ...curves, master: pts };
 }
@@ -55,7 +66,8 @@ export function withTonal(curves: ColorCurves | undefined, highlights: number | 
 export function hasLook(f: ClipFilter | undefined): boolean {
   if (!f) return false;
   if (f.preset !== 'none' || f.lut || f.curves || f.hsl || f.wheels || f.sharpen) return true;
-  return (['brightness', 'contrast', 'saturation', 'temperature', 'vignette', 'grain', 'tint', 'exposure', 'highlights', 'shadows', 'vignetteSize', 'grainSize'] as const).some((k) => !!f[k]);
+  if (f.adjustScale !== undefined && f.adjustScale !== 100) return true;
+  return (['brightness', 'contrast', 'saturation', 'temperature', 'vignette', 'grain', 'tint', 'exposure', 'highlights', 'shadows', 'vignetteSize', 'grainSize', 'hueShift', 'fadeAdj', 'blackPoint', 'whitePoint', 'dehaze', 'vibrance', 'clarity'] as const).some((k) => !!f[k]);
 }
 
 export type LookPart = 'preset' | 'adjust' | 'curves' | 'hsl' | 'wheels' | 'lut';
@@ -67,7 +79,7 @@ export const LOOK_PARTS: { id: LookPart; label: string }[] = [
   { id: 'wheels', label: '三向色輪' },
   { id: 'lut', label: '調色檔（.cube）' },
 ];
-const ADJUST_KEYS = ['brightness', 'contrast', 'saturation', 'temperature', 'vignette', 'grain', 'sharpen', 'tint', 'exposure', 'highlights', 'shadows', 'vignetteSize', 'grainSize'] as const;
+const ADJUST_KEYS = ['brightness', 'contrast', 'saturation', 'temperature', 'vignette', 'grain', 'sharpen', 'tint', 'exposure', 'highlights', 'shadows', 'vignetteSize', 'grainSize', 'hueShift', 'fadeAdj', 'blackPoint', 'whitePoint', 'dehaze', 'vibrance', 'clarity'] as const;
 
 /** 只把選到的幾項從 src 貼進 dst，沒選的維持 dst 原樣；src 沒有的項目會把 dst 那項清掉（貼「沒有曲線」就是清掉曲線） */
 export function pickLook(src: ClipFilter, dst: ClipFilter | undefined, parts: Set<LookPart>): ClipFilter {
@@ -85,8 +97,12 @@ export function pickLook(src: ClipFilter, dst: ClipFilter | undefined, parts: Se
   if (parts.has('adjust')) {
     for (const k of ADJUST_KEYS) {
       if (src[k] !== undefined) (out as unknown as Record<string, unknown>)[k] = src[k];
-      else if (['sharpen', 'tint', 'exposure', 'highlights', 'shadows', 'vignetteSize', 'grainSize'].includes(k)) delete (out as unknown as Record<string, unknown>)[k];
+      else if (!['brightness', 'contrast', 'saturation', 'temperature', 'vignette', 'grain'].includes(k)) delete (out as unknown as Record<string, unknown>)[k];
     }
+  }
+  if (parts.has('adjust')) {
+    if (src.adjustScale !== undefined) out.adjustScale = src.adjustScale;
+    else delete out.adjustScale;
   }
   for (const k of ['curves', 'hsl', 'wheels'] as const) {
     if (!parts.has(k)) continue;

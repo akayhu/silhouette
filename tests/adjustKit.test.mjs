@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ADJUST_DEFS, ADJUST_KEYS, ADJUST_PRESETS, applyAdjustPreset, applySuggestion, autoAdjust, captureAdjust, clampAdjust, dehazeRgb, makeMyAdjust, modifiedKeys, parseMyAdjusts, pushHistory, resetKeys, scaleAdjust, setAdjust, vibranceRgb } from '../src/lib/adjustKit.ts';
+import { addAdjustPreset, addKf, applyKf, blackFromX, DEFAULT_LOCAL, exportMy, importMy, kfValue, localCss, localMask, maskAlpha, meanLuma, mergeHists, normalizeKf, normalizeLocal, overwriteMy, removeKf, renameMy, whiteFromX, xFromBlack, xFromWhite, ADJUST_DEFS, ADJUST_KEYS, ADJUST_PRESETS, applyAdjustPreset, applySuggestion, autoAdjust, captureAdjust, clampAdjust, dehazeRgb, makeMyAdjust, modifiedKeys, parseMyAdjusts, pushHistory, resetKeys, scaleAdjust, setAdjust, vibranceRgb } from '../src/lib/adjustKit.ts';
 import { DEFAULT_CLIP_FILTER, resolveFilter } from '../src/lib/filters.ts';
+import { filterAt } from '../src/lib/filterEnv.ts';
 import { withTonal, hasLook, pickLook } from '../src/lib/filterExtra.ts';
 import { bakeCurves, gradeLut } from '../src/lib/colorCurves.ts';
 import { sampleLut } from '../src/lib/lutCore.ts';
@@ -157,4 +158,102 @@ test('調整歷程：同一條合併、調回原值就移除、上限 12', () =>
   let many = [];
   for (const k of ADJUST_KEYS) many = pushHistory(many, k, 0, 1);
   assert.equal(many.length, 12);
+});
+
+test('整體縮放可連曲線、選色、色輪一起', () => {
+  const f = F({ adjustScale: 50, scaleLook: true, curves: { master: [{ x: 0, y: 0 }, { x: 0.5, y: 0.7 }, { x: 1, y: 1 }] }, hsl: { red: { h: 20, s: -40, l: 10 } }, wheels: { shadows: { hue: 200, amount: 60, lum: -20 } } });
+  const s = scaleAdjust(f);
+  assert.ok(Math.abs(s.curves.master[1].y - 0.6) < 1e-9);
+  assert.deepEqual(s.hsl.red, { h: 10, s: -20, l: 5 });
+  assert.deepEqual(s.wheels.shadows, { hue: 200, amount: 30, lum: -10 });
+  assert.equal(s.scaleLook, undefined);
+  const without = scaleAdjust({ ...f, scaleLook: undefined });
+  assert.equal(without.curves.master[1].y, 0.7);
+  assert.equal(scaleAdjust({ ...f, adjustScale: 0 }).curves.master[1].y, 0.5);
+  assert.equal(pickLook(F({ adjustScale: 70, scaleLook: true, local: { shape: 'radial' }, adjustKf: { exposure: [{ t: 0, v: 5 }] } }), F(), new Set(['adjust'])).scaleLook, true);
+});
+
+test('疊加預設組合：加在目前調整上', () => {
+  const base = F({ contrast: 30, clarity: 50 });
+  const a = addAdjustPreset(base, { contrast: 10, shadows: 40 }, 0.5);
+  assert.deepEqual([a.contrast, a.shadows, a.clarity], [35, 20, 50]);
+  assert.equal(addAdjustPreset(F({ contrast: 48 }), { contrast: 10 }).contrast, 50);
+});
+
+test('我的調整預設：改名、覆蓋、匯出匯入', () => {
+  const list = [{ id: '1', name: 'A', values: { exposure: 10 } }, { id: '2', name: 'B', values: { clarity: 5 } }];
+  assert.equal(renameMy(list, '1', ' 新 ')[0].name, '新');
+  assert.equal(renameMy(list, '1', '  '), list);
+  assert.deepEqual(overwriteMy(list, '2', F({ shadows: 30 }))[1].values, { shadows: 30 });
+  assert.equal(overwriteMy(list, '2', F()), list);
+  const text = exportMy(list);
+  let n = 0;
+  const r = importMy(text, [{ id: '9', name: 'A', values: { contrast: 3 } }], () => 'n' + ++n);
+  assert.equal(r.added, 2);
+  assert.ok(r.list.some((m) => m.name === 'A（匯入）'));
+  assert.deepEqual(importMy('壞', list, () => 'x'), { list, added: 0 });
+  assert.equal(importMy(text, Array.from({ length: 30 }, (_, i) => ({ id: 'f' + i, name: 'F' + i, values: { exposure: 1 } })), () => 'k').added, 0);
+});
+
+test('多點自動調整：合併直方圖、統一明暗目標', () => {
+  const a = { l: hist([[40, 100]]), r: hist([[40, 100]]), b: hist([[40, 100]]) };
+  const b = { l: hist([[200, 100]]), r: hist([[200, 100]]), b: hist([[200, 100]]) };
+  const m = mergeHists([a, b]);
+  assert.equal(m.l[40], 100); assert.equal(m.l[200], 100); assert.equal(meanLuma(m), 120);
+  const dim = { l: hist([[90, 100]]), r: hist([[90, 100]]), b: hist([[90, 100]]) };
+  const toDefault = autoAdjust(dim).values.exposure ?? 0;
+  const toBright = autoAdjust(dim, { targetLuma: 150 }).values.exposure;
+  assert.ok(toBright > toDefault);
+  assert.equal(autoAdjust(dim, { targetLuma: 90 }).values.exposure, undefined);
+});
+
+test('直方圖拖黑白點：位置與滑桿互轉', () => {
+  assert.equal(blackFromX(0), 0); assert.equal(blackFromX(0.1), 50); assert.equal(blackFromX(0.5), 100);
+  assert.equal(whiteFromX(1), 0); assert.equal(whiteFromX(0.9), 50); assert.equal(whiteFromX(0.1), 100);
+  for (const v of [0, 25, 100]) { assert.equal(blackFromX(xFromBlack(v)), v); assert.equal(whiteFromX(xFromWhite(v)), v); }
+  assert.equal(xFromBlack(-50), 0); assert.equal(xFromWhite(-50), 1);
+});
+
+test('關鍵影格：排序、去近點、內插、上限、套用到滑桿', () => {
+  let kf = addKf(undefined, 'exposure', 4, 40);
+  kf = addKf(kf, 'exposure', 0, 0);
+  assert.deepEqual(kf.exposure, [{ t: 0, v: 0 }, { t: 4, v: 40 }]);
+  assert.equal(addKf(kf, 'exposure', 4.02, 10).exposure.length, 2);
+  assert.equal(kfValue(kf.exposure, 2), 20); assert.equal(kfValue(kf.exposure, -1), 0); assert.equal(kfValue(kf.exposure, 99), 40);
+  assert.equal(kfValue([], 3), 0);
+  const f = F({ exposure: 99, adjustKf: kf });
+  assert.equal(applyKf(f, 2).exposure, 20);
+  assert.equal(applyKf(f, 0).exposure, undefined);
+  const plain = F({ exposure: 5 });
+  assert.equal(applyKf(plain, 3), plain);
+  assert.equal(removeKf(kf, 'exposure', 0).exposure.length, 1);
+  assert.equal(removeKf(removeKf(kf, 'exposure', 0), 'exposure', 0), undefined);
+  let many; for (let i = 0; i < 20; i++) many = addKf(many, 'clarity', i, i);
+  assert.equal(many.clarity.length, 12);
+  assert.equal(normalizeKf({ exposure: [{ t: 1, v: 999 }, { t: 'x', v: 1 }], bogus: [{ t: 0, v: 1 }] }).exposure[0].v, 100);
+  assert.equal(normalizeKf('壞'), undefined);
+  assert.equal(filterAt(F({ preset: 'warm', adjustKf: kf }), 2).exposure, 20);
+  assert.equal(filterAt(F({ preset: 'warm', adjustKf: kf, intensityEnv: [{ t: 0, v: 1 }, { t: 10, v: 0 }] }), 5).exposure, 40 * 0 + kfValue(kf.exposure, 5));
+});
+
+test('局部調整：整理、範圍漸層、反轉、CSS', () => {
+  assert.equal(normalizeLocal({ ...DEFAULT_LOCAL, exposure: 0 }), undefined);
+  assert.equal(normalizeLocal('壞'), undefined);
+  const l = normalizeLocal({ shape: 'x', exposure: 999, contrast: -999, saturation: 5, x: 9, size: -1, feather: 'a' });
+  assert.deepEqual([l.shape, l.exposure, l.contrast, l.x, l.size, l.feather], ['linear', 100, -50, 1, 0.05, 0.5]);
+  const lin = normalizeLocal({ shape: 'linear', x: 0.5, y: 0.4, angle: 0, feather: 0.2, exposure: -30 });
+  const m = localMask(lin, 1000, 2000);
+  assert.equal(maskAlpha(m, 500, 100), 1);
+  assert.equal(maskAlpha(m, 500, 1900), 0);
+  assert.ok(Math.abs(maskAlpha(m, 500, 800) - 0.5) < 1e-6);
+  const right = localMask(normalizeLocal({ shape: 'linear', x: 0.5, y: 0.5, angle: 90, feather: 0.2, exposure: -30 }), 1000, 1000);
+  assert.equal(maskAlpha(right, 100, 500), 1); assert.equal(maskAlpha(right, 900, 500), 0);
+  const inv = localMask(normalizeLocal({ ...lin, invert: true }), 1000, 2000);
+  assert.equal(maskAlpha(inv, 500, 100), 0); assert.equal(maskAlpha(inv, 500, 1900), 1);
+  const rad = localMask(normalizeLocal({ shape: 'radial', x: 0.5, y: 0.5, size: 0.4, feather: 0.5, exposure: 30 }), 1000, 1000);
+  assert.equal(maskAlpha(rad, 500, 500), 1); assert.equal(maskAlpha(rad, 500, 50), 0);
+  assert.ok(maskAlpha(rad, 500 + 300, 500) > 0 && maskAlpha(rad, 500 + 300, 500) < 1);
+  assert.equal(localCss({ ...lin, exposure: 0, contrast: 0, saturation: 0 }), '');
+  assert.ok(localCss({ ...lin, exposure: -50, contrast: 20, saturation: -10 }).includes('brightness(0.500)'));
+  assert.equal(hasLook(F({ local: { shape: 'radial' } })), true);
 });

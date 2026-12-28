@@ -67,6 +67,7 @@ export function hasLook(f: ClipFilter | undefined): boolean {
   if (!f) return false;
   if (f.preset !== 'none' || f.lut || f.curves || f.hsl || f.wheels || f.sharpen) return true;
   if (f.adjustScale !== undefined && f.adjustScale !== 100) return true;
+  if (f.adjustKf || f.local) return true;
   return (['brightness', 'contrast', 'saturation', 'temperature', 'vignette', 'grain', 'tint', 'exposure', 'highlights', 'shadows', 'vignetteSize', 'grainSize', 'hueShift', 'fadeAdj', 'blackPoint', 'whitePoint', 'dehaze', 'vibrance', 'clarity'] as const).some((k) => !!f[k]);
 }
 
@@ -101,8 +102,10 @@ export function pickLook(src: ClipFilter, dst: ClipFilter | undefined, parts: Se
     }
   }
   if (parts.has('adjust')) {
-    if (src.adjustScale !== undefined) out.adjustScale = src.adjustScale;
-    else delete out.adjustScale;
+    for (const k of ['adjustScale', 'scaleLook', 'adjustKf', 'local'] as const) {
+      if (src[k] !== undefined) (out as unknown as Record<string, unknown>)[k] = structuredClone(src[k]);
+      else delete out[k];
+    }
   }
   for (const k of ['curves', 'hsl', 'wheels'] as const) {
     if (!parts.has(k)) continue;

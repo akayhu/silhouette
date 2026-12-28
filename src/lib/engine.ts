@@ -34,7 +34,7 @@ import { stickerImage, prepareStickers, customImage, prepareCustomStickers } fro
 import { gifBitmapAt, prepareGifs } from './gifFrames.ts';
 import { lookFilter } from './stickerExtra.ts';
 import { withTonal } from './filterExtra.ts';
-import { scaleAdjust } from './adjustKit.ts';
+import { localCss, localMask, normalizeLocal, scaleAdjust, type LocalAdjust } from './adjustKit.ts';
 import { denoiseEnv } from './noiseExtra.ts';
 import { envFactor, faceAt, faceEllipse, scaleBeauty } from './beautyExtra.ts';
 import { effectStrength, fitBox } from './stickerTools';
@@ -952,7 +952,11 @@ export class Engine {
     }
     this.placements.set(clip.id, { matrix: ctx.getTransform(), dw, dh, crop: tf.crop });
     if (mask) ctx.drawImage(maskedLayer(el, from, dw, dh, mask), -dw / 2, -dh / 2, dw, dh);
-    else ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
+    else {
+      ctx.drawImage(el, ...from, -dw / 2, -dh / 2, dw, dh);
+      const local = normalizeLocal(flt?.local);
+      if (local) this.drawLocal(ctx, el, from, dw, dh, local, css);
+    }
     ctx.restore();
     ctx.filter = 'none';
     overlaysWithSkin(ctx, mask ? undefined : flt, fp, ungraded, tf.crop, dw, dh, this.time, () => {
@@ -960,6 +964,30 @@ export class Engine {
       ctx.scale(st.zoom, st.zoom);
       ctx.translate(st.dx * dw, st.dy * dh);
     });
+    ctx.restore();
+  }
+
+  private localLayer?: HTMLCanvasElement;
+  /** 局部調整：把同一畫面多套一層曝光／對比／飽和，只留漸層範圍內的部分蓋回去（在已套好的變形裡畫） */
+  private drawLocal(ctx: CanvasRenderingContext2D, el: CanvasImageSource, from: number[], dw: number, dh: number, local: LocalAdjust, css: string) {
+    const layer = (this.localLayer ??= document.createElement('canvas'));
+    layer.width = Math.max(2, Math.min(1280, Math.round(dw)));
+    layer.height = Math.max(2, Math.round((layer.width * dh) / Math.max(1, dw)));
+    const g = layer.getContext('2d')!;
+    g.filter = `${css} ${localCss(local)}`.trim() || 'none';
+    (g.drawImage as (...a: unknown[]) => void)(el, ...from, 0, 0, layer.width, layer.height);
+    g.filter = 'none';
+    const m = localMask(local, layer.width, layer.height);
+    const grad = m.kind === 'linear' ? g.createLinearGradient(m.x0, m.y0, m.x1, m.y1) : g.createRadialGradient(m.cx, m.cy, m.r0, m.cx, m.cy, m.r1);
+    grad.addColorStop(0, `rgba(0,0,0,${m.a0})`);
+    grad.addColorStop(1, `rgba(0,0,0,${m.a1})`);
+    g.globalCompositeOperation = 'destination-in';
+    g.fillStyle = grad;
+    g.fillRect(0, 0, layer.width, layer.height);
+    g.globalCompositeOperation = 'source-over';
+    ctx.save();
+    ctx.filter = 'none';
+    ctx.drawImage(layer, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();
   }
 

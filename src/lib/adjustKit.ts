@@ -54,7 +54,7 @@ export function scaleAdjust(f: ClipFilter): ClipFilter;
 export function scaleAdjust(f: ClipFilter | undefined): ClipFilter | undefined;
 export function scaleAdjust(f: ClipFilter | undefined): ClipFilter | undefined {
   if (!f || f.adjustScale === undefined) return f;
-  const { adjustScale, ...rest } = f;
+  const { adjustScale, scaleLook, ...rest } = f;
   const k = clamp(adjustScale, 0, 200) / 100;
   if (k === 1) return rest as ClipFilter;
   const out = { ...rest } as unknown as Record<string, unknown>;
@@ -63,6 +63,11 @@ export function scaleAdjust(f: ClipFilter | undefined): ClipFilter | undefined {
     if (!v) continue;
     const n = clampAdjust(key, v * k);
     if (n === 0 && !REQUIRED.has(key)) delete out[key]; else out[key] = n;
+  }
+  if (scaleLook) {
+    if (f.curves) out.curves = Object.fromEntries(Object.entries(f.curves).map(([ch, pts]) => [ch, (pts ?? []).map((p) => ({ x: p.x, y: clamp(p.x + (p.y - p.x) * k, 0, 1) }))]));
+    if (f.hsl) out.hsl = Object.fromEntries(Object.entries(f.hsl).map(([b, v]) => [b, { h: clamp(v.h * k, -100, 100), s: clamp(v.s * k, -100, 100), l: clamp(v.l * k, -100, 100) }]));
+    if (f.wheels) out.wheels = Object.fromEntries(Object.entries(f.wheels).map(([w, v]) => [w, { hue: v.hue, amount: clamp(v.amount * k, 0, 100), lum: clamp(v.lum * k, -100, 100) }]));
   }
   return out as unknown as ClipFilter;
 }
@@ -115,12 +120,12 @@ const pct = (h: ArrayLike<number>, q: number) => { let total = 0; for (let i = 0
 const mean = (h: ArrayLike<number>) => { let t = 0, s = 0; for (let i = 0; i < 256; i++) { t += h[i]; s += h[i] * i; } return t ? s / t : 0; };
 const frac = (h: ArrayLike<number>, from: number, to: number) => { let t = 0, s = 0; for (let i = 0; i < 256; i++) { t += h[i]; if (i >= from && i <= to) s += h[i]; } return t ? s / t : 0; };
 /** 看亮度與紅藍分布，建議曝光、對比、亮部、陰影、色溫；只給建議值，不直接改。畫面已經很正常就回傳空 */
-export function autoAdjust(h: HistLike): AutoSuggestion {
+export function autoAdjust(h: HistLike, opts?: { targetLuma?: number }): AutoSuggestion {
   const values: Partial<Record<AdjustKey, number>> = {};
   const reasons: string[] = [];
   const m = mean(h.l);
   if (m < 1) return { values, reasons };
-  const stops = Math.log2(118 / m) * 0.7;
+  const stops = Math.log2(clamp(opts?.targetLuma ?? 118, 60, 180) / m) * 0.7;
   const exposure = round(clamp(stops * 50, -60, 60));
   if (Math.abs(exposure) >= 8) { values.exposure = exposure; reasons.push(m < 100 ? '整體偏暗，提高曝光' : '整體偏亮，降低曝光'); }
   const spread = pct(h.l, 0.98) - pct(h.l, 0.02);
@@ -173,3 +178,122 @@ export function pushHistory(list: HistEntry[], key: AdjustKey, from: number, to:
   return [{ key, from: first, to }, ...rest].slice(0, 12);
 }
 export const dropHistory = (list: HistEntry[], key: AdjustKey) => list.filter((e) => e.key !== key);
+
+/* ---------- 疊加預設組合 ---------- */
+/** 疊加：把預設組合（乘上強度）加到目前的調整上，不清掉原本的 */
+export const addAdjustPreset = (f: ClipFilter, values: Partial<Record<AdjustKey, number>>, k = 1): ClipFilter => {
+  const scaled: Partial<Record<AdjustKey, number>> = {};
+  for (const key of ADJUST_KEYS) if (values[key]) scaled[key] = round(values[key]! * k);
+  return applySuggestion(f, scaled);
+};
+
+/* ---------- 我的調整預設管理 ---------- */
+export const renameMy = (list: MyAdjust[], id: string, name: string): MyAdjust[] => { const n = name.trim().slice(0, 16); return n ? list.map((m) => (m.id === id ? { ...m, name: n } : m)) : list; };
+export function overwriteMy(list: MyAdjust[], id: string, f: ClipFilter | undefined): MyAdjust[] {
+  const values = captureAdjust(f);
+  return Object.keys(values).length ? list.map((m) => (m.id === id ? { ...m, values } : m)) : list;
+}
+export const exportMy = (list: MyAdjust[]): string => JSON.stringify({ app: 'silhouette', kind: 'adjusts', adjusts: list }, null, 1);
+export function importMy(raw: string, existing: MyAdjust[], newId: () => string): { list: MyAdjust[]; added: number } {
+  let arr: unknown;
+  try { const v = JSON.parse(raw); arr = Array.isArray(v) ? v : v?.adjusts; } catch { return { list: existing, added: 0 }; }
+  const names = new Set(existing.map((m) => m.name));
+  const fresh = parseMyAdjusts(JSON.stringify(arr ?? [])).slice(0, Math.max(0, 30 - existing.length)).map((m) => { let name = m.name; if (names.has(name)) name = `${name.slice(0, 11)}（匯入）`; names.add(name); return { ...m, id: newId(), name }; });
+  return { list: [...fresh, ...existing], added: fresh.length };
+}
+
+/* ---------- 多點自動調整 ---------- */
+export const mergeHists = (list: HistLike[]): HistLike => {
+  const sum = (k: keyof HistLike) => Array.from({ length: 256 }, (_, i) => list.reduce((a, h) => a + (h[k][i] ?? 0), 0));
+  return { l: sum('l'), r: sum('r'), b: sum('b') };
+};
+export const meanLuma = (h: HistLike) => mean(h.l);
+
+/* ---------- 直方圖上拖黑點、白點 ---------- */
+/** 直方圖橫軸 0～1 ↔ 黑點、白點滑桿（正值＝往內壓，最多到 0.2／0.8 的位置） */
+export const blackFromX = (x: number) => round(clamp(x / 0.2, 0, 1) * 100);
+export const whiteFromX = (x: number) => round(clamp((1 - x) / 0.2, 0, 1) * 100);
+export const xFromBlack = (bp: number) => (Math.max(0, bp) / 100) * 0.2;
+export const xFromWhite = (wp: number) => 1 - (Math.max(0, wp) / 100) * 0.2;
+
+/* ---------- 調整關鍵影格（隨時間變化） ---------- */
+export interface KfPoint { t: number; v: number }
+export type AdjustKf = Partial<Record<AdjustKey, KfPoint[]>>;
+export const MAX_KF = 12;
+export function normalizeKf(raw: unknown): AdjustKf | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: AdjustKf = {};
+  for (const k of ADJUST_KEYS) {
+    const list = (raw as Record<string, unknown>)[k];
+    if (!Array.isArray(list)) continue;
+    const pts = list.filter((p): p is KfPoint => !!p && Number.isFinite((p as KfPoint).t) && Number.isFinite((p as KfPoint).v)).map((p) => ({ t: Math.max(0, Math.round(p.t * 100) / 100), v: clampAdjust(k, p.v) })).sort((a, b) => a.t - b.t);
+    const dedup: KfPoint[] = [];
+    for (const p of pts) { if (dedup.length && p.t - dedup[dedup.length - 1].t < 0.05) dedup[dedup.length - 1] = p; else dedup.push(p); }
+    if (dedup.length) out[k] = dedup.slice(0, MAX_KF);
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+export function addKf(kf: AdjustKf | undefined, key: AdjustKey, t: number, v: number): AdjustKf {
+  return normalizeKf({ ...kf, [key]: [...(kf?.[key] ?? []), { t, v }] }) ?? {};
+}
+export function removeKf(kf: AdjustKf | undefined, key: AdjustKey, index: number): AdjustKf | undefined {
+  const list = (kf?.[key] ?? []).filter((_, i) => i !== index);
+  const next = { ...kf, [key]: list };
+  if (!list.length) delete next[key];
+  return Object.keys(next).length ? next : undefined;
+}
+/** 第 t 秒（素材秒數）的值：兩點之間線性；第一點之前、最後一點之後維持端點的值 */
+export function kfValue(pts: KfPoint[], t: number): number {
+  if (!pts.length) return 0;
+  if (t <= pts[0].t) return pts[0].v;
+  for (let i = 1; i < pts.length; i++) if (t <= pts[i].t) { const a = pts[i - 1], b = pts[i]; return a.v + ((b.v - a.v) * (t - a.t)) / Math.max(1e-6, b.t - a.t); }
+  return pts[pts.length - 1].v;
+}
+/** 把有關鍵影格的滑桿換成這一刻的值（取整數，調色表才不會每格重烤）；沒有關鍵影格就原樣回傳 */
+export function applyKf(f: ClipFilter, t: number): ClipFilter {
+  const kf = normalizeKf(f.adjustKf);
+  if (!kf) return f;
+  let out = f;
+  for (const k of Object.keys(kf) as AdjustKey[]) out = setAdjust(out, k, kfValue(kf[k]!, t));
+  return out;
+}
+
+/* ---------- 局部調整（漸層範圍） ---------- */
+export interface LocalAdjust { shape: 'linear' | 'radial'; x: number; y: number; angle: number; size: number; feather: number; invert?: boolean; exposure: number; contrast: number; saturation: number }
+export const DEFAULT_LOCAL: LocalAdjust = { shape: 'linear', x: 0.5, y: 0.4, angle: 0, size: 0.4, feather: 0.5, exposure: -30, contrast: 0, saturation: 0 };
+export function normalizeLocal(raw: unknown): LocalAdjust | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const n = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : d);
+  const out: LocalAdjust = {
+    shape: r.shape === 'radial' ? 'radial' : 'linear',
+    x: n(r.x, 0, 1, 0.5), y: n(r.y, 0, 1, 0.4), angle: n(r.angle, -180, 180, 0), size: n(r.size, 0.05, 1, 0.4), feather: n(r.feather, 0.02, 1, 0.5),
+    exposure: round(n(r.exposure, -100, 100, 0)), contrast: round(n(r.contrast, -50, 50, 0)), saturation: round(n(r.saturation, -50, 50, 0)),
+  };
+  if (r.invert) out.invert = true;
+  return out.exposure || out.contrast || out.saturation ? out : undefined;
+}
+/** 局部範圍裡要多套的 CSS 濾鏡（曝光是 ±2 級） */
+export const localCss = (l: LocalAdjust) => [l.exposure ? `brightness(${Math.pow(2, l.exposure / 50).toFixed(3)})` : '', l.contrast ? `contrast(${(1 + l.contrast / 100).toFixed(3)})` : '', l.saturation ? `saturate(${(1 + l.saturation / 100).toFixed(3)})` : ''].filter(Boolean).join(' ');
+export type MaskSpec = { kind: 'linear'; x0: number; y0: number; x1: number; y1: number; a0: number; a1: number } | { kind: 'radial'; cx: number; cy: number; r0: number; r1: number; a0: number; a1: number };
+/** 範圍的漸層：a0 是起點的不透明度、a1 是終點的；線性角度 0＝線以上是範圍，90＝線的右側是範圍 */
+export function localMask(l: LocalAdjust, w: number, h: number): MaskSpec {
+  const inv = !!l.invert;
+  if (l.shape === 'radial') {
+    const r1 = l.size * Math.min(w, h);
+    return { kind: 'radial', cx: l.x * w, cy: l.y * h, r0: r1 * (1 - l.feather), r1, a0: inv ? 0 : 1, a1: inv ? 1 : 0 };
+  }
+  const a = (l.angle * Math.PI) / 180;
+  const nx = Math.sin(a), ny = Math.cos(a);
+  const half = Math.max(0.01, l.feather) * Math.hypot(w, h) * 0.25;
+  const cx = l.x * w, cy = l.y * h;
+  return { kind: 'linear', x0: cx - nx * half, y0: cy - ny * half, x1: cx + nx * half, y1: cy + ny * half, a0: inv ? 0 : 1, a1: inv ? 1 : 0 };
+}
+/** 某個位置的範圍強度 0～1（和畫布漸層一樣的算法；給測試與提示用） */
+export function maskAlpha(m: MaskSpec, px: number, py: number): number {
+  let t: number;
+  if (m.kind === 'linear') { const dx = m.x1 - m.x0, dy = m.y1 - m.y0; t = ((px - m.x0) * dx + (py - m.y0) * dy) / Math.max(1e-9, dx * dx + dy * dy); }
+  else t = (Math.hypot(px - m.cx, py - m.cy) - m.r0) / Math.max(1e-9, m.r1 - m.r0);
+  t = clamp(t, 0, 1);
+  return m.a0 + (m.a1 - m.a0) * t;
+}

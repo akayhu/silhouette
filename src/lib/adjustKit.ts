@@ -48,11 +48,23 @@ export function setAdjust(f: ClipFilter, k: AdjustKey, v: number): ClipFilter {
 }
 export const resetKeys = (f: ClipFilter, keys: AdjustKey[]): ClipFilter => keys.reduce((acc, k) => setAdjust(acc, k, 0), f);
 
+/** 曲線整體縮放：每個點的 y 往對角線（原樣）靠近或離開，k=1 原樣、0 = 沒調曲線、2 = 加倍 */
+export function scaleCurveSet(curves: NonNullable<ClipFilter['curves']>, k: number): NonNullable<ClipFilter['curves']> {
+  return Object.fromEntries(Object.entries(curves).map(([ch, pts]) => [ch, (pts ?? []).map((p) => ({ x: p.x, y: clamp(p.x + (p.y - p.x) * k, 0, 1) }))]));
+}
+
 /* ---------- 整體縮放 ---------- */
 /** adjustScale（0～200，預設 100）把所有調整滑桿按比例縮放；回傳新物件並拿掉 adjustScale，所以重複呼叫不會重複縮放 */
 export function scaleAdjust(f: ClipFilter): ClipFilter;
 export function scaleAdjust(f: ClipFilter | undefined): ClipFilter | undefined;
 export function scaleAdjust(f: ClipFilter | undefined): ClipFilter | undefined {
+  if (f && f.curveScale !== undefined) {
+    const { curveScale, ...r } = f;
+    const k = clamp(curveScale, 0, 200) / 100;
+    const next = { ...r } as ClipFilter;
+    if (r.curves) next.curves = scaleCurveSet(r.curves, k);
+    f = next;
+  }
   if (!f || f.adjustScale === undefined) return f;
   const { adjustScale, scaleLook, ...rest } = f;
   const k = clamp(adjustScale, 0, 200) / 100;

@@ -64,6 +64,7 @@ npm run dev
 | 濾鏡進階二 | `filterKit.ts`（畫面統計、多點推薦、場景／停頓分段、風格統一差額、過強檢查與安全強度、我的濾鏡改名／覆蓋／資料夾／匯出匯入，純計算）；`filters.ts` 的質感強度與第二層濾鏡；`FilterStudio.tsx` |
 | 調整進階 | `adjustKit.ts`（20 條滑桿定義與分組、重設、整體縮放、預設組合與我的預設、自動調整建議、自然飽和度與去霧的逐像素運算、調整歷程，純計算）；`filterExtra.ts` 的黑點／白點／去霧曲線；`colorCurves.ts` 把自然飽和度與去霧烘進調色表；`luts.ts` 的清晰度；`AdjustStudio.tsx` |
 | 調整進階二 | `adjustKit.ts` 增加調整關鍵影格（`adjustKf`，隨素材秒數內插、取整數避免調色表每格重烤）、局部調整（`local`，漸層遮罩算法與測試用的 `maskAlpha`）、直方圖黑白點互轉、多點／全片段自動建議、疊加預設、我的調整預設管理、整體縮放連曲線色輪；`engine.ts` 的 `drawLocal`（只畫主軌片段）；`filterEnv.ts` 的 `filterAt` 先套關鍵影格 |
+| 曲線進階 | `curveKit.ts`（預設、輸入輸出數值與方向鍵微調、`pullEnd` 頭尾橫拉成黑白點、複製與翻轉、吸色位置、我的曲線、直方圖壓縮）；`ClipFilter.curveScale` 由 `adjustKit.scaleAdjust` 在渲染前縮放曲線；`ColorCurvesSection.tsx` 背景直方圖用 `sampleHistogram` 取原始畫面 |
 | 美肌 | `beauty.ts` 的 WebGL 著色器（保邊磨皮、膚質回加、補光、去油光、膚色、痘痘用圓外一圈補色）；「只修人像」沿用人物分割遮罩；`beautyTools.ts` 取膚色色度、痘痘位置內插、我的美肌；`spotTrack.ts` 以樣板比對讓痘痘位置跟著臉走 |
 | 降噪 | `denoise.ts` 的 Web Audio 鏈（高通、哼聲陷波、`spectralWorklet.ts` 頻譜扣除、雜訊閘、嘶聲與齒音），預覽和匯出同一條；`noiseTools.ts` 做哼聲偵測、雜音取樣、健檢與前後比較 |
 | 轉場 | `transitionTools.ts`：改轉場時依重疊中點把字幕、貼紙、疊加、音訊跟著主軌平移；速度曲線與片頭片尾淡化在預覽和匯出共用 |

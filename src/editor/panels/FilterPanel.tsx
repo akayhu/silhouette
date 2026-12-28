@@ -304,7 +304,7 @@ export function FilterPanel() {
               set={set}
             />
           )}
-          <ColorCurvesSection filter={filter} set={set} checkpoint={checkpoint} />
+          <ColorCurvesSection clipId={clip.id} media={media} at={Math.min(clip.out, Math.max(clip.in, clip.in + (time - clip.start) * clip.speed))} filter={filter} set={set} checkpoint={checkpoint} />
         </>
       )}
       {section === 'bands' && <><ColorBandsSection filter={filter} set={set} checkpoint={checkpoint} /><KeepColor filter={filter} set={set} /></>}

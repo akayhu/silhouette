@@ -112,6 +112,7 @@ export function pickLook(src: ClipFilter, dst: ClipFilter | undefined, parts: Se
     if (src[k]) (out as unknown as Record<string, unknown>)[k] = structuredClone(src[k]);
     else delete out[k];
   }
+  if (parts.has('curves')) { if (src.curveScale !== undefined) out.curveScale = src.curveScale; else delete out.curveScale; }
   if (parts.has('lut')) {
     if (src.lut) { out.lut = src.lut; out.lutAmount = src.lutAmount; }
     else { delete out.lut; delete out.lutAmount; }

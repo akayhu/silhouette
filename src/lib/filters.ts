@@ -82,6 +82,8 @@ export interface ClipFilter {
   adjustScale?: number;
   /** 整體強度是否連曲線、選色、色輪一起縮放 */
   scaleLook?: boolean;
+  /** 曲線強度（0～200，預設 100）：只縮放曲線的影響 */
+  curveScale?: number;
   /** 調整滑桿隨時間變化的關鍵影格（時間是素材秒數） */
   adjustKf?: import('./adjustKit').AdjustKf;
   /** 局部調整：只在漸層範圍內多調曝光、對比、飽和度（只有主軌片段會畫出來） */

@@ -21,6 +21,7 @@ import { PointerAim } from './PointerAim';
 import { DecoScatter } from './DecoScatter';
 import { ShapeStudio } from './ShapeStudio';
 import { MineStudio } from './MineStudio';
+import { AutoStudio } from './AutoStudio';
 import { faceOver, type FaceOpts } from '../../lib/stickerFace';
 
 const PREF_KEY = 'silhouette.stickerPrefs';
@@ -122,7 +123,7 @@ export function StickerPanel() {
         ) : cat === 'mine' ? (
           <MineStudio sound={sound} soundPicker={soundPicker} />
         ) : cat === 'auto' ? (
-          <AutoSection sound={sound} soundPicker={soundPicker} />
+          <AutoStudio sound={sound} soundPicker={soundPicker} />
         ) : (
           <>
             <h2 className="text-sm font-extrabold">貼紙</h2>
@@ -175,81 +176,3 @@ export function StickerPanel() {
   );
 }
 
-function AutoSection({ sound, soundPicker }: { sound: StickerSound; soundPicker: React.ReactNode }) {
-  const toast = useToast();
-  const data = useEditor((s) => s.data);
-  const placements = useMemo(() => keywordPlacements(data.captions, STICKER_KEYWORDS), [data.captions]);
-  const [off, setOff] = useState<Set<string>>(() => new Set());
-  const [platform, setPlatform] = useState('tiktok');
-  const [checked, setChecked] = useState(false);
-  const { width, height } = aspectSize(data.aspect, 1080);
-  const issues = useMemo(() => (checked ? checkStickers(data.stickers, data.captions, SAFE_ZONES[platform].zone, width, height) : []), [checked, data.stickers, data.captions, platform, width, height]);
-  const key = (p: { stickerId: string; time: number }) => `${p.stickerId}@${p.time}`;
-  const exists = (p: { stickerId: string; time: number }) => data.stickers.some((s) => s.stickerId === p.stickerId && Math.abs(s.start - p.time) < 0.1);
-  const picked = placements.filter((p) => !off.has(key(p)) && !exists(p));
-
-  const addAll = () => {
-    const items = picked.map((p, i) => stickerAt(p.stickerId, p.time, { x: i % 2 ? 0.3 : 0.7, y: 0.3 }));
-    if (!putStickers(items)) return;
-    void addSounds(items.map((s) => s.start), sound);
-    toast(`已在說到的時間加上 ${items.length} 張貼紙`, 'success');
-  };
-  const fix = () => {
-    if (!ensureUnlocked('sticker')) return;
-    useEditor.getState().commit((d) => ({ ...d, stickers: d.stickers.map((s) => { const i = issues.find((x) => x.id === s.id); return i ? { ...s, x: i.x, y: i.y } : s; }) }));
-    toast(`已移開 ${issues.length} 張貼紙`, 'success');
-  };
-
-  return (
-    <>
-      <h2 className="text-sm font-extrabold">說到關鍵字時貼上</h2>
-      <p className="mt-1 text-xs text-ink-mute">比對字幕裡的詞（好吃、免費、推薦…），放在說出那個詞的時間。先勾選再加入。</p>
-      {soundPicker}
-      {placements.length === 0 ? (
-        <p className="mt-2 rounded-xl bg-sunken px-3 py-2 text-[11px] text-ink-mute">目前的字幕裡沒有對得上的關鍵字。</p>
-      ) : (
-        <>
-          <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto" data-testid="kw-list">
-            {placements.map((p) => {
-              const def = stickerDef(p.stickerId);
-              const done = exists(p);
-              return (
-                <li key={key(p)}>
-                  <label className="flex items-center gap-2 text-[11px]">
-                    <input type="checkbox" disabled={done} checked={!done && !off.has(key(p))} onChange={(e) => setOff((x) => { const n = new Set(x); e.target.checked ? n.delete(key(p)) : n.add(key(p)); return n; })} />
-                    {def && <img src={stickerUrl(def)} alt="" className="size-6" />}
-                    <span className="flex-1 truncate">「{p.word}」→ {def?.name}</span>
-                    <span className="tabular-nums text-ink-mute">{done ? '已加入' : formatTime(p.time)}</span>
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
-          <Button size="sm" className="mt-2 w-full" data-testid="kw-add" disabled={!picked.length} onClick={addAll}>加入 {picked.length} 張</Button>
-        </>
-      )}
-
-      <h2 className="mt-6 text-sm font-extrabold">遮擋檢查</h2>
-      <p className="mt-1 text-xs text-ink-mute">找出蓋到字幕、或落在平台按鈕位置的貼紙。範圍是保守估計，不是官方數字。</p>
-      <div className="mt-2 flex gap-1.5">
-        <select aria-label="檢查哪個平台" className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-surface px-1.5 text-xs" value={platform} onChange={(e) => setPlatform(e.target.value)}>
-          {Object.entries(SAFE_ZONES).map(([id, z]) => <option key={id} value={id}>{z.label}</option>)}
-        </select>
-        <Button variant="secondary" size="sm" data-testid="stk-check" onClick={() => setChecked(true)}>檢查</Button>
-      </div>
-      {checked && (issues.length === 0 ? (
-        <p className="mt-2 text-[11px] text-ink-mute" data-testid="stk-ok">沒有發現會被擋住的貼紙。</p>
-      ) : (
-        <div className="mt-2" data-testid="stk-issues">
-          <ul className="space-y-1 text-[11px]">
-            {issues.map((i) => {
-              const s = data.stickers.find((x) => x.id === i.id)!;
-              return <li key={i.id} className="flex justify-between gap-2"><button className="truncate text-left font-bold text-brand" onClick={() => { useEditor.getState().setTime(s.start); useEditor.getState().select({ type: 'sticker', id: s.id }); }}>{stickerDef(s.stickerId)?.name ?? '貼紙'}・{formatTime(s.start)}</button><span className="text-ink-mute">{i.reason === 'caption' ? '蓋到字幕' : '會被平台按鈕擋住'}</span></li>;
-            })}
-          </ul>
-          <Button size="sm" className="mt-2 w-full" data-testid="stk-fix" onClick={fix}>一鍵移開</Button>
-        </div>
-      ))}
-    </>
-  );
-}

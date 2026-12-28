@@ -549,6 +549,8 @@ export interface StickerItem {
   /** 有值就是進度條或倒數計時 */
   meter?: import('./meter').Meter;
   /** 物體追蹤的結果：貼紙會跟著畫面裡的物體移動（x、y 變成微調的偏移） */
+  /** 「貼紙特效 → 自動」加的：keyword＝說到關鍵字、emotion＝語氣建議 */
+  auto?: 'keyword' | 'emotion';
   track?: import('./tracking').Track;
   start: number;
   end: number;

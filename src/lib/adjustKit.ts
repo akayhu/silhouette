@@ -48,6 +48,18 @@ export function setAdjust(f: ClipFilter, k: AdjustKey, v: number): ClipFilter {
 }
 export const resetKeys = (f: ClipFilter, keys: AdjustKey[]): ClipFilter => keys.reduce((acc, k) => setAdjust(acc, k, 0), f);
 
+/** 選色整體縮放：每個色帶的色相、飽和度、明度乘上 k（自訂色帶一起，範圍與敏感度不變） */
+export function scaleHslSet(hsl: NonNullable<ClipFilter['hsl']>, k: number): NonNullable<ClipFilter['hsl']> {
+  const sc = <T extends { h: number; s: number; l: number }>(v: T): T => ({ ...v, h: clamp(v.h * k, -100, 100), s: clamp(v.s * k, -100, 100), l: clamp(v.l * k, -100, 100) });
+  const out: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(hsl)) {
+    if (key === 'custom' && Array.isArray(v)) out.custom = v.map((c) => sc(c));
+    else if (v && typeof v === 'object' && !Array.isArray(v)) out[key] = sc(v as { h: number; s: number; l: number });
+    else out[key] = v;
+  }
+  return out as NonNullable<ClipFilter['hsl']>;
+}
+
 /** 曲線整體縮放：每個點的 y 往對角線（原樣）靠近或離開，k=1 原樣、0 = 沒調曲線、2 = 加倍 */
 export function scaleCurveSet(curves: NonNullable<ClipFilter['curves']>, k: number): NonNullable<ClipFilter['curves']> {
   return Object.fromEntries(Object.entries(curves).map(([ch, pts]) => [ch, (pts ?? []).map((p) => ({ x: p.x, y: clamp(p.x + (p.y - p.x) * k, 0, 1) }))]));
@@ -65,6 +77,12 @@ export function scaleAdjust(f: ClipFilter | undefined): ClipFilter | undefined {
     if (r.curves) next.curves = scaleCurveSet(r.curves, k);
     f = next;
   }
+  if (f && f.hslScale !== undefined) {
+    const { hslScale, ...r } = f;
+    const next = { ...r } as ClipFilter;
+    if (r.hsl) next.hsl = scaleHslSet(r.hsl, clamp(hslScale, 0, 200) / 100);
+    f = next;
+  }
   if (!f || f.adjustScale === undefined) return f;
   const { adjustScale, scaleLook, ...rest } = f;
   const k = clamp(adjustScale, 0, 200) / 100;
@@ -78,7 +96,7 @@ export function scaleAdjust(f: ClipFilter | undefined): ClipFilter | undefined {
   }
   if (scaleLook) {
     if (f.curves) out.curves = Object.fromEntries(Object.entries(f.curves).map(([ch, pts]) => [ch, (pts ?? []).map((p) => ({ x: p.x, y: clamp(p.x + (p.y - p.x) * k, 0, 1) }))]));
-    if (f.hsl) out.hsl = Object.fromEntries(Object.entries(f.hsl).map(([b, v]) => [b, { h: clamp(v.h * k, -100, 100), s: clamp(v.s * k, -100, 100), l: clamp(v.l * k, -100, 100) }]));
+    if (f.hsl) out.hsl = scaleHslSet(f.hsl, k);
     if (f.wheels) out.wheels = Object.fromEntries(Object.entries(f.wheels).map(([w, v]) => [w, { hue: v.hue, amount: clamp(v.amount * k, 0, 100), lum: clamp(v.lum * k, -100, 100) }]));
   }
   return out as unknown as ClipFilter;

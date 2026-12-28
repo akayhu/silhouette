@@ -307,7 +307,7 @@ export function FilterPanel() {
           <ColorCurvesSection clipId={clip.id} media={media} at={Math.min(clip.out, Math.max(clip.in, clip.in + (time - clip.start) * clip.speed))} filter={filter} set={set} checkpoint={checkpoint} />
         </>
       )}
-      {section === 'bands' && <><ColorBandsSection filter={filter} set={set} checkpoint={checkpoint} /><KeepColor filter={filter} set={set} /></>}
+      {section === 'bands' && <><ColorBandsSection clipId={clip.id} media={media} at={Math.min(clip.out, Math.max(clip.in, clip.in + (time - clip.start) * clip.speed))} filter={filter} set={set} checkpoint={checkpoint} /><KeepColor filter={filter} set={set} /></>}
       {section === 'wheels' && <ColorWheelsSection filter={filter} set={set} checkpoint={checkpoint} />}
 
       {section === 'adjust' && <AdjustStudio clipId={clip.id} media={media} clip={clip} filter={filter} set={set} checkpoint={checkpoint} />}

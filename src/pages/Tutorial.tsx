@@ -220,7 +220,7 @@ const GROUPS: Group[] = [
     tool: '濾鏡',
     toolIcon: Palette,
     rows: [
-      { label: '濾鏡，可調強度', tag: '30 種' },
+      { label: '濾鏡，可調強度', tag: '40 種' },
       { label: '調色檔（LUT）、色彩曲線' },
       { label: '選色調整、銳化、強度變化' },
       { label: '轉場效果', tag: '28 種' },

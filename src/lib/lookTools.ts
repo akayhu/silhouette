@@ -3,11 +3,13 @@ import type { ClipFilter } from './filters';
 import type { ColorCurves, CurvePt } from './colorCurves';
 
 export const FILTER_CATEGORIES: { id: string; label: string; presets: string[] }[] = [
-  { id: 'portrait', label: '人像', presets: ['fresh', 'japan', 'pastel', 'sakura', 'cream', 'clear', 'warm'] },
+  { id: 'portrait', label: '人像', presets: ['fresh', 'japan', 'pastel', 'sakura', 'cream', 'clear', 'warm', 'softskin'] },
   { id: 'food', label: '美食', presets: ['food', 'warm', 'golden', 'mocha', 'clear'] },
   { id: 'scenery', label: '風景', presets: ['summer', 'forest', 'autumn', 'dusk', 'golden', 'arctic', 'teal', 'matcha', 'cool'] },
   { id: 'night', label: '夜景', presets: ['night', 'midnight', 'cyber', 'neon', 'teal'] },
-  { id: 'retro', label: '復古', presets: ['vintage', 'film', 'polaroid', 'noir', 'mono', 'street', 'mocha'] },
+  { id: 'retro', label: '復古', presets: ['vintage', 'film', 'polaroid', 'noir', 'mono', 'street', 'mocha', 'warmfilm', 'coolfilm', 'faded'] },
+  { id: 'cinema', label: '電影', presets: ['cinema', 'bleach', 'logfix', 'teal', 'noir', 'warmfilm', 'coolfilm'] },
+  { id: 'duotone', label: '單色調', presets: ['duoblue', 'duorose', 'duogreen', 'mono', 'noir'] },
   { id: 'mono', label: '黑白', presets: ['mono', 'noir'] },
 ];
 
@@ -22,6 +24,8 @@ export function filterList<T extends { id: string; name: string }>(list: T[], qu
 export interface Look {
   id: string;
   name: string;
+  /** 資料夾名稱；沒有 = 未分類 */
+  folder?: string;
   filter: ClipFilter;
 }
 
@@ -36,7 +40,7 @@ export function parseLooks(raw: string | null): Look[] {
     const list = JSON.parse(raw ?? '[]') as Look[];
     if (!Array.isArray(list)) return [];
     const nums = ['intensity', 'brightness', 'contrast', 'saturation', 'temperature', 'vignette', 'grain'] as const;
-    return list.filter((l) => l && typeof l.id === 'string' && typeof l.name === 'string' && typeof l.filter?.preset === 'string' && nums.every((k) => Number.isFinite(l.filter[k]))).slice(0, 40);
+    return list.filter((l) => l && typeof l.id === 'string' && typeof l.name === 'string' && typeof l.filter?.preset === 'string' && nums.every((k) => Number.isFinite(l.filter[k]))).slice(0, 40).map((l) => (typeof l.folder === 'string' && l.folder.trim() ? { ...l, folder: l.folder.trim().slice(0, 12) } : { id: l.id, name: l.name, filter: l.filter }));
   } catch {
     return [];
   }

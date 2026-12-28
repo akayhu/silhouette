@@ -15,7 +15,10 @@ import { BackdropSection } from './BackdropSection';
 import { ColorCurvesSection } from './ColorCurvesSection';
 import { ColorBandsSection } from './ColorBandsSection';
 import { KeepColor, LookTransfer } from './FilterExtras';
-import { hasLook } from '../../lib/filterExtra';
+import { hasLook, pickLook } from '../../lib/filterExtra';
+import { frameStats, recommendMulti } from '../../lib/filterKit';
+import { sampleFrame } from '../../lib/colorSample';
+import { AutoSegments, LookLayers, MatchAll, StrengthCheck } from './FilterStudio';
 import { ColorWheelsSection } from './ColorWheelsSection';
 import { AutoColorSection, type ColorSource } from './AutoColorSection';
 import { EnvelopeEditor } from '../EnvelopeEditor';
@@ -155,6 +158,22 @@ export function FilterPanel() {
     img.src = media.thumb;
   }, [media?.id, media?.thumb]);
 
+  // 影片再多看幾個時間點，整段的明暗與冷暖一起算，推薦比只看一格準
+  useEffect(() => {
+    if (!media || media.kind !== 'video' || !clip) return;
+    let dead = false;
+    const span = clip.out - clip.in;
+    void (async () => {
+      const list = [];
+      try {
+        for (let i = 0; i < 5; i++) { const c = await sampleFrame(media, clip.in + ((i + 0.5) / 5) * span); list.push(frameStats(c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height).data)); }
+      } catch { return; }
+      if (!dead && list.length) setRecommended(recommendMulti(list, FILTER_PRESETS) as FilterRecommendation[]);
+    })();
+    return () => { dead = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [media?.id, clip?.id, clip?.in, clip?.out]);
+
   // 背景是整個專案的設定，不用先選片段
   if (section === 'backdrop') {
     return (
@@ -209,6 +228,8 @@ export function FilterPanel() {
   const overlayOpen = !data.locks?.overlay;
   const allCount = (mainOpen ? data.clips.length : 0) + (overlayOpen ? data.overlays.length : 0);
   const selectedIds = useEditor((s) => s.selected).filter((i) => i.type === 'clip' || i.type === 'overlay').map((i) => i.id);
+  const [onlyPreset, setOnlyPreset] = useState(false);
+  const forOther = (c: { filter?: ClipFilter }): ClipFilter => (onlyPreset ? pickLook(filter, c.filter, new Set(['preset'])) : { ...filter });
   const applySelected = () => {
     const ids = new Set(selectedIds.filter((id) => id !== clip.id));
     if (!ids.size) return;
@@ -216,8 +237,8 @@ export function FilterPanel() {
     if (others && !window.confirm(`${others} 個選取的片段已經有自己的濾鏡，套用後會被這組設定取代。要繼續嗎？`)) return;
     commit((d) => ({
       ...d,
-      clips: mainOpen ? d.clips.map((c) => (ids.has(c.id) ? { ...c, filter: { ...filter } } : c)) : d.clips,
-      overlays: overlayOpen ? d.overlays.map((o) => (ids.has(o.id) ? { ...o, filter: { ...filter } } : o)) : d.overlays,
+      clips: mainOpen ? d.clips.map((c) => (ids.has(c.id) ? { ...c, filter: forOther(c) } : c)) : d.clips,
+      overlays: overlayOpen ? d.overlays.map((o) => (ids.has(o.id) ? { ...o, filter: forOther(o) } : o)) : d.overlays,
     }));
     toast(`已套用到選取的 ${ids.size} 個片段`, 'success');
   };
@@ -226,8 +247,8 @@ export function FilterPanel() {
     if (others && !window.confirm(`${others} 個片段已經有自己的濾鏡，套用後會全部被這組設定取代。要繼續嗎？（可以按 ⌘Z 復原）`)) return;
     commit((d) => ({
       ...d,
-      clips: mainOpen ? d.clips.map((c) => ({ ...c, filter: { ...filter } })) : d.clips,
-      overlays: overlayOpen ? d.overlays.map((o) => ({ ...o, filter: { ...filter } })) : d.overlays,
+      clips: mainOpen ? d.clips.map((c) => ({ ...c, filter: forOther(c) })) : d.clips,
+      overlays: overlayOpen ? d.overlays.map((o) => ({ ...o, filter: forOther(o) })) : d.overlays,
     }));
     toast(`已套用到全部 ${allCount} 個片段`, 'success');
   };
@@ -281,6 +302,10 @@ export function FilterPanel() {
         <Slider label="膚色保護" value={filter.skin ?? 0} min={0} max={100} format={(v) => (v ? `${v}%` : '關')} onStart={checkpoint} onChange={(v) => set({ skin: v || undefined }, false)} />
         <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">風格照套，臉和手保留接近原本的膚色。用顏色判斷，暖色背景也可能一起保留；黑白濾鏡和有遮罩的片段不套用。</p>
       </div>
+      <LookLayers clipId={clip.id} filter={filter} set={set} checkpoint={checkpoint} />
+      <StrengthCheck clip={clip} media={media} filter={filter} set={set} />
+      <MatchAll filter={filter} />
+      <AutoSegments clip={clip} media={media} />
       <LookRange preset={filter.preset} />
       </>}
 
@@ -318,7 +343,8 @@ export function FilterPanel() {
       {section === 'adjust' && <ColorFixSection clipId={clip.id} />}
       {section === 'adjust' && <LookTransfer filter={filter} clipId={clip.id} />}
 
-      <div className="mt-5 grid grid-cols-2 gap-2">
+      <label className="mt-5 flex items-center gap-1.5 text-[11px] text-ink-soft"><input type="checkbox" className="accent-brand" data-testid="only-preset" checked={onlyPreset} onChange={(e) => setOnlyPreset(e.target.checked)} />套用到其他片段時只套濾鏡（保留它們自己的亮度、曲線等微調）</label>
+      <div className="mt-2 grid grid-cols-2 gap-2">
         <Button variant="secondary" size="sm" onClick={() => commit((d) => update(d, () => undefined))}>
           重設
         </Button>

@@ -8,6 +8,7 @@ import type { FilterRecommendation } from '../../lib/filterRecommend';
 import { uid } from '../../lib/format';
 import { lookToCube } from '../../lib/lookCube';
 import { colorIssues, FILTER_CATEGORIES, filterList, ISSUE_LABELS, makeLook, parseLooks, type ColorIssue, type Look } from '../../lib/lookTools';
+import { exportLooks, importLooks, lookFolders, moveLook, overwriteLook, renameLook } from '../../lib/filterKit';
 import { parsePrefs, pushRecent, toggleFav, type SoundPrefs } from '../../lib/soundPrefs';
 import { layoutMain, totalDuration } from '../../lib/timeline';
 import type { ColorCurves } from '../../lib/colorCurves';
@@ -162,14 +163,19 @@ export function MyLooks({ clipId, filter, apply }: { clipId: string; filter: Cli
   const toast = useToast();
   const [looks, setLooks] = useState<Look[]>(() => parseLooks(read(LOOK_KEY)));
   const [name, setName] = useState('');
+  const [folder, setFolder] = useState('all');
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const save = (next: Look[]) => {
     setLooks(next);
     write(LOOK_KEY, next);
   };
+  const folders = lookFolders(looks);
+  const shown = folder === 'all' ? looks : folder === 'none' ? looks.filter((l) => !l.folder) : looks.filter((l) => l.folder === folder);
   const add = () => {
     const look = makeLook(uid(), name || `我的濾鏡 ${looks.length + 1}`, filter);
-    save([look, ...looks].slice(0, 40));
+    save([folder !== 'all' && folder !== 'none' ? { ...look, folder } : look, ...looks].slice(0, 40));
     setName('');
     toast(`已存成「${look.name}」`, 'success');
   };
@@ -189,35 +195,73 @@ export function MyLooks({ clipId, filter, apply }: { clipId: string; filter: Cli
     }
     setBusy(false);
   };
+  const exportJson = () => {
+    const url = URL.createObjectURL(new Blob([exportLooks(looks)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '我的濾鏡.silhouette-looks.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`已匯出 ${looks.length} 組（強度曲線不包含）`, 'success');
+  };
+  const importJson = async (file: File | undefined) => {
+    if (!file) return;
+    const r = importLooks(await file.text(), looks, uid);
+    if (r.added) { save(r.looks); toast(`已匯入 ${r.added} 組`, 'success'); } else toast('檔案裡沒有可用的濾鏡，或已經放滿 40 組', 'info');
+  };
   return (
-    <div className="mt-5 border-t border-line pt-4">
+    <div className="mt-5 border-t border-line pt-4" data-testid="my-looks">
       <div className="text-xs font-extrabold text-ink-soft">我的濾鏡</div>
-      <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">把目前的濾鏡、調整、曲線、色輪整組存起來，其他專案也能套用。只存在這台裝置。</p>
+      <p className="mt-1 text-[11px] leading-relaxed text-ink-mute">把目前的濾鏡、調整、曲線、色輪整組存起來，其他專案也能套用。只存在這台裝置，要換電腦就匯出成檔案再匯入。</p>
       <div className="mt-2 flex gap-2">
-        <input className="min-w-0 flex-1 rounded-xl border border-line px-3 py-1.5 text-xs" placeholder="取個名字" aria-label="我的濾鏡名稱" maxLength={20} value={name} onChange={(e) => setName(e.target.value)} />
-        <Button size="sm" onClick={add}>
+        <input className="min-w-0 flex-1 rounded-xl border border-line px-3 py-1.5 text-xs" placeholder="取個名字" aria-label="我的濾鏡名稱" maxLength={20} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+        <Button size="sm" data-testid="look-save" onClick={add}>
           儲存
         </Button>
       </div>
+      {(folders.length > 0 || looks.some((l) => !l.folder)) && looks.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5" data-testid="look-folders">
+          {[{ id: 'all', label: '全部' }, ...(folders.length ? [{ id: 'none', label: '未分類' }] : []), ...folders.map((f) => ({ id: f, label: f }))].map((c) => (
+            <Chip key={c.id} on={folder === c.id} onClick={() => setFolder(c.id)}>{c.label}</Chip>
+          ))}
+        </div>
+      )}
       <div className="mt-2 space-y-1.5">
-        {looks.map((look) => (
-          <div key={look.id} className="flex items-center gap-2 rounded-xl border border-line p-1.5 pl-3">
-            <button
-              className="min-w-0 flex-1 truncate text-left text-xs font-bold"
-              onClick={() => {
-                useEditor.getState().setLook({ tryLook: null });
-                apply(structuredClone(look.filter));
-                toast(`已套用「${look.name}」`, 'success');
-              }}
-              {...tryProps(clipId, look.filter)}
-            >
-              {look.name}
-            </button>
-            <button className="rounded-lg p-1.5 text-ink-mute hover:bg-red-50 hover:text-red-600" aria-label={`刪除我的濾鏡 ${look.name}`} onClick={() => save(looks.filter((l) => l.id !== look.id))}>
-              <Trash2 className="size-3.5" />
-            </button>
+        {shown.map((look) => (
+          <div key={look.id} className="rounded-xl border border-line p-1.5 pl-3" data-testid={`look-${look.id}`}>
+            <div className="flex items-center gap-2">
+              {editing === look.id ? (
+                <input autoFocus className="min-w-0 flex-1 rounded-lg border border-line px-2 py-1 text-xs" aria-label="新名稱" maxLength={20} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') { save(renameLook(looks, look.id, draft)); setEditing(null); } if (e.key === 'Escape') setEditing(null); }} onBlur={() => { if (draft.trim()) save(renameLook(looks, look.id, draft)); setEditing(null); }} />
+              ) : (
+                <button
+                  className="min-w-0 flex-1 truncate text-left text-xs font-bold"
+                  onClick={() => {
+                    useEditor.getState().setLook({ tryLook: null });
+                    apply(structuredClone(look.filter));
+                    toast(`已套用「${look.name}」`, 'success');
+                  }}
+                  {...tryProps(clipId, look.filter)}
+                >
+                  {look.name}{look.folder && <span className="ml-1 font-normal text-ink-mute">· {look.folder}</span>}
+                </button>
+              )}
+              <button className="rounded-lg p-1 text-[11px] font-bold text-ink-mute hover:bg-sunken" aria-label={`改名 ${look.name}`} data-testid={`look-rename-${look.id}`} onClick={() => { setEditing(look.id); setDraft(look.name); }}>改名</button>
+              <button className="rounded-lg p-1 text-[11px] font-bold text-ink-mute hover:bg-sunken" aria-label={`用目前設定覆蓋 ${look.name}`} data-testid={`look-overwrite-${look.id}`} onClick={() => { if (window.confirm(`用目前的設定取代「${look.name}」？`)) { save(overwriteLook(looks, look.id, filter)); toast(`已更新「${look.name}」`, 'success'); } }}>覆蓋</button>
+              <button className="rounded-lg p-1.5 text-ink-mute hover:bg-red-50 hover:text-red-600" aria-label={`刪除我的濾鏡 ${look.name}`} onClick={() => save(looks.filter((l) => l.id !== look.id))}>
+                <Trash2 className="size-3.5" />
+              </button>
+            </div>
+            <input className="mt-1 w-full rounded-lg border border-transparent bg-sunken/60 px-2 py-0.5 text-[11px] focus:border-line" placeholder="資料夾（留空＝未分類）" aria-label={`資料夾 ${look.name}`} data-testid={`look-folder-${look.id}`} list="look-folder-list" maxLength={12} defaultValue={look.folder ?? ''} key={`${look.id}:${look.folder ?? ''}`} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} onBlur={(e) => { if (e.target.value.trim() !== (look.folder ?? '')) save(moveLook(looks, look.id, e.target.value)); }} />
           </div>
         ))}
+        <datalist id="look-folder-list">{folders.map((f) => <option key={f} value={f} />)}</datalist>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <Button variant="secondary" size="sm" disabled={!looks.length} data-testid="look-export" onClick={exportJson}>匯出檔案</Button>
+        <label className="flex cursor-pointer items-center justify-center rounded-xl border border-line px-2 py-1.5 text-xs font-bold hover:border-brand/50">
+          匯入檔案
+          <input type="file" accept=".json,application/json" className="sr-only" data-testid="look-import" onChange={(e) => { void importJson(e.target.files?.[0]); e.target.value = ''; }} />
+        </label>
       </div>
       <Button variant="secondary" size="sm" className="mt-2 w-full" disabled={busy} onClick={() => void download()}>
         <Download className="size-3.5" /> {busy ? '產生中…' : '匯出成 .cube 調色檔'}

@@ -9,7 +9,8 @@ export type FilterId =
   | 'none' | 'fresh' | 'warm' | 'japan' | 'vintage' | 'film' | 'mono' | 'punchy'
   | 'cool' | 'food' | 'night' | 'pastel' | 'summer' | 'autumn' | 'midnight'
   | 'noir' | 'teal' | 'golden' | 'sakura' | 'matcha' | 'street'
-  | 'cream' | 'cyber' | 'forest' | 'dusk' | 'polaroid' | 'arctic' | 'mocha' | 'neon' | 'clear';
+  | 'cream' | 'cyber' | 'forest' | 'dusk' | 'polaroid' | 'arctic' | 'mocha' | 'neon' | 'clear'
+  | 'cinema' | 'bleach' | 'warmfilm' | 'coolfilm' | 'softskin' | 'logfix' | 'duoblue' | 'duorose' | 'duogreen' | 'faded';
 
 export interface FilterParams {
   brightness: number; // 1 = 原樣
@@ -63,6 +64,11 @@ export interface ClipFilter {
   sharpen?: number;
   /** 濾鏡強度隨時間變化（時間是素材秒數，倍數 0～1，乘在強度上） */
   intensityEnv?: import('./volumeEnv').VolPoint[];
+  /** 質感強度 0～100（預設 100）：只調顆粒、暗角、霧面這幾項跟著濾鏡強度的程度，顏色不受影響 */
+  texture?: number;
+  /** 第二層濾鏡與強度 0～1（疊在主濾鏡上）；沒有 = 不疊 */
+  preset2?: FilterId;
+  intensity2?: number;
 }
 
 export const DEFAULT_CLIP_FILTER: ClipFilter = {
@@ -76,6 +82,8 @@ export const DEFAULT_CLIP_FILTER: ClipFilter = {
   grain: 0,
 };
 
+/** 屬於「質感」的幾項：質感強度只影響這些 */
+const TEXTURE_KEYS = new Set<keyof FilterParams>(['fade', 'vignette', 'grain']);
 const NEUTRAL: FilterParams = { brightness: 1, contrast: 1, saturate: 1, sepia: 0, grayscale: 0, hue: 0, temperature: 0, tint: 0, fade: 0, vignette: 0, grain: 0, vignetteSize: 0, grainSize: 0 };
 
 export const FILTER_PRESETS: { id: FilterId; name: string; params: Partial<FilterParams> }[] = [
@@ -109,6 +117,16 @@ export const FILTER_PRESETS: { id: FilterId; name: string; params: Partial<Filte
   { id: 'mocha', name: '摩卡', params: { sepia: 0.25, temperature: 20, contrast: 1.1, saturate: 0.9 } },
   { id: 'neon', name: '霓虹夜', params: { saturate: 1.4, contrast: 1.25, temperature: -20, vignette: 0.3 } },
   { id: 'clear', name: '透徹', params: { contrast: 1.12, saturate: 1.08 } },
+  { id: 'cinema', name: '電影感', params: { contrast: 1.18, saturate: 0.9, temperature: -8, vignette: 0.25, fade: 0.05, grain: 0.12 } },
+  { id: 'bleach', name: '漂白旁路', params: { contrast: 1.35, saturate: 0.55, brightness: 1.02, grain: 0.2, vignette: 0.2 } },
+  { id: 'warmfilm', name: '暖調底片', params: { sepia: 0.12, temperature: 22, contrast: 1.08, saturate: 1.1, grain: 0.35, fade: 0.06, vignette: 0.15 } },
+  { id: 'coolfilm', name: '冷調底片', params: { temperature: -20, tint: -12, contrast: 1.06, saturate: 0.95, grain: 0.35, fade: 0.08, vignette: 0.15 } },
+  { id: 'softskin', name: '柔膚', params: { brightness: 1.07, contrast: 0.94, saturate: 0.95, temperature: 8, tint: 10, fade: 0.06 } },
+  { id: 'logfix', name: 'LOG 還原', params: { contrast: 1.3, saturate: 1.35, brightness: 0.96 } },
+  { id: 'duoblue', name: '單色藍調', params: { sepia: 1, hue: 180, contrast: 1.1, saturate: 0.9 } },
+  { id: 'duorose', name: '單色玫瑰', params: { sepia: 1, hue: -35, contrast: 1.08, saturate: 0.9 } },
+  { id: 'duogreen', name: '單色青綠', params: { sepia: 1, hue: 95, contrast: 1.08, saturate: 0.85 } },
+  { id: 'faded', name: '霧灰', params: { contrast: 0.9, saturate: 0.78, fade: 0.25, brightness: 1.03 } },
 ];
 
 const presetById = new Map(FILTER_PRESETS.map((p) => [p.id, p]));
@@ -118,7 +136,19 @@ export function resolveFilter(f: ClipFilter | undefined): FilterParams | null {
   if (!f) return null;
   const preset = { ...NEUTRAL, ...(presetById.get(f.preset)?.params ?? {}) };
   const k = f.intensity;
-  const lerp = (key: keyof FilterParams) => NEUTRAL[key] + (preset[key] - NEUTRAL[key]) * k;
+  const tk = Math.min(1, Math.max(0, (f.texture ?? 100) / 100));
+  const second = f.preset2 && f.preset2 !== 'none' ? { ...NEUTRAL, ...(presetById.get(f.preset2)?.params ?? {}) } : null;
+  const k2 = Math.min(1, Math.max(0, f.intensity2 ?? 0.5));
+  const layer = (src: FilterParams, key: keyof FilterParams, kk: number) => NEUTRAL[key] + (src[key] - NEUTRAL[key]) * (TEXTURE_KEYS.has(key) ? kk * tk : kk);
+  const MULT = new Set<keyof FilterParams>(['brightness', 'contrast', 'saturate']);
+  const lerp = (key: keyof FilterParams) => {
+    const a = layer(preset, key, k);
+    if (!second) return a;
+    const b = layer(second, key, k2);
+    if (MULT.has(key)) return a * b;
+    const sum = a + b - NEUTRAL[key];
+    return key === 'sepia' || key === 'grayscale' || key === 'vignette' || key === 'grain' || key === 'fade' ? Math.min(1, sum) : sum;
+  };
   const p: FilterParams = {
     brightness: lerp('brightness') * (1 + f.brightness / 100) * exposureFactor(f.exposure),
     contrast: lerp('contrast') * (1 + f.contrast / 100),

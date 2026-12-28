@@ -75,6 +75,10 @@ export function pickLook(src: ClipFilter, dst: ClipFilter | undefined, parts: Se
   if (parts.has('preset')) {
     out.preset = src.preset;
     out.intensity = src.intensity;
+    for (const k of ['texture', 'preset2', 'intensity2'] as const) {
+      if (src[k] !== undefined) (out as unknown as Record<string, unknown>)[k] = src[k];
+      else delete out[k];
+    }
     if (src.intensityEnv) out.intensityEnv = src.intensityEnv;
     else delete out.intensityEnv;
   }

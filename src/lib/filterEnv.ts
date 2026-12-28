@@ -6,5 +6,5 @@ import { volumeAt } from './volumeEnv.ts';
 export function filterAt(f: ClipFilter | undefined, t: number): ClipFilter | undefined {
   if (!f?.intensityEnv?.length) return f;
   const k = Math.min(1, Math.max(0, volumeAt(f.intensityEnv, t)));
-  return { ...f, intensity: f.intensity * k, lutAmount: (f.lutAmount ?? 1) * k };
+  return { ...f, intensity: f.intensity * k, lutAmount: (f.lutAmount ?? 1) * k, ...(f.preset2 ? { intensity2: (f.intensity2 ?? 0.5) * k } : {}) };
 }

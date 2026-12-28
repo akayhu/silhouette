@@ -29,13 +29,13 @@ export function PanelNav<T extends string>({
   onChange: (id: T) => void;
 }) {
   return (
-    <nav className="flex w-16 shrink-0 flex-col gap-1 border-r border-line bg-sunken/40 p-1.5" aria-label="功能分類">
+    <nav className="flex min-h-0 w-16 shrink-0 flex-col gap-1 overflow-y-auto overscroll-contain border-r border-line bg-sunken/40 p-1.5" aria-label="功能分類">
       {sections.map((s) => (
         <button
           key={s.id}
           onClick={() => onChange(s.id)}
           aria-pressed={value === s.id}
-          className={`rounded-lg px-1 py-2 text-center text-[11px] leading-[1.5] font-bold whitespace-nowrap transition ${value === s.id ? 'bg-brand text-white' : 'text-ink-soft hover:bg-sunken hover:text-ink'}`}
+          className={`shrink-0 rounded-lg px-1 py-2 text-center text-[11px] leading-[1.5] font-bold whitespace-nowrap transition ${value === s.id ? 'bg-brand text-white' : 'text-ink-soft hover:bg-sunken hover:text-ink'}`}
         >
           <TwoCharLines label={s.label} />
         </button>
